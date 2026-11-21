@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.4.0 - 2026-11-20
+
+### Added
+- `--rate N` caps new connections per second, without leaving Ctrl+C waiting.
+- Services are named by what their banners say, so SSH on 2222 shows as `ssh`;
+  likewise FTP, SMTP, POP3, IMAP and VNC.
+- Two audit rules for cookies set without `Secure` (on HTTPS) or `HttpOnly`,
+  naming each cookie. 33 rules in all.
+- `--fail-on-change` makes `--baseline` exit 1 when any port opened or closed.
+- Subnet sweeps export with `--json` and `--csv`.
+
 ## 1.3.0 - 2026-11-20
 
 ### Added
