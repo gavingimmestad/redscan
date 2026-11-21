@@ -281,7 +281,7 @@ def test_boot_animation_runs_and_is_bounded(monkeypatch):
 
 # --- Ctrl+C -------------------------------------------------------------------
 
-def interrupted_scan(ip, ports, workers=0, timeout=0.0, grab=True):
+def interrupted_scan(ip, ports, workers=0, timeout=0.0, grab=True, rate=None):
     yield PortResult(22, "open", "ssh", 1.0, "SSH-2.0-x")
     raise KeyboardInterrupt
 
@@ -297,7 +297,7 @@ def test_ctrl_c_during_a_scan_keeps_what_it_found(monkeypatch):
 
 
 def test_ctrl_c_with_nothing_found_does_not_claim_the_host_is_quiet(monkeypatch):
-    def nothing_yet(ip, ports, workers=0, timeout=0.0, grab=True):
+    def nothing_yet(ip, ports, workers=0, timeout=0.0, grab=True, rate=None):
         yield PortResult(80, "filtered", "http")
         raise KeyboardInterrupt
 
@@ -309,7 +309,7 @@ def test_ctrl_c_with_nothing_found_does_not_claim_the_host_is_quiet(monkeypatch)
 
 
 def test_a_finished_scan_is_still_called_complete(monkeypatch):
-    def complete(ip, ports, workers=0, timeout=0.0, grab=True):
+    def complete(ip, ports, workers=0, timeout=0.0, grab=True, rate=None):
         yield PortResult(80, "closed", "http")
 
     monkeypatch.setattr(cli, "scan_ports", complete)
@@ -725,3 +725,22 @@ def test_an_unwritable_html_path_is_reported_not_raised(tmp_path):
 def test_a_sweep_refuses_html_too(capsys):
     with pytest.raises(SystemExit):
         cli.main(["10.0.0.0/29", "--html", "a.html"])
+
+
+# --- Rate -----------------------------------------------------------------------
+
+@pytest.mark.parametrize("value", ["0", "-1", "nan", "abc"])
+def test_an_impossible_rate_is_refused(value, capsys):
+    with pytest.raises(SystemExit):
+        parse("--rate", value)
+
+
+def test_the_rate_reaches_the_scanner(monkeypatch):
+    seen = []
+    def fake(*args, rate=None, **kwargs):
+        seen.append(rate)
+        yield from ()
+
+    monkeypatch.setattr(cli, "scan_ports", fake)
+    cli.do_scan(make_console(200), TARGET, [22], 10, 0.5, False, 2.5)
+    assert seen == [2.5]

@@ -111,6 +111,7 @@ redscan 192.168.1.1                 # scan the 88 curated ports
 redscan example.com -p 1-1024       # scan a range
 redscan 10.0.0.5 -p full            # all 65,535 ports
 redscan 10.0.0.5 -p full -x 9100,515   # everything but the printers
+redscan 10.0.0.5 -p 1-1024 --rate 50  # gently: fifty ports a second
 redscan 8.8.8.8 --ping-only -c 0    # continuous ping monitor, Ctrl+C to stop
 redscan router.lan -P -p top        # ping first, then scan
 redscan 10.0.0.5 --tcp-ping 443     # latency to one port, no ICMP
@@ -195,6 +196,7 @@ heights, counts and progress mean exactly the same thing in every one of them.
 | `--tcp-ping PORT` | Measure latency to a TCP port instead of ICMP |
 | `-w, --workers` | Concurrent socket workers (default `400`) |
 | `-t, --timeout` | Per-port connect timeout in seconds (default `0.6`) |
+| `--rate N` | At most N new connections per second, for links or IDSes that object to bursts (default: no limit) |
 | `--timeout-ms` | Ping timeout in milliseconds (default `1200`) |
 | `--no-banner` | Skip banner grabbing (faster, quieter) |
 | `--no-anim` | Skip the startup and detonation animations |

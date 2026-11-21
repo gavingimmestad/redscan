@@ -263,7 +263,7 @@ def boot(console: Console, animate: bool = True) -> None:
 # --- Actions ------------------------------------------------------------------
 
 def do_scan(console: Console, target: Target, ports: list[int], workers: int,
-            timeout: float, grab: bool) -> ScanView:
+            timeout: float, grab: bool, rate: float | None = None) -> ScanView:
     """Run a port scan behind the live dashboard."""
     view = ScanView(target=target, total=len(ports), grab=grab)
     progress = make_progress()
@@ -273,7 +273,8 @@ def do_scan(console: Console, target: Target, ports: list[int], workers: int,
     # frames. A still one only redraws when something actually changed.
     idle_redraw = 0.05 if is_tripping() else 0.07
 
-    results = scan_ports(target.ip, ports, workers=workers, timeout=timeout, grab=grab)
+    results = scan_ports(target.ip, ports, workers=workers, timeout=timeout, grab=grab,
+                         rate=rate)
     try:
         with Live(view.render(progress, console.width), console=console,
                   refresh_per_second=15, transient=True) as live:
@@ -780,7 +781,7 @@ def interactive(console: Console, args: argparse.Namespace) -> int:
 
         if ports:
             view = do_scan(console, target, ports, args.workers,
-                           args.timeout, not args.no_banner)
+                           args.timeout, not args.no_banner, args.rate)
             findings = [] if args.no_audit else do_audit(console, target, view)
             export_results(console, target, view, args.json, args.csv,
                            args.sarif, findings, html_path=args.html,
@@ -821,6 +822,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-t", "--timeout", default=0.6,
                         type=_ranged(float, 0.001, 3600.0, "seconds, from 0.001 up to an hour"),
                         help="per-port connect timeout in seconds (default: 0.6)")
+    parser.add_argument("--rate", metavar="N",
+                        type=_ranged(float, 0.01, 1e6, "ports per second, from 0.01 up"),
+                        help="at most N new connections per second (default: no limit)")
     parser.add_argument("--timeout-ms", default=1200,
                         type=_ranged(int, 1, 3600000, "milliseconds, from 1 up to an hour"),
                         help="ping timeout in milliseconds (default: 1200)")
@@ -922,7 +926,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
 
         view = do_scan(console, target, ports, args.workers, args.timeout,
-                       not args.no_banner)
+                       not args.no_banner, args.rate)
         findings = [] if args.no_audit else do_audit(console, target, view)
         changes = do_compare(console, target, view, ports, baseline) if baseline else None
         exported = export_results(console, target, view, args.json, args.csv,

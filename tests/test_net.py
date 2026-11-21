@@ -351,3 +351,44 @@ def test_discover_hosts_pings_every_address_and_names_the_live_ones(monkeypatch)
 
 def test_discover_hosts_with_nothing_to_do():
     assert list(net.discover_hosts([])) == []
+
+
+# --- Rate limiting ------------------------------------------------------------
+
+def test_pacer_spaces_starts_across_threads():
+    pacer = net.Pacer(200)                       # one every 5 ms
+    starts = []
+    lock = threading.Lock()
+
+    def go():
+        pacer.wait()
+        with lock:
+            starts.append(time.monotonic())
+
+    threads = [threading.Thread(target=go) for _ in range(10)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    starts.sort()
+    assert starts[-1] - starts[0] >= 9 * 0.005 * 0.9
+
+
+def test_a_rate_limited_scan_still_finds_everything_and_takes_its_time():
+    ports = [free_port() for _ in range(8)]
+    started = time.monotonic()
+    results = list(net.scan_ports("127.0.0.1", ports, timeout=0.3, grab=False, rate=40))
+    assert sorted(r.port for r in results) == sorted(ports)
+    assert time.monotonic() - started >= 7 / 40 * 0.9
+
+
+def test_a_rate_limit_trims_the_worker_pool(monkeypatch):
+    sizes = []
+    real = net.ThreadPoolExecutor
+    monkeypatch.setattr(net, "ThreadPoolExecutor",
+                        lambda max_workers: sizes.append(max_workers) or real(max_workers))
+    scan = net.scan_ports("127.0.0.1", [free_port()] * 50, workers=400, timeout=0.2,
+                          grab=False, rate=5)
+    next(scan)                                   # the pool exists once a result is in
+    scan.close()
+    assert sizes == [6]                          # ceil(5 * 1.2): enough to keep 5/s busy

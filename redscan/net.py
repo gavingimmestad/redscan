@@ -6,6 +6,7 @@ import contextlib
 import email
 import functools
 import ipaddress
+import math
 import os
 import platform
 import re
@@ -424,15 +425,45 @@ def probe_port(ip: str, port: int, timeout: float = 0.6,
             pass
 
 
+class Pacer:
+    """Hands out start times no closer together than ``1 / rate``, across threads."""
+
+    def __init__(self, rate: float) -> None:
+        self.gap = 1 / rate
+        self.next = time.monotonic()
+        self.lock = threading.Lock()
+
+    def wait(self) -> None:
+        with self.lock:
+            now = time.monotonic()
+            slot = max(self.next, now)
+            self.next = slot + self.gap
+        time.sleep(slot - now)
+
+
 def scan_ports(ip: str, ports: Iterable[int], workers: int = 400,
-               timeout: float = 0.6, grab: bool = True) -> Iterator[PortResult]:
-    """Scan ports concurrently, yielding each result the moment it lands."""
+               timeout: float = 0.6, grab: bool = True,
+               rate: float | None = None) -> Iterator[PortResult]:
+    """Scan ports concurrently, yielding each result the moment it lands.
+
+    ``rate`` caps new connections per second. Workers are then trimmed to what that
+    rate can keep busy, so no thread queues for a slot much longer than one timeout,
+    and Ctrl+C is not left waiting behind a long line of sleepers.
+    """
     ports = list(ports)
     if not ports:
         return
+    probe = probe_port
+    if rate:
+        pacer = Pacer(rate)
+        workers = min(workers, math.ceil(rate * (timeout + 1.0)))   # +1 s for a banner
+
+        def probe(*args):
+            pacer.wait()
+            return probe_port(*args)
     pool = ThreadPoolExecutor(max_workers=max(1, min(workers, len(ports))))
     try:
-        futures = [pool.submit(probe_port, ip, p, timeout, grab) for p in ports]
+        futures = [pool.submit(probe, ip, p, timeout, grab) for p in ports]
         for future in as_completed(futures):
             yield future.result()
     finally:
