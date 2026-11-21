@@ -168,5 +168,42 @@ class AuditTests(unittest.TestCase):
             run("--no-audit", "--fail-on", "low")          # a gate with nothing behind it
 
 
+def banner(port: int, text: str) -> PortResult:
+    return PortResult(port, "open", "x", banner=text)
+
+
+class BannerTests(unittest.TestCase):
+    def test_ssh_protocol_1(self):
+        for announced in ("SSH-1.5-OpenSSH_2.9", "SSH-1.99-Cisco-1.25"):
+            self.assertIn("ssh-protocol-1", ids(LAN, banner(2222, announced)))
+        self.assertNotIn("ssh-protocol-1", ids(LAN, banner(22, "SSH-2.0-OpenSSH_9.9p1")))
+
+    def test_regresshion_version_range(self):
+        for version, affected in (("8.4p1", False), ("8.5p1", True), ("9.3p2", True),
+                                  ("9.7p1", True), ("9.8p1", False), ("10.0p2", False),
+                                  ("9.6", False)):                 # OpenBSD's own build
+            with self.subTest(version=version):
+                found = ids(WAN, banner(22, f"SSH-2.0-OpenSSH_{version} Ubuntu-3ubuntu13"))
+                self.assertEqual("ssh-regresshion" in found, affected)
+
+    def test_regresshion_severity_and_detail(self):
+        finding = next(f for f in audit.analyze(WAN, [banner(22, "SSH-2.0-OpenSSH_9.6p1")])
+                       if f.id == "ssh-regresshion")
+        self.assertEqual((finding.severity, finding.cwe), ("high", "CWE-364"))
+        self.assertIn("OpenSSH_9.6p1", finding.detail)
+
+    def test_backdoored_ftp_builds(self):
+        for text in ("220 (vsFTPd 2.3.4)", "220 ProFTPD 1.3.3c Server (Debian) [::ffff:10.0.0.5]"):
+            with self.subTest(text=text):
+                found = [f for f in audit.analyze(LAN, [banner(21, text)])
+                         if f.id == "backdoored-release"]
+                self.assertEqual([f.severity for f in found], ["critical"])
+        for text in ("220 (vsFTPd 2.3.40)", "220 (vsFTPd 3.0.5)", "220 ProFTPD 1.3.3 Server"):
+            self.assertNotIn("backdoored-release", ids(LAN, banner(21, text)))
+
+    def test_no_banner_no_banner_findings(self):
+        self.assertEqual(ids(LAN, PortResult(2222, "open", "x")), [])
+
+
 if __name__ == "__main__":
     unittest.main()

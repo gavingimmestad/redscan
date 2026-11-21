@@ -234,6 +234,49 @@ def _http_findings(port: int, http: dict, over_tls: bool, public: bool) -> Itera
         yield HTTP_VERSION.at(port, public, "; ".join(leaks))
 
 
+# --- Banners: what the service says about itself -----------------------------
+
+SSH_V1 = Rule(
+    "ssh-protocol-1", "SSH protocol 1 offered", "medium", "high",
+    "Allow protocol 2 only, or replace the server; protocol 1 cannot be made safe.",
+    "T1557", "CWE-327")
+SSH_REGRESSHION = Rule(
+    "ssh-regresshion", "OpenSSH version affected by regreSSHion (CVE-2024-6387)",
+    "medium", "high",
+    "Upgrade to OpenSSH 9.8p1 or later; until then LoginGraceTime 0 closes the race.",
+    "T1190", "CWE-364")
+BACKDOORED = Rule(
+    "backdoored-release", "Server version that shipped with a backdoor", "critical", "critical",
+    "Replace it with a clean build and treat the host as compromised.", "T1190", "CWE-506")
+
+# Releases whose official download was swapped for a backdoored one.
+_BACKDOORS = (
+    (re.compile(r"\bvsftpd 2\.3\.4\b", re.IGNORECASE),
+     "vsftpd 2.3.4 was distributed with a backdoor that opens a root shell on "
+     "port 6200 (CVE-2011-2523)."),
+    (re.compile(r"\bProFTPD 1\.3\.3c\b", re.IGNORECASE),
+     "The ProFTPD 1.3.3c source on the official mirror was replaced with a "
+     "backdoored copy in 2010."),
+)
+# Portable OpenSSH only ("p" releases): OpenBSD's own build is not exploitable.
+_OPENSSH = re.compile(r"\bOpenSSH_(\d+)\.(\d+)p\d")
+
+
+def _banner_findings(port: int, banner: str, public: bool) -> Iterator[Finding]:
+    if banner.startswith("SSH-1."):      # 1.99 means "1 or 2", which still means 1
+        yield SSH_V1.at(port, public, f"The server announced {banner.split()[0]}.")
+    version = _OPENSSH.search(banner)
+    if version and (8, 5) <= (int(version[1]), int(version[2])) < (9, 8):
+        yield SSH_REGRESSHION.at(port, public,
+                                 f"It announces {version[0]}; 8.5p1 to 9.7p1 allow "
+                                 "unauthenticated code execution on glibc Linux. "
+                                 "Distributions often backport the fix without "
+                                 "changing this number, so check the package.")
+    for pattern, why in _BACKDOORS:
+        if pattern.search(banner):
+            yield BACKDOORED.at(port, public, why)
+
+
 def analyze(target: Target, results: Iterable[PortResult]) -> list[Finding]:
     """Every finding for a scan, worst first."""
     public = not target.is_private
@@ -244,6 +287,8 @@ def analyze(target: Target, results: Iterable[PortResult]) -> list[Finding]:
         rule = PORT_RULES.get(result.port)
         if rule:
             findings.append(rule.at(result.port, public))
+        if result.banner:
+            findings.extend(_banner_findings(result.port, result.banner, public))
         if result.tls:
             findings.extend(_tls_findings(result.port, result.tls, public))
         if result.http:
