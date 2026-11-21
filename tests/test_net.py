@@ -392,3 +392,35 @@ def test_a_rate_limit_trims_the_worker_pool(monkeypatch):
     next(scan)                                   # the pool exists once a result is in
     scan.close()
     assert sizes == [6]                          # ceil(5 * 1.2): enough to keep 5/s busy
+
+
+# --- Naming services from their banners ---------------------------------------
+
+@pytest.mark.parametrize("port,banner,expected", [
+    (2222, "SSH-2.0-OpenSSH_9.9p1", "ssh"),             # a stray finds its name
+    (443, "SSH-2.0-OpenSSH_9.9p1", "ssh"),              # the banner beats the port
+    (22, "SSH-2.0-OpenSSH_9.9p1", "ssh"),
+    (2121, "220 (vsFTPd 3.0.5)", "ftp"),
+    (2121, "220-FileZilla Server 1.8.0", "ftp"),
+    (2525, "220 mail.example.test ESMTP Postfix", "smtp"),
+    (465, "220 mail.example.test ESMTP", "smtps"),      # a more specific label stays
+    (1110, "+OK Dovecot ready.", "pop3"),
+    (1143, "* OK [CAPABILITY IMAP4rev1] Dovecot ready.", "imap"),
+    (5901, "RFB 003.008", "vnc"),
+    (8080, "HTTP/1.1 200 OK", "http-proxy"),            # web ports keep their labels
+    (32400, "HTTP/1.1 401 Unauthorized", "plex"),
+])
+def test_identify_names_the_service_from_its_banner(port, banner, expected):
+    assert net.identify(port, banner) == expected
+
+
+def test_identify_without_a_banner_falls_back_to_the_port(monkeypatch):
+    monkeypatch.setattr(net.socket, "getservbyport", lambda *a: (_ for _ in ()).throw(OSError()))
+    assert net.identify(22, None) == "ssh"
+    assert net.identify(40000, None) == "unknown"
+    assert net.identify(40000, "220 hello") == "unknown"   # a 220 alone proves nothing
+
+
+def test_an_ssh_server_on_an_odd_port_is_called_ssh():
+    with service(b"SSH-2.0-OpenSSH_9.9\r\n") as port:
+        assert net.probe_port("127.0.0.1", port).service == "ssh"

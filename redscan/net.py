@@ -354,6 +354,31 @@ def _grab_banner(sock: socket.socket, port: int) -> str | None:
     return cleaned[:96] or None
 
 
+# Protocols that introduce themselves the moment you connect. HTTP is not here: it
+# only answers our HEAD, which only goes to ports already labelled as web ports.
+_FINGERPRINTS = (
+    (re.compile(r"^SSH-\d"), "ssh"),
+    (re.compile(r"^220[ -].*(FTP|FileZilla)", re.IGNORECASE), "ftp"),
+    (re.compile(r"^220[ -].*\bE?SMTP\b", re.IGNORECASE), "smtp"),
+    (re.compile(r"^\+OK\b"), "pop3"),
+    (re.compile(r"^\* OK\b"), "imap"),
+    (re.compile(r"^RFB \d{3}\.\d{3}"), "vnc"),
+)
+
+
+def identify(port: int, banner: str | None) -> str:
+    """The service on a port, going by what it said over the port number it sits on.
+
+    The port's own label wins when it is the same protocol under a more specific
+    name (smtps, vnc-1), so the banner only speaks up for strays like SSH on 2222.
+    """
+    label = service_name(port)
+    for pattern, name in _FINGERPRINTS:
+        if banner and pattern.search(banner):
+            return label if name in label else name
+    return label
+
+
 _REFUSED = (10061, 111, 61)  # ECONNREFUSED on Windows, Linux and macOS
 
 # SIO_TCP_INITIAL_RTO, with TCP_INITIAL_RTO_PARAMETERS set to "leave the RTT alone,
@@ -410,7 +435,7 @@ def probe_port(ip: str, port: int, timeout: float = 0.6,
         elapsed = round((time.perf_counter() - started) * 1000, 2)
         if code == 0:
             banner = _grab_banner(sock, port) if grab else None
-            return PortResult(port, "open", service_name(port), elapsed, banner)
+            return PortResult(port, "open", identify(port, banner), elapsed, banner)
         # ECONNREFUSED means something is home and said no; the rest is silence.
         # Only open ports ever show a service name, and asking the OS for one costs more
         # than the probe itself on Windows, so the rest just get the built-in table.
