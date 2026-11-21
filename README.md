@@ -70,7 +70,7 @@ palette whose hues rotate while you watch.
 | **TCP ping** | Latency to a single port, for the many networks where ICMP is dropped on the floor |
 | **No admin needed** | No raw sockets anywhere — ICMP goes through the system `ping`, everything else is a plain TCP connect |
 | **Baselines** | `--baseline` compares a scan with an earlier `--json` export and shows every port that has opened or closed since |
-| **Exports** | `--json` and `--csv` for when the pretty version has to become a ticket |
+| **Exports** | `--json` and `--csv` for when the pretty version has to become a ticket, and `--html` for a self-contained report page in the same palette as the terminal |
 | **Interactive menu** | Double-click the `.exe` and it asks what you want instead of printing usage and vanishing |
 | **Offline alarm** | When a host that was answering stops, a warhead drops out of the clouds: one white-out, a shockwave that flattens the skyline, a mushroom cloud, fallout. Computed fresh in pure ASCII, scaled to your terminal and painted in your palette |
 | **Six palettes** | Red by default. `--trip` picks one of five psychedelic ones, where the banner is lit by a moving plasma field, the radar grows three comet heads, borders breathe and every hue rotates in real time |
@@ -117,6 +117,7 @@ redscan 10.0.0.5 --tcp-ping 443     # latency to one port, no ICMP
 redscan 192.168.1.0/24              # find the hosts on a subnet
 redscan scanme.nmap.org --json out.json --csv ports.csv
 redscan 10.0.0.5 --baseline out.json  # what opened and closed since then
+redscan 10.0.0.5 --html report.html   # the results as a page you can send someone
 redscan --net-info                  # this machine's addresses
 redscan --trip 192.168.1.1          # same scan, considerably less red
 redscan --nuke                      # preview what happens when a target goes offline
@@ -205,6 +206,7 @@ heights, counts and progress mean exactly the same thing in every one of them.
 | `--fail-on SEVERITY` | Exit `1` if any finding is `critical`, `high`, `medium`, `low` or `info` or worse |
 | `--json`, `--csv` | Write results to disk (JSON includes TLS details and findings) |
 | `--sarif` | Write findings as SARIF 2.1.0 |
+| `--html` | Write the scan, audit and baseline changes as one self-contained web page |
 | `--baseline FILE` | Compare with an earlier `--json` export; the changes go into the new JSON too |
 | `--net-info` | Show local addresses and exit |
 

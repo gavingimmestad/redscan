@@ -685,3 +685,43 @@ def test_baseline_needs_a_port_scan(argv, capsys):
     with pytest.raises(SystemExit) as stopped:
         cli.main(argv)
     assert stopped.value.code == 2
+
+
+# --- HTML report --------------------------------------------------------------
+
+def test_the_html_report_is_a_page_with_the_scan_on_it(tmp_path):
+    path = tmp_path / "report.html"
+    assert cli.export_results(make_console(200), TARGET, finished_view("OpenSSH"), None, None,
+                              html_path=str(path))
+    page = path.read_text(encoding="utf-8")
+    assert page.startswith("<!DOCTYPE html>")
+    assert "<title>RedScan report: 10.0.0.5</title>" in page
+    assert "1000" in page and "SCAN COMPLETE" in page
+    assert "SECURITY AUDIT" not in page        # the audit did not run
+
+
+def test_the_html_report_carries_the_audit_and_the_changes():
+    from redscan.audit import Finding
+    finding = Finding("exposed-telnet", "high", 1000, "Telnet exposed", "why", "fix it")
+    page = cli.html_report(TARGET, finished_view("x"), [finding],
+                           {"opened": [1000], "closed": [22]}, audited=True)
+    assert "SECURITY AUDIT" in page and "Telnet exposed" in page
+    assert "CHANGES SINCE BASELINE" in page and "newly open" in page
+
+
+def test_a_banner_cannot_write_html_into_the_report():
+    page = cli.html_report(TARGET, finished_view("<script>alert(1)</script>"), [])
+    assert "<script>" not in page
+    assert "&lt;script&gt;" in page
+
+
+def test_an_unwritable_html_path_is_reported_not_raised(tmp_path):
+    console = make_console(200)
+    assert not cli.export_results(console, TARGET, finished_view("x"), None, None,
+                                  html_path=str(tmp_path))
+    assert "could not write" in console.export_text()
+
+
+def test_a_sweep_refuses_html_too(capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["10.0.0.0/29", "--html", "a.html"])

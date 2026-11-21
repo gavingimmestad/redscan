@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import io
 import ipaddress
 import json
 import random
@@ -11,6 +12,7 @@ import socket
 import sys
 import time
 from dataclasses import asdict
+from datetime import datetime
 from pathlib import Path
 
 from rich.align import Align
@@ -18,6 +20,7 @@ from rich.console import Console, RenderableType
 from rich.live import Live
 from rich.rule import Rule
 from rich.table import Table
+from rich.terminal_theme import MONOKAI
 from rich.text import Text
 
 from . import __version__
@@ -45,6 +48,7 @@ from .theme import (
     DEFAULT_PALETTE,
     PALETTES,
     Palette,
+    active_palette,
     build_theme,
     flowing_text,
     heat_stops,
@@ -545,7 +549,8 @@ def export_results(console: Console, target: Target, view: ScanView,
                    json_path: str | None, csv_path: str | None,
                    sarif_path: str | None = None,
                    findings: list[Finding] | tuple = (),
-                   changes: dict | None = None) -> bool:
+                   changes: dict | None = None, html_path: str | None = None,
+                   audited: bool = False) -> bool:
     """Write results in the requested formats. Returns False if any write failed.
 
     A bad path is reported rather than raised: the scan is already done, and however
@@ -600,7 +605,57 @@ def export_results(console: Console, target: Target, view: ScanView,
         except OSError as exc:
             notice(console, f"could not write {path}: {exc.strerror or exc}", "rs.bad")
             ok = False
+
+    if html_path:
+        path = Path(html_path)
+        try:
+            path.write_text(html_report(target, view, list(findings), changes, audited),
+                            encoding="utf-8")
+            notice(console, f"html written to {path.resolve()}", "rs.good")
+        except OSError as exc:
+            notice(console, f"could not write {path}: {exc.strerror or exc}", "rs.bad")
+            ok = False
     return ok
+
+
+HTML_PAGE = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RedScan report: {title}</title>
+<style>
+{{stylesheet}}
+body {{{{ color: {{foreground}}; background-color: {{background}}; margin: 0; padding: 16px; }}}}
+pre {{{{ margin: 0 auto; width: max-content; max-width: 100%; overflow-x: auto; }}}}
+</style>
+</head>
+<body>
+<pre style="font-family:'Cascadia Mono',Consolas,Menlo,'DejaVu Sans Mono',monospace"><code style="font-family:inherit">{{code}}</code></pre>
+</body>
+</html>
+"""
+
+
+def html_report(target: Target, view: ScanView, findings: list[Finding],
+                changes: dict | None = None, audited: bool = False) -> str:
+    """The after-action panels as one self-contained page, in the current palette."""
+    report = Console(record=True, file=io.StringIO(), width=110, force_terminal=True,
+                     color_system="truecolor", theme=build_theme(active_palette()),
+                     highlight=False)
+    # Not %Z: on Windows that is a long, localised zone name rather than an offset.
+    stamp = datetime.now().astimezone().isoformat(" ", "minutes")
+    report.print(Align.center(Text(f"RedScan {__version__}  ·  {stamp}", style="rs.muted")))
+    report.print(target_panel(target))
+    report.print(scan_summary(target, view))
+    if audited and view.open_ports and view.done >= view.total:   # what do_audit printed
+        report.print(audit_panel(view.open_ports, findings))
+    if changes is not None:
+        now = {result.port: result for result in view.open_ports}
+        report.print(changes_panel([now[port] for port in changes["opened"]],
+                                   changes["closed"]))
+    # target.ip came out of the resolver, so it is a bare address: nothing to escape.
+    return report.export_html(theme=MONOKAI, code_format=HTML_PAGE.format(title=target.ip))
 
 
 # --- Interactive menu ---------------------------------------------------------
@@ -728,7 +783,8 @@ def interactive(console: Console, args: argparse.Namespace) -> int:
                            args.timeout, not args.no_banner)
             findings = [] if args.no_audit else do_audit(console, target, view)
             export_results(console, target, view, args.json, args.csv,
-                           args.sarif, findings)
+                           args.sarif, findings, html_path=args.html,
+                           audited=not args.no_audit)
 
         console.print(Rule(style="rs.rule"))
 
@@ -792,6 +848,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--csv", metavar="FILE", help="write open ports to CSV")
     parser.add_argument("--sarif", metavar="FILE",
                         help="write findings as SARIF 2.1.0 for code scanning")
+    parser.add_argument("--html", metavar="FILE",
+                        help="write the scan, audit and changes as a self-contained web page")
     parser.add_argument("--baseline", metavar="FILE",
                         help="compare with an earlier --json export: what opened, what closed")
     parser.add_argument("--net-info", action="store_true",
@@ -809,7 +867,7 @@ def main(argv: list[str] | None = None) -> int:
         # A pipeline gate that passes because nothing was checked is worse than none.
         parser.error("--fail-on and --sarif need the audit: drop --no-audit")
     sweep = bool(args.target and "/" in args.target)
-    if sweep and (args.json or args.csv or args.sarif or args.fail_on):
+    if sweep and (args.json or args.csv or args.sarif or args.html or args.fail_on):
         parser.error("a subnet sweep only finds hosts; exports and --fail-on are for port scans")
     if args.baseline and (not args.target or sweep or args.ping_only):
         parser.error("--baseline compares port scans: give it one host to scan")
@@ -868,7 +926,8 @@ def main(argv: list[str] | None = None) -> int:
         findings = [] if args.no_audit else do_audit(console, target, view)
         changes = do_compare(console, target, view, ports, baseline) if baseline else None
         exported = export_results(console, target, view, args.json, args.csv,
-                                  args.sarif, findings, changes)
+                                  args.sarif, findings, changes, html_path=args.html,
+                                  audited=not args.no_audit)
         if view.done < view.total:
             return 130
         if args.fail_on and any(SEVERITIES.index(f.severity) >= SEVERITIES.index(args.fail_on)
