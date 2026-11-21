@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.3.0 - 2026-11-20
+
+### Added
+- **Host discovery**: give a subnet such as `192.168.1.0/24` instead of a host and
+  every address is pinged at once; the ones that answer are listed with reverse DNS
+  and an OS guess. Capped at a /20. Menu entry `9` offers this machine's /24.
+- **Baselines**: `--baseline FILE` compares a scan with an earlier `--json` export and
+  shows which ports are newly open and which have closed. The changes also go into
+  the new JSON export.
+- **HTML report**: `--html FILE` writes the scan, audit and baseline changes as one
+  self-contained page in the current palette.
+- **Banner rules** in the audit: SSH protocol 1, OpenSSH releases affected by
+  regreSSHion (CVE-2024-6387), and the backdoored vsftpd 2.3.4 and ProFTPD 1.3.3c.
+  31 rules in all.
+- `-x, --exclude PORTS` leaves ports out of a scan, with the same syntax as `--ports`.
+
 ## 1.2.0 - 2026-11-12
 
 ### Added
