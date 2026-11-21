@@ -856,6 +856,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="write the scan, audit and changes as a self-contained web page")
     parser.add_argument("--baseline", metavar="FILE",
                         help="compare with an earlier --json export: what opened, what closed")
+    parser.add_argument("--fail-on-change", action="store_true",
+                        help="exit 1 when any port opened or closed since the baseline")
     parser.add_argument("--net-info", action="store_true",
                         help="show this machine's addresses and exit")
     parser.add_argument("-V", "--version", action="version",
@@ -875,6 +877,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("a subnet sweep only finds hosts; exports and --fail-on are for port scans")
     if args.baseline and (not args.target or sweep or args.ping_only):
         parser.error("--baseline compares port scans: give it one host to scan")
+    if args.fail_on_change and not args.baseline:
+        parser.error("--fail-on-change needs a --baseline to compare with")
     console = build_console(resolve_palette(args))
     launched_bare = not argv
 
@@ -937,6 +941,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.fail_on and any(SEVERITIES.index(f.severity) >= SEVERITIES.index(args.fail_on)
                                 for f in findings):
             notice(console, f"findings at {args.fail_on} or above: exiting 1", "rs.bad")
+            return 1
+        if args.fail_on_change and changes and (changes["opened"] or changes["closed"]):
+            notice(console, "ports changed since the baseline: exiting 1", "rs.bad")
             return 1
         return 0 if exported else 1
     except KeyboardInterrupt:

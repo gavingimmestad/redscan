@@ -744,3 +744,33 @@ def test_the_rate_reaches_the_scanner(monkeypatch):
     monkeypatch.setattr(cli, "scan_ports", fake)
     cli.do_scan(make_console(200), TARGET, [22], 10, 0.5, False, 2.5)
     assert seen == [2.5]
+
+
+# --- Failing on change --------------------------------------------------------
+
+def run_against_baseline(monkeypatch, tmp_path, baseline_ports, now_open, *flags):
+    before = write_baseline(tmp_path, *baseline_ports)
+    monkeypatch.setattr(cli, "build_console", lambda palette="red": make_console(200))
+    monkeypatch.setattr(cli, "boot", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "resolve_or_report", lambda console, host: TARGET)
+    monkeypatch.setattr(cli, "do_scan", lambda *a, **k: scanned(*now_open))
+    return cli.main(["10.0.0.5", "-p", "22,80", "--no-audit", "--baseline", before, *flags])
+
+
+@pytest.mark.parametrize("now_open", [(22, 80), (), (80,)])
+def test_fail_on_change_exits_one_when_ports_moved(monkeypatch, tmp_path, now_open):
+    assert run_against_baseline(monkeypatch, tmp_path, [22], now_open, "--fail-on-change") == 1
+
+
+def test_fail_on_change_passes_when_nothing_moved(monkeypatch, tmp_path):
+    assert run_against_baseline(monkeypatch, tmp_path, [22], [22], "--fail-on-change") == 0
+
+
+def test_without_the_flag_a_change_is_only_reported(monkeypatch, tmp_path):
+    assert run_against_baseline(monkeypatch, tmp_path, [22], [22, 80]) == 0
+
+
+def test_fail_on_change_needs_a_baseline(capsys):
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["10.0.0.5", "--fail-on-change"])
+    assert stopped.value.code == 2

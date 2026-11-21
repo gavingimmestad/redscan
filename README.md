@@ -163,6 +163,13 @@ is not compared at all. With `--json` as well, the new export records the
 changes under `changes_since_baseline`. The baseline file is read before the
 scan starts, so a wrong path fails in a second rather than after a full sweep.
 
+Add `--fail-on-change` and the exit code says it too, which turns a scheduled
+scan into an alarm:
+
+```bash
+redscan 10.0.0.5 -p full --baseline known-good.json --fail-on-change || notify-me
+```
+
 ### Palettes
 
 ```
@@ -210,6 +217,7 @@ heights, counts and progress mean exactly the same thing in every one of them.
 | `--sarif` | Write findings as SARIF 2.1.0 |
 | `--html` | Write the scan, audit and baseline changes as one self-contained web page |
 | `--baseline FILE` | Compare with an earlier `--json` export; the changes go into the new JSON too |
+| `--fail-on-change` | With `--baseline`, exit `1` if any port opened or closed |
 | `--net-info` | Show local addresses and exit |
 
 ### Reading the results
