@@ -103,6 +103,17 @@ def _ranged(kind: type, low: float, high: float, what: str):
 PORT_NUMBER = _ranged(int, 1, 65535, "a port from 1 to 65535")
 
 
+def port_list(spec: str, exclude: str | None = None) -> list[int]:
+    """The ports to scan: ``spec`` minus ``exclude``. Raises ValueError on a bad spec."""
+    ports = parse_ports(spec)
+    if exclude:
+        skip = set(parse_ports(exclude))
+        ports = [port for port in ports if port not in skip]
+        if not ports:
+            raise ValueError("--exclude leaves no ports to scan")
+    return ports
+
+
 # --- Palette plumbing ---------------------------------------------------------
 
 _theme_depth = 0
@@ -590,22 +601,18 @@ def interactive(console: Console, args: argparse.Namespace) -> int:
             continue
         console.print(target_panel(target))
 
-        if choice in {"1", "6"}:
-            ports = parse_ports("top")
-        elif choice == "2":
+        spec = {"1": "top", "6": "top", "3": "full"}.get(choice, "")
+        if choice == "2":
             spec = ask(console, "ports (e.g. 22,80,443 or 1-1024)", "1-1024")
             if not spec:
                 continue
-            try:
-                ports = parse_ports(spec)
-            except ValueError as exc:
-                notice(console, str(exc), "rs.bad")
-                continue
         elif choice == "3":
             notice(console, "full sweep: 65,535 ports - this takes a while", "rs.warn")
-            ports = parse_ports("full")
-        else:
-            ports = []
+        try:
+            ports = port_list(spec, args.exclude) if spec else []
+        except ValueError as exc:
+            notice(console, str(exc), "rs.bad")
+            continue
 
         if choice in {"4", "6"}:
             count = 0 if choice == "4" else 4
@@ -644,6 +651,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("target", nargs="?", help="hostname or IP address")
     parser.add_argument("-p", "--ports", default="top",
                         help="ports: 'top', 'full', '22,80,443' or '1-1024'")
+    parser.add_argument("-x", "--exclude", metavar="PORTS",
+                        help="ports to leave out, same syntax as --ports")
     parser.add_argument("-P", "--ping", action="store_true",
                         help="ping the target before scanning")
     parser.add_argument("--ping-only", action="store_true",
@@ -739,7 +748,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         try:
-            ports = parse_ports(args.ports)
+            ports = port_list(args.ports, args.exclude)
         except ValueError as exc:
             notice(console, str(exc), "rs.bad")
             return 2

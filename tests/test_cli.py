@@ -491,3 +491,53 @@ def test_a_failed_export_shows_in_the_exit_code(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "do_scan", lambda *a, **k: complete)
     assert cli.main(["10.0.0.5", "-p", "22", "--csv", str(tmp_path)]) == 1
     assert cli.main(["10.0.0.5", "-p", "22", "--csv", str(tmp_path / "ok.csv")]) == 0
+
+
+# --- Excluding ports ----------------------------------------------------------
+
+def test_exclude_takes_ports_out_of_the_list():
+    assert cli.port_list("20-25", "21,23-24") == [20, 22, 25]
+
+
+def test_exclude_understands_top():
+    assert cli.port_list("1-1024", "top") == [p for p in range(1, 1025)
+                                              if p not in cli.parse_ports("top")]
+
+
+def test_no_exclude_changes_nothing():
+    assert cli.port_list("top", None) == cli.parse_ports("top")
+
+
+@pytest.mark.parametrize("exclude", ["22", "1-100"])
+def test_excluding_everything_is_an_error_not_an_empty_scan(exclude):
+    with pytest.raises(ValueError, match="no ports"):
+        cli.port_list("22", exclude)
+
+
+def test_main_scans_without_the_excluded_ports(monkeypatch):
+    seen = []
+    monkeypatch.setattr(cli, "build_console", lambda palette="red": make_console(200))
+    monkeypatch.setattr(cli, "boot", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "resolve_or_report", lambda console, host: TARGET)
+    monkeypatch.setattr(cli, "do_scan", lambda c, t, ports, *a: seen.append(ports)
+                        or finished_view())
+    assert cli.main(["10.0.0.5", "-p", "9100-9102", "-x", "9101", "--no-audit"]) == 0
+    assert seen == [[9100, 9102]]
+
+
+def test_a_bad_exclude_spec_is_reported_not_raised(monkeypatch):
+    monkeypatch.setattr(cli, "build_console", lambda palette="red": make_console(120))
+    monkeypatch.setattr(cli, "boot", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "resolve_or_report", lambda console, host: TARGET)
+    assert cli.main(["10.0.0.5", "-x", "nope"]) == 2
+
+
+def test_the_menu_applies_exclude_too(monkeypatch):
+    console = make_console(120)
+    feed(console, monkeypatch, "2", "127.0.0.1", "80-82")
+    seen = []
+    monkeypatch.setattr(cli, "resolve_or_report", lambda c, h: TARGET)
+    monkeypatch.setattr(cli, "do_scan", lambda c, t, ports, *a: seen.append(ports)
+                        or finished_view())
+    assert cli.interactive(console, parse("-x", "81", "--no-audit")) == 0
+    assert seen == [[80, 82]]
