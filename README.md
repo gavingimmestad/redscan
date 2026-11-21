@@ -116,6 +116,7 @@ redscan 8.8.8.8 --ping-only -c 0    # continuous ping monitor, Ctrl+C to stop
 redscan router.lan -P -p top        # ping first, then scan
 redscan 10.0.0.5 --tcp-ping 443     # latency to one port, no ICMP
 redscan 192.168.1.0/24              # find the hosts on a subnet
+redscan 192.168.1.0/24 --csv hosts.csv   # ...and keep the list
 redscan scanme.nmap.org --json out.json --csv ports.csv
 redscan 10.0.0.5 --baseline out.json  # what opened and closed since then
 redscan 10.0.0.5 --html report.html   # the results as a page you can send someone
@@ -136,6 +137,8 @@ their reverse DNS name and a TTL-based OS guess. Host bits are fine
 so a mistyped `/8` cannot start sixteen million pings. Menu entry `9` offers this
 machine's own /24. Hosts that drop ICMP, which includes Windows on a public
 network profile, will not show up.
+
+`--json` and `--csv` work here too, writing one row per host that answered.
 
 ### When a target goes offline
 

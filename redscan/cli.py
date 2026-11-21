@@ -425,11 +425,11 @@ def _wait(live: Live, target: Target, stats: PingStats, history: list[Pong],
 
 
 def do_discover(console: Console, spec: str, timeout_ms: int,
-                workers: int = SWEEP_WORKERS) -> tuple[list[Host], bool] | None:
+                workers: int = SWEEP_WORKERS) -> tuple[str, list[Host], bool] | None:
     """Ping every address in a subnet behind a live view.
 
-    Returns the hosts that answered and whether the sweep finished, or None when
-    ``spec`` is not a subnet worth sweeping (already reported).
+    Returns the subnet as swept, the hosts that answered and whether the sweep
+    finished, or None when ``spec`` is not a subnet worth sweeping (already reported).
     """
     try:
         network = parse_subnet(spec)
@@ -457,7 +457,7 @@ def do_discover(console: Console, spec: str, timeout_ms: int,
     finally:
         results.close()
     console.print(discovery_summary(label, found, done, len(ips)))
-    return found, done == len(ips)
+    return label, found, done == len(ips)
 
 
 def do_network_info(console: Console) -> None:
@@ -575,48 +575,64 @@ def export_results(console: Console, target: Target, view: ScanView,
         }
         if changes is not None:
             payload["changes_since_baseline"] = changes
-        path = Path(json_path)
-        try:
-            path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-            notice(console, f"json written to {path.resolve()}", "rs.good")
-        except OSError as exc:
-            notice(console, f"could not write {path}: {exc.strerror or exc}", "rs.bad")
-            ok = False
-
+        ok &= _save(console, "json", json_path, _text(json.dumps(payload, indent=2)))
     if csv_path:
-        path = Path(csv_path)
-        try:
-            with path.open("w", newline="", encoding="utf-8") as handle:
-                writer = csv.writer(handle)
-                writer.writerow(["port", "state", "service", "latency_ms", "banner"])
-                for result in sorted(view.open_ports, key=lambda r: r.port):
-                    writer.writerow([result.port, result.state, result.service,
-                                     result.latency_ms, _spreadsheet_safe(result.banner or "")])
-            notice(console, f"csv written to {path.resolve()}", "rs.good")
-        except OSError as exc:
-            notice(console, f"could not write {path}: {exc.strerror or exc}", "rs.bad")
-            ok = False
-
+        ok &= _save(console, "csv", csv_path, _csv(
+            ["port", "state", "service", "latency_ms", "banner"],
+            [[result.port, result.state, result.service, result.latency_ms,
+              _spreadsheet_safe(result.banner or "")]
+             for result in sorted(view.open_ports, key=lambda r: r.port)]))
     if sarif_path:
-        path = Path(sarif_path)
-        try:
-            path.write_text(json.dumps(sarif_log(target, list(findings)), indent=2),
-                            encoding="utf-8")
-            notice(console, f"sarif written to {path.resolve()}", "rs.good")
-        except OSError as exc:
-            notice(console, f"could not write {path}: {exc.strerror or exc}", "rs.bad")
-            ok = False
-
+        ok &= _save(console, "sarif", sarif_path,
+                    _text(json.dumps(sarif_log(target, list(findings)), indent=2)))
     if html_path:
-        path = Path(html_path)
-        try:
-            path.write_text(html_report(target, view, list(findings), changes, audited),
-                            encoding="utf-8")
-            notice(console, f"html written to {path.resolve()}", "rs.good")
-        except OSError as exc:
-            notice(console, f"could not write {path}: {exc.strerror or exc}", "rs.bad")
-            ok = False
+        ok &= _save(console, "html", html_path,
+                    _text(html_report(target, view, list(findings), changes, audited)))
     return ok
+
+
+def export_hosts(console: Console, subnet: str, found: list[Host], finished: bool,
+                 json_path: str | None, csv_path: str | None) -> bool:
+    """Write a sweep's live hosts. Returns False if any write failed."""
+    hosts = sorted(found, key=lambda host: ipaddress.ip_address(host.ip))
+    ok = True
+    if json_path:
+        payload = {"subnet": subnet, "complete": finished, "hosts": [
+            {"ip": host.ip, "name": host.name, "latency_ms": host.pong.latency_ms,
+             "ttl": host.pong.ttl} for host in hosts]}
+        ok &= _save(console, "json", json_path, _text(json.dumps(payload, indent=2)))
+    if csv_path:
+        # A PTR name is remote text, as able to be a formula as any banner.
+        ok &= _save(console, "csv", csv_path, _csv(
+            ["ip", "name", "latency_ms", "ttl"],
+            [[host.ip, _spreadsheet_safe(host.name or ""), host.pong.latency_ms, host.pong.ttl]
+             for host in hosts]))
+    return ok
+
+
+def _save(console: Console, kind: str, where: str, write) -> bool:
+    """Run one export's ``write(path)``, reporting rather than raising on a bad path."""
+    path = Path(where)
+    try:
+        write(path)
+    except OSError as exc:
+        notice(console, f"could not write {path}: {exc.strerror or exc}", "rs.bad")
+        return False
+    notice(console, f"{kind} written to {path.resolve()}", "rs.good")
+    return True
+
+
+def _text(content: str):
+    return lambda path: path.write_text(content, encoding="utf-8")
+
+
+def _csv(header: list[str], rows: list[list]):
+    def write(path: Path) -> None:
+        with path.open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(header)
+            writer.writerows(rows)
+    return write
 
 
 HTML_PAGE = """<!DOCTYPE html>
@@ -733,8 +749,10 @@ def interactive(console: Console, args: argparse.Namespace) -> int:
 
         if choice == "9":
             subnet = ask(console, "subnet", f"{local_ip()}/24")
-            if subnet:
-                do_discover(console, subnet, args.timeout_ms, min(args.workers, SWEEP_WORKERS))
+            swept = do_discover(console, subnet, args.timeout_ms,
+                                min(args.workers, SWEEP_WORKERS)) if subnet else None
+            if swept:
+                export_hosts(console, *swept, args.json, args.csv)
             console.print(Rule(style="rs.rule"))
             continue
 
@@ -873,8 +891,8 @@ def main(argv: list[str] | None = None) -> int:
         # A pipeline gate that passes because nothing was checked is worse than none.
         parser.error("--fail-on and --sarif need the audit: drop --no-audit")
     sweep = bool(args.target and "/" in args.target)
-    if sweep and (args.json or args.csv or args.sarif or args.html or args.fail_on):
-        parser.error("a subnet sweep only finds hosts; exports and --fail-on are for port scans")
+    if sweep and (args.sarif or args.html or args.fail_on):
+        parser.error("a subnet sweep finds hosts: --sarif, --html and --fail-on are for port scans")
     if args.baseline and (not args.target or sweep or args.ping_only):
         parser.error("--baseline compares port scans: give it one host to scan")
     if args.fail_on_change and not args.baseline:
@@ -907,7 +925,10 @@ def main(argv: list[str] | None = None) -> int:
         if sweep:
             swept = do_discover(console, args.target, args.timeout_ms,
                                 min(args.workers, SWEEP_WORKERS))
-            return 2 if swept is None else 0 if swept[1] else 130
+            if swept is None:
+                return 2
+            exported = export_hosts(console, *swept, args.json, args.csv)
+            return 130 if not swept[2] else 0 if exported else 1
 
         target = resolve_or_report(console, args.target)
         if target is None:

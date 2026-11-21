@@ -570,8 +570,7 @@ def test_a_bad_subnet_returns_two(monkeypatch):
     assert cli.main(["10.0.0.0/8"]) == 2
 
 
-@pytest.mark.parametrize("flag", [["--json", "a.json"], ["--csv", "a.csv"],
-                                  ["--sarif", "a.sarif"], ["--fail-on", "high"]])
+@pytest.mark.parametrize("flag", [["--sarif", "a.sarif"], ["--fail-on", "high"]])
 def test_a_sweep_refuses_flags_it_cannot_honour(flag, capsys):
     with pytest.raises(SystemExit) as stopped:
         cli.main(["10.0.0.0/29", *flag])
@@ -774,3 +773,37 @@ def test_fail_on_change_needs_a_baseline(capsys):
     with pytest.raises(SystemExit) as stopped:
         cli.main(["10.0.0.5", "--fail-on-change"])
     assert stopped.value.code == 2
+
+
+# --- Sweep exports --------------------------------------------------------------
+
+def test_a_sweep_exports_its_hosts(monkeypatch, tmp_path):
+    json_path, csv_path = tmp_path / "hosts.json", tmp_path / "hosts.csv"
+    fake_sweep(monkeypatch, alive=("10.0.0.6", "10.0.0.2"))
+    from redscan import net
+    monkeypatch.setattr(net, "_reverse_dns", lambda ip: "=cmd()" if ip == "10.0.0.6" else None)
+    monkeypatch.setattr(cli, "build_console", lambda palette="red": make_console(200))
+    monkeypatch.setattr(cli, "boot", lambda *a, **k: None)
+    assert cli.main(["10.0.0.0/29", "--json", str(json_path), "--csv", str(csv_path)]) == 0
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+    assert (data["subnet"], data["complete"]) == ("10.0.0.0/29", True)
+    assert [h["ip"] for h in data["hosts"]] == ["10.0.0.2", "10.0.0.6"]
+    assert data["hosts"][0] == {"ip": "10.0.0.2", "name": None, "latency_ms": 1.0, "ttl": 64}
+    rows = list(csv.DictReader(csv_path.open(encoding="utf-8", newline="")))
+    assert [(r["ip"], r["name"]) for r in rows] == [("10.0.0.2", ""), ("10.0.0.6", "'=cmd()")]
+
+
+def test_a_failed_sweep_export_shows_in_the_exit_code(monkeypatch, tmp_path):
+    fake_sweep(monkeypatch)
+    monkeypatch.setattr(cli, "build_console", lambda palette="red": make_console(200))
+    monkeypatch.setattr(cli, "boot", lambda *a, **k: None)
+    assert cli.main(["10.0.0.0/29", "--json", str(tmp_path)]) == 1
+
+
+def test_the_menu_sweep_exports_too(monkeypatch, tmp_path):
+    json_path = tmp_path / "hosts.json"
+    console = make_console(140)
+    feed(console, monkeypatch, "9", "10.0.0.0/30")
+    fake_sweep(monkeypatch, alive=("10.0.0.1",))
+    assert cli.interactive(console, parse("--json", str(json_path))) == 0
+    assert json.loads(json_path.read_text(encoding="utf-8"))["hosts"][0]["ip"] == "10.0.0.1"
