@@ -66,6 +66,7 @@ palette whose hues rotate while you watch.
 | **HTTP header audit** | Missing HSTS, CSP, `X-Content-Type-Options` and clickjacking protection, cleartext HTTP with no redirect, version-leaking `Server` headers |
 | **CI gate** | `--fail-on high` exits 1 when a finding is that severe; `--sarif` writes SARIF 2.1.0 for code-scanning dashboards |
 | **Ping monitor** | Live ICMP latency with per-reply heat bars, a history sparkline, loss, jitter and a TTL-based OS guess |
+| **Host discovery** | Give it a subnet instead of a host and it pings every address in it at once, then lists who answered with reverse DNS and an OS guess. Up to a /20 per sweep |
 | **TCP ping** | Latency to a single port, for the many networks where ICMP is dropped on the floor |
 | **No admin needed** | No raw sockets anywhere — ICMP goes through the system `ping`, everything else is a plain TCP connect |
 | **Exports** | `--json` and `--csv` for when the pretty version has to become a ticket |
@@ -112,6 +113,7 @@ redscan 10.0.0.5 -p full -x 9100,515   # everything but the printers
 redscan 8.8.8.8 --ping-only -c 0    # continuous ping monitor, Ctrl+C to stop
 redscan router.lan -P -p top        # ping first, then scan
 redscan 10.0.0.5 --tcp-ping 443     # latency to one port, no ICMP
+redscan 192.168.1.0/24              # find the hosts on a subnet
 redscan scanme.nmap.org --json out.json --csv ports.csv
 redscan --net-info                  # this machine's addresses
 redscan --trip 192.168.1.1          # same scan, considerably less red
@@ -120,6 +122,16 @@ redscan --palette vapor             # pick a specific palette
 redscan --list-palettes             # see them all first
 redscan 10.0.0.5 --fail-on high --sarif findings.sarif   # gate a pipeline
 ```
+
+### Finding hosts
+
+Give a subnet in CIDR form and RedScan sweeps it instead of scanning ports:
+every address is pinged, 64 at a time, and the ones that answer are listed with
+their reverse DNS name and a TTL-based OS guess. Host bits are fine
+(`192.168.1.77/24` sweeps `192.168.1.0/24`), and a sweep stops at 4,096 addresses
+so a mistyped `/8` cannot start sixteen million pings. Menu entry `9` offers this
+machine's own /24. Hosts that drop ICMP, which includes Windows on a public
+network profile, will not show up.
 
 ### When a target goes offline
 

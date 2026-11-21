@@ -616,6 +616,52 @@ def inspect_ports(target: Target, results: Iterable[PortResult],
             pool.shutdown(wait=False, cancel_futures=True)
 
 
+# --- Host discovery -----------------------------------------------------------
+
+MAX_SWEEP = 4096        # addresses, a /20: anything bigger is a typo or a very long afternoon
+SWEEP_WORKERS = 64      # each one is a ping process, not a socket
+
+
+def parse_subnet(spec: str) -> ipaddress.IPv4Network:
+    """An IPv4 subnet such as ``192.168.1.0/24``; host bits are allowed and dropped."""
+    try:
+        network = ipaddress.IPv4Network(spec.strip(), strict=False)
+    except ValueError as exc:
+        raise ValueError(f"bad subnet {spec!r}: {exc}") from None
+    if network.num_addresses > MAX_SWEEP:
+        raise ValueError(f"{network} is {network.num_addresses:,} addresses; "
+                         f"a sweep stops at {MAX_SWEEP:,} (a /20)")
+    return network
+
+
+@dataclass(slots=True)
+class Host:
+    """One address from a sweep, and whether it answered."""
+
+    ip: str
+    pong: Pong
+    name: str | None = None
+
+
+def discover_hosts(ips: Iterable[str], timeout_ms: int = 1200,
+                   workers: int = SWEEP_WORKERS) -> Iterator[Host]:
+    """Ping every address concurrently, yielding each one as it answers or gives up."""
+    def check(ip: str) -> Host:
+        pong = icmp_ping(ip, 0, timeout_ms)
+        name = _reverse_dns(ip) if pong.alive else None
+        return Host(ip, pong, _clean(name) if name else None)   # a PTR record is remote text
+
+    ips = list(ips)
+    if not ips:
+        return
+    pool = ThreadPoolExecutor(max_workers=max(1, min(workers, len(ips))))
+    try:
+        for future in as_completed([pool.submit(check, ip) for ip in ips]):
+            yield future.result()
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
 def parse_ports(spec: str) -> list[int]:
     """Parse '22,80,1000-2000,top' into a sorted list of unique ports."""
     spec = (spec or "").strip().lower()

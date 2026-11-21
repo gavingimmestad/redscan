@@ -313,3 +313,41 @@ def test_impossible_port_specs_are_refused(spec):
 ])
 def test_the_os_guess(ttl, expected):
     assert net.guess_os(ttl) == expected
+
+
+# --- Host discovery -----------------------------------------------------------
+
+def test_parse_subnet_drops_host_bits():
+    assert str(net.parse_subnet(" 192.168.1.77/24 ")) == "192.168.1.0/24"
+
+
+@pytest.mark.parametrize("spec", ["192.168.1.0/33", "300.1.1.0/24", "fe80::/64", "nope/24"])
+def test_parse_subnet_refuses_nonsense(spec):
+    with pytest.raises(ValueError, match="bad subnet"):
+        net.parse_subnet(spec)
+
+
+def test_parse_subnet_refuses_a_sweep_that_would_take_all_day():
+    assert net.parse_subnet("10.0.0.0/20").num_addresses == net.MAX_SWEEP
+    with pytest.raises(ValueError, match="stops at"):
+        net.parse_subnet("10.0.0.0/19")
+
+
+def test_discover_hosts_pings_every_address_and_names_the_live_ones(monkeypatch):
+    alive = {"10.0.0.2": 3.0, "10.0.0.5": 9.0}
+    monkeypatch.setattr(net, "icmp_ping", lambda ip, seq, timeout_ms: net.Pong(
+        seq, alive.get(ip), ttl=64 if ip in alive else None))
+    looked_up = []
+    monkeypatch.setattr(net, "_reverse_dns",
+                        lambda ip: looked_up.append(ip) or f"box\x1b[31m-{ip[-1]}.lan")
+    ips = [str(ip) for ip in net.parse_subnet("10.0.0.0/29").hosts()]
+    hosts = {h.ip: h for h in net.discover_hosts(ips, workers=4)}
+    assert sorted(hosts) == ips                       # every address reported once
+    assert {ip for ip, h in hosts.items() if h.pong.alive} == set(alive)
+    assert sorted(looked_up) == sorted(alive)         # no PTR lookups for the silent ones
+    assert hosts["10.0.0.2"].name == "box[31m-2.lan"  # escape stripped from remote text
+    assert hosts["10.0.0.3"].name is None
+
+
+def test_discover_hosts_with_nothing_to_do():
+    assert list(net.discover_hosts([])) == []

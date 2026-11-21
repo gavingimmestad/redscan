@@ -541,3 +541,48 @@ def test_the_menu_applies_exclude_too(monkeypatch):
                         or finished_view())
     assert cli.interactive(console, parse("-x", "81", "--no-audit")) == 0
     assert seen == [[80, 82]]
+
+
+# --- Subnet sweeps ------------------------------------------------------------
+
+def fake_sweep(monkeypatch, alive=("10.0.0.2",)):
+    from redscan import net
+    monkeypatch.setattr(net, "icmp_ping", lambda ip, seq, timeout_ms: net.Pong(
+        seq, 1.0 if ip in alive else None, ttl=64 if ip in alive else None))
+    monkeypatch.setattr(net, "_reverse_dns", lambda ip: None)
+
+
+def test_a_subnet_target_sweeps_instead_of_resolving(monkeypatch):
+    console = make_console(140)
+    fake_sweep(monkeypatch)
+    monkeypatch.setattr(cli, "build_console", lambda palette="red": console)
+    monkeypatch.setattr(cli, "boot", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "resolve_or_report", lambda *a: pytest.fail("resolved"))
+    monkeypatch.setattr(cli, "do_scan", lambda *a, **k: pytest.fail("port scanned"))
+    assert cli.main(["10.0.0.0/29"]) == 0
+    out = console.export_text()
+    assert "10.0.0.2" in out and "6 of 6" in out
+
+
+def test_a_bad_subnet_returns_two(monkeypatch):
+    monkeypatch.setattr(cli, "build_console", lambda palette="red": make_console(140))
+    monkeypatch.setattr(cli, "boot", lambda *a, **k: None)
+    assert cli.main(["10.0.0.0/8"]) == 2
+
+
+@pytest.mark.parametrize("flag", [["--json", "a.json"], ["--csv", "a.csv"],
+                                  ["--sarif", "a.sarif"], ["--fail-on", "high"]])
+def test_a_sweep_refuses_flags_it_cannot_honour(flag, capsys):
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["10.0.0.0/29", *flag])
+    assert stopped.value.code == 2
+
+
+def test_the_menu_sweeps_the_local_subnet_by_default(monkeypatch):
+    console = make_console(140)
+    feed(console, monkeypatch, "9", "")
+    seen = []
+    monkeypatch.setattr(cli, "local_ip", lambda: "192.168.7.42")
+    monkeypatch.setattr(cli, "do_discover", lambda c, spec, *a: seen.append(spec))
+    assert cli.interactive(console, parse()) == 0
+    assert seen == ["192.168.7.42/24"]

@@ -9,6 +9,7 @@ it all sits still, exactly as it did in 1.0.
 
 from __future__ import annotations
 
+import ipaddress
 import time
 from collections import Counter
 from dataclasses import dataclass, field
@@ -35,7 +36,7 @@ from rich.text import Text
 
 from .audit import SEVERITIES, Finding
 from .banner import sweep_bar
-from .net import PingStats, Pong, PortResult, Target, guess_os
+from .net import MAX_SWEEP, Host, PingStats, Pong, PortResult, Target, guess_os
 from .theme import (
     cycle_color,
     flowing_text,
@@ -553,6 +554,54 @@ def ping_summary(target: Target, stats: PingStats, history: list[Pong]) -> Rende
         box_style=box.DOUBLE,
         padding=(1, 2),
     )
+
+
+def hosts_table(hosts: list[Host], limit: int = 18) -> Table:
+    """The hosts that answered a sweep, in address order."""
+    table = Table(box=box.SIMPLE_HEAD, border_style="rs.border.dim",
+                  header_style=f"bold {role('strong')}", expand=True, pad_edge=False)
+    table.add_column("ADDRESS", style=f"bold {role('hot')}", width=15, no_wrap=True)
+    table.add_column("NAME", style="rs.value", ratio=1, no_wrap=True, overflow="ellipsis")
+    table.add_column("RTT", justify="right", style="rs.muted", width=8, no_wrap=True)
+    table.add_column("OS GUESS", style="rs.muted", width=26, no_wrap=True)
+    ordered = sorted(hosts, key=lambda h: ipaddress.ip_address(h.ip))
+    for host in ordered[:limit]:
+        table.add_row(host.ip, Text(host.name) if host.name else "—",
+                      f"{host.pong.latency_ms:.0f} ms", guess_os(host.pong.ttl))
+    if not ordered:
+        table.add_row("—", Text("waiting", style="rs.muted"), "—", "—")
+    elif len(ordered) > limit:
+        table.add_row("…", Text(f"+{len(ordered) - limit} more", style="rs.hot"), "", "")
+    return table
+
+
+def discovery_view(subnet: str, progress: Progress, found: list[Host]) -> RenderableType:
+    """Live host sweep: progress, then whoever has answered so far."""
+    return Group(
+        frame(Align.center(heading("R E D S C A N   ::   H O S T   D I S C O V E R Y"))),
+        frame(Group(Align.center(Text(subnet, style=f"bold {role('glow')}")), progress),
+              "SWEEPING", offset=0.3),
+        frame(hosts_table(found), "LIVE HOSTS", offset=0.45),
+    )
+
+
+def discovery_summary(subnet: str, found: list[Host], done: int, total: int) -> RenderableType:
+    """Closing report for a host sweep."""
+    finished = done >= total
+    if found:
+        verdict = heading(f"{len(found)} HOST{'S' if len(found) != 1 else ''} UP")
+    else:
+        verdict = Text("NO HOSTS ANSWERED - nothing there, or ICMP is filtered", style="rs.muted")
+    rows: list[tuple[str, RenderableType]] = [
+        ("subnet", Text(subnet, style=f"bold {role('bright')}")),
+        ("addresses pinged", Text(f"{done:,} of {total:,}", style="rs.value")),
+        ("answered", Text(str(len(found)), style="rs.open")),
+    ]
+    pieces: list[RenderableType] = [Align.center(verdict), Rule(style="rs.rule"), kv_table(rows)]
+    if found:
+        pieces.extend([Rule(style="rs.rule"), hosts_table(found, limit=MAX_SWEEP)])
+    return frame(Group(*pieces), "DISCOVERY COMPLETE" if finished else "DISCOVERY INTERRUPTED",
+                 box_style=box.DOUBLE, padding=(1, 2))
 
 
 def notice(console: Console, message: str, style: str = "rs.warn") -> None:

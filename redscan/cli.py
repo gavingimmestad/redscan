@@ -23,14 +23,18 @@ from . import __version__
 from .audit import SEVERITIES, Finding, analyze
 from .banner import hero, logo_text
 from .net import (
+    SWEEP_WORKERS,
+    Host,
     OutageWatch,
     PingStats,
     Pong,
     Target,
+    discover_hosts,
     icmp_ping,
     inspect_ports,
     local_ip,
     parse_ports,
+    parse_subnet,
     resolve,
     scan_ports,
     tcp_ping,
@@ -52,6 +56,8 @@ from .theme import (
 from .ui import (
     ScanView,
     audit_panel,
+    discovery_summary,
+    discovery_view,
     frame,
     heading,
     make_progress,
@@ -77,6 +83,7 @@ MENU = [
     ("6", "Recon combo", "ping, then scan the top ports in one pass"),
     ("7", "My network", "this machine's addresses"),
     ("8", "Repaint", "switch palette: " + ", ".join(sorted(PALETTES))),
+    ("9", "Find hosts", "ping a whole subnet and list who answers"),
     ("q", "Quit", "close the console"),
 ]
 
@@ -372,6 +379,42 @@ def _wait(live: Live, target: Target, stats: PingStats, history: list[Pong],
         live.update(ping_panel(target, stats, history, console.width))
 
 
+def do_discover(console: Console, spec: str, timeout_ms: int,
+                workers: int = SWEEP_WORKERS) -> tuple[list[Host], bool] | None:
+    """Ping every address in a subnet behind a live view.
+
+    Returns the hosts that answered and whether the sweep finished, or None when
+    ``spec`` is not a subnet worth sweeping (already reported).
+    """
+    try:
+        network = parse_subnet(spec)
+    except ValueError as exc:
+        notice(console, str(exc), "rs.bad")
+        return None
+    label = str(network)
+    ips = [str(ip) for ip in network.hosts()]
+    found: list[Host] = []
+    done = 0
+    progress = make_progress()
+    task = progress.add_task("pinging", total=len(ips))
+    results = discover_hosts(ips, timeout_ms, workers)
+    try:
+        with Live(discovery_view(label, progress, found), console=console,
+                  refresh_per_second=12, transient=True) as live:
+            for host in results:
+                done += 1
+                progress.advance(task)
+                if host.pong.alive:
+                    found.append(host)
+                live.update(discovery_view(label, progress, found))
+    except KeyboardInterrupt:
+        notice(console, "interrupted", "rs.warn")
+    finally:
+        results.close()
+    console.print(discovery_summary(label, found, done, len(ips)))
+    return found, done == len(ips)
+
+
 def do_network_info(console: Console) -> None:
     """Show what this machine looks like from the inside."""
     rows = [
@@ -589,6 +632,13 @@ def interactive(console: Console, args: argparse.Namespace) -> int:
             console.print(Rule(style="rs.rule"))
             continue
 
+        if choice == "9":
+            subnet = ask(console, "subnet", f"{local_ip()}/24")
+            if subnet:
+                do_discover(console, subnet, args.timeout_ms, min(args.workers, SWEEP_WORKERS))
+            console.print(Rule(style="rs.rule"))
+            continue
+
         if choice not in {"1", "2", "3", "4", "5", "6"}:
             notice(console, f"unknown selection {choice!r}", "rs.bad")
             continue
@@ -648,7 +698,9 @@ def build_parser() -> argparse.ArgumentParser:
         description="RedScan - an unreasonably good looking port scanner and IP pinger.",
         epilog="Run with no arguments for the interactive menu.",
     )
-    parser.add_argument("target", nargs="?", help="hostname or IP address")
+    parser.add_argument("target", nargs="?",
+                        help="hostname or IP address, or a subnet such as 192.168.1.0/24 "
+                             "to find the hosts on it")
     parser.add_argument("-p", "--ports", default="top",
                         help="ports: 'top', 'full', '22,80,443' or '1-1024'")
     parser.add_argument("-x", "--exclude", metavar="PORTS",
@@ -711,6 +763,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.no_audit and (args.fail_on or args.sarif):
         # A pipeline gate that passes because nothing was checked is worse than none.
         parser.error("--fail-on and --sarif need the audit: drop --no-audit")
+    sweep = bool(args.target and "/" in args.target)
+    if sweep and (args.json or args.csv or args.sarif or args.fail_on):
+        parser.error("a subnet sweep only finds hosts; exports and --fail-on are for port scans")
     console = build_console(resolve_palette(args))
     launched_bare = not argv
 
@@ -735,6 +790,11 @@ def main(argv: list[str] | None = None) -> int:
 
         if not args.target:
             return interactive(console, args)
+
+        if sweep:
+            swept = do_discover(console, args.target, args.timeout_ms,
+                                min(args.workers, SWEEP_WORKERS))
+            return 2 if swept is None else 0 if swept[1] else 130
 
         target = resolve_or_report(console, args.target)
         if target is None:

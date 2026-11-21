@@ -360,3 +360,38 @@ def test_a_banner_is_shown_literally_and_cannot_crash_the_table(banner):
     console = Console(file=io.StringIO(), width=140, record=True, theme=theme.THEME)
     console.print(ui.port_table([PortResult(21, "open", "ftp", 1.0, banner)]))
     assert banner in console.export_text()
+
+
+# --- Host discovery -----------------------------------------------------------
+
+def sweep_host(ip: str, latency: float = 2.0, name: str | None = None):
+    from redscan.net import Host
+    return Host(ip, Pong(0, latency, ttl=128), name)
+
+
+def test_hosts_table_sorts_by_address_not_text(palette):
+    out = render(ui.hosts_table([sweep_host("10.0.0.10"), sweep_host("10.0.0.9")]), 120)
+    assert out.index("10.0.0.9") < out.index("10.0.0.10")
+    assert "Windows" in out
+
+
+def test_hosts_table_says_how_many_it_left_out(palette):
+    hosts = [sweep_host(f"10.0.0.{i}") for i in range(1, 31)]
+    assert "+12 more" in render(ui.hosts_table(hosts), 120)
+
+
+def test_hosts_table_does_not_read_a_ptr_name_as_markup(palette):
+    assert "[/x]" in render(ui.hosts_table([sweep_host("10.0.0.1", name="[/x]")]), 120)
+
+
+def test_discovery_summary_counts(palette):
+    out = render(ui.discovery_summary("10.0.0.0/29", [sweep_host("10.0.0.3")], 6, 6), 120)
+    assert "1 HOST UP" in out
+    assert "6 of 6" in out
+    assert "DISCOVERY COMPLETE" in out
+
+
+def test_discovery_summary_when_nobody_answers(palette):
+    out = render(ui.discovery_summary("10.0.0.0/29", [], 3, 6), 120)
+    assert "NO HOSTS ANSWERED" in out
+    assert "DISCOVERY INTERRUPTED" in out
