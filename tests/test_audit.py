@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import socket
 import socketserver
 import ssl
 import tempfile
@@ -203,6 +204,46 @@ class BannerTests(unittest.TestCase):
 
     def test_no_banner_no_banner_findings(self):
         self.assertEqual(ids(LAN, PortResult(2222, "open", "x")), [])
+
+
+def with_cookies(*cookies: str, tls: dict | None = TLS_OK) -> PortResult:
+    result = web(8443, 200, ALL_HEADERS, tls)
+    result.http["cookies"] = list(cookies)
+    return result
+
+
+class CookieTests(unittest.TestCase):
+    def test_well_flagged_cookies_pass(self):
+        self.assertEqual(ids(WAN, with_cookies("sid=1; Path=/; Secure; HttpOnly; SameSite=Lax",
+                                               "pref=dark; secure; httponly")), [])
+
+    def test_missing_flags_are_named_per_cookie(self):
+        found = {f.id: f for f in audit.analyze(WAN, [with_cookies(
+            "sid=abc; Path=/; HttpOnly", "theme=dark; Secure", "csrf=x")])}
+        self.assertEqual(found["http-cookie-not-secure"].detail, "Set without it: sid, csrf.")
+        self.assertEqual(found["http-cookie-not-secure"].severity, "medium")
+        self.assertEqual(found["http-cookie-no-httponly"].detail, "Set without it: theme, csrf.")
+
+    def test_secure_is_not_demanded_over_plain_http(self):
+        result = web(8080, 200, {}, None)
+        result.http["cookies"] = ["sid=1; HttpOnly"]
+        self.assertNotIn("http-cookie-not-secure", ids(LAN, result))
+
+    def test_a_flag_in_the_value_does_not_count(self):
+        self.assertIn("http-cookie-not-secure", ids(LAN, with_cookies("note=Secure; HttpOnly")))
+
+    def test_a_long_list_is_cut_short(self):
+        cookies = [f"c{i}=1; Secure" for i in range(8)]
+        detail = next(f.detail for f in audit.analyze(LAN, [with_cookies(*cookies)]))
+        self.assertTrue(detail.endswith("c4 and 3 more."))
+
+    def test_the_probe_keeps_every_set_cookie_header(self):
+        near, far = socket.socketpair()
+        with near, far:
+            far.sendall(b"HTTP/1.1 200 OK\r\nSet-Cookie: a=1; Secure\r\n"
+                        b"Set-Cookie: b=2\x1b[31m; HttpOnly\r\n\r\n")
+            http = net.http_probe(near, "example.test", timeout=1)
+        self.assertEqual(http["cookies"], ["a=1; Secure", "b=2[31m; HttpOnly"])
 
 
 if __name__ == "__main__":

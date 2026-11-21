@@ -61,9 +61,9 @@ palette whose hues rotate while you watch.
 | **88 curated ports** | The ports that actually tell you something, named — `ssh`, `smb`, `redis`, `mongodb`, `plex`, `rabbitmq-ui` and friends |
 | **Full 65,535 sweep** | 400 concurrent socket workers by default, thousands of ports per second on a LAN |
 | **Banner grabbing** | Service fingerprints pulled straight off the socket, with a real `HEAD` request on HTTP-ish ports. Services that introduce themselves (SSH, FTP, SMTP, POP3, IMAP, VNC) are named by what they say, so SSH on 2222 shows as `ssh` |
-| **Security audit** | Every open port is checked against 31 rules; each finding carries a severity, a MITRE ATT&CK technique, a CWE and a fix. Severity depends on scope: SMB on a LAN is `low`, SMB on the internet is `critical` |
+| **Security audit** | Every open port is checked against 33 rules; each finding carries a severity, a MITRE ATT&CK technique, a CWE and a fix. Severity depends on scope: SMB on a LAN is `low`, SMB on the internet is `critical` |
 | **TLS inspection** | Protocol and cipher, certificate subject, issuer and expiry, chain trust, hostname match, and whether the server still accepts TLS 1.0/1.1 |
-| **HTTP header audit** | Missing HSTS, CSP, `X-Content-Type-Options` and clickjacking protection, cleartext HTTP with no redirect, version-leaking `Server` headers |
+| **HTTP header audit** | Cookies without `Secure` or `HttpOnly`, missing HSTS, CSP, `X-Content-Type-Options` and clickjacking protection, cleartext HTTP with no redirect, version-leaking `Server` headers |
 | **CI gate** | `--fail-on high` exits 1 when a finding is that severe; `--sarif` writes SARIF 2.1.0 for code-scanning dashboards |
 | **Ping monitor** | Live ICMP latency with per-reply heat bars, a history sparkline, loss, jitter and a TTL-based OS guess |
 | **Host discovery** | Give it a subnet instead of a host and it pings every address in it at once, then lists who answered with reverse DNS and an OS guess. Up to a /20 per sweep |
@@ -234,7 +234,8 @@ After the scan, RedScan inspects what answered and rules on it:
   databases, unauthenticated data stores, the Docker API and more.
 - **TLS** is checked with a verifying handshake against this machine's trust store,
   then a second one capped at TLS 1.1 to catch deprecated protocols.
-- **HTTP** gets one `HEAD /` and its response headers are judged.
+- **HTTP** gets one `HEAD /` and its response headers are judged, cookies included:
+  a cookie with no `HttpOnly`, or with no `Secure` on an HTTPS service, is flagged by name.
 - **Banners** are read for what they admit to: SSH protocol 1, OpenSSH releases hit
   by regreSSHion (CVE-2024-6387), and the backdoored vsftpd 2.3.4 and ProFTPD 1.3.3c.
   These cost nothing extra, since the banner was grabbed during the scan, and run on

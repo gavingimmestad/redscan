@@ -207,12 +207,38 @@ HTTP_HEADERS = Rule(
 HTTP_VERSION = Rule(
     "http-version-disclosure", "Web server discloses its version", "info", "low",
     "Strip version details from response headers.", "T1592.002", "CWE-200")
+COOKIE_NOT_SECURE = Rule(
+    "http-cookie-not-secure", "Cookie on an HTTPS service lacks the Secure flag", "low", "medium",
+    "Add Secure, so browsers never send the cookie over plain HTTP.", "T1539", "CWE-614")
+COOKIE_NO_HTTPONLY = Rule(
+    "http-cookie-no-httponly", "Cookie readable by page scripts (no HttpOnly)", "info", "low",
+    "Add HttpOnly to every cookie scripts do not need, session cookies above all.",
+    "T1539", "CWE-1004")
+
+
+def _cookie(header: str) -> tuple[str, set[str]]:
+    """A Set-Cookie value as its name and the set of attribute names it carries."""
+    pair, _, attributes = header.partition(";")
+    return (pair.partition("=")[0].strip() or "(unnamed)",
+            {attribute.partition("=")[0].strip().lower() for attribute in attributes.split(";")})
+
+
+def _cookie_findings(port: int, cookies: list[str], over_tls: bool,
+                     public: bool) -> Iterator[Finding]:
+    parsed = [_cookie(header) for header in cookies]
+    # Secure only counts over TLS: browsers ignore it on cookies set over plain HTTP.
+    for rule, flag in ((COOKIE_NOT_SECURE, "secure"), (COOKIE_NO_HTTPONLY, "httponly")):
+        names = [name for name, flags in parsed if flag not in flags]
+        if names and (over_tls or flag != "secure"):
+            more = f" and {len(names) - 5} more" if len(names) > 5 else ""
+            yield rule.at(port, public, f"Set without it: {', '.join(names[:5])}{more}.")
 
 
 def _http_findings(port: int, http: dict, over_tls: bool, public: bool) -> Iterator[Finding]:
     status, headers = http["status"], http["headers"]
     if status == 400:        # it rejected our request outright; its headers say nothing
         return
+    yield from _cookie_findings(port, http.get("cookies", []), over_tls, public)
     redirect = 300 <= status < 400
     if not over_tls and not (redirect and
                              headers.get("location", "").lower().startswith("https://")):

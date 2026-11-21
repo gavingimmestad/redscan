@@ -619,6 +619,7 @@ def http_probe(sock: socket.socket, host: str, timeout: float = 3.0) -> dict | N
     return {
         "status": int(status[1]),
         "headers": {name: _clean(headers[name], 200) for name in _HTTP_KEPT if headers[name]},
+        "cookies": [_clean(cookie, 200) for cookie in headers.get_all("set-cookie") or ()],
     }
 
 
