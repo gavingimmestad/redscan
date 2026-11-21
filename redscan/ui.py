@@ -36,7 +36,7 @@ from rich.text import Text
 
 from .audit import SEVERITIES, Finding
 from .banner import sweep_bar
-from .net import MAX_SWEEP, Host, PingStats, Pong, PortResult, Target, guess_os
+from .net import MAX_SWEEP, SERVICES, Host, PingStats, Pong, PortResult, Target, guess_os
 from .theme import (
     cycle_color,
     flowing_text,
@@ -517,6 +517,31 @@ def audit_panel(results: list[PortResult], findings: list[Finding]) -> Renderabl
     if findings:
         pieces.extend([Rule(style="rs.rule"), findings_table(findings)])
     return frame(Group(*pieces), "SECURITY AUDIT", box_style=box.DOUBLE, padding=(1, 2))
+
+
+def changes_panel(opened: list[PortResult], closed: list[int]) -> RenderableType:
+    """What moved since the baseline: ports that opened, and ports that shut."""
+    if not opened and not closed:
+        verdict = Text("NO CHANGES - the same ports are open as last time", style="rs.good")
+    else:
+        verdict = Text("   ").join([Text(f" {len(opened)} NEWLY OPEN ", style="rs.sev.high"),
+                                    Text(f" {len(closed)} NO LONGER OPEN ", style="rs.sev.low")])
+    pieces: list[RenderableType] = [Align.center(verdict)]
+    if opened or closed:
+        table = Table(box=box.SIMPLE_HEAD, border_style="rs.border.dim",
+                      header_style=f"bold {role('strong')}", expand=True, pad_edge=False)
+        table.add_column("", width=1, no_wrap=True)
+        table.add_column("PORT", justify="right", style=f"bold {role('hot')}", width=6)
+        table.add_column("SERVICE", style="rs.value", width=15, no_wrap=True)
+        table.add_column("CHANGE", ratio=1)
+        for result in sorted(opened, key=lambda r: r.port):
+            table.add_row(Text("+", style="rs.open"), str(result.port), result.service,
+                          Text("newly open", style="rs.open"))
+        for port in closed:
+            table.add_row(Text("-", style="rs.muted"), str(port), SERVICES.get(port, "unknown"),
+                          Text("closed or filtered since the baseline", style="rs.muted"))
+        pieces.extend([Rule(style="rs.rule"), table])
+    return frame(Group(*pieces), "CHANGES SINCE BASELINE", box_style=box.DOUBLE, padding=(1, 2))
 
 
 def ping_summary(target: Target, stats: PingStats, history: list[Pong]) -> RenderableType:

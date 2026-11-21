@@ -586,3 +586,102 @@ def test_the_menu_sweeps_the_local_subnet_by_default(monkeypatch):
     monkeypatch.setattr(cli, "do_discover", lambda c, spec, *a: seen.append(spec))
     assert cli.interactive(console, parse()) == 0
     assert seen == ["192.168.7.42/24"]
+
+
+# --- Baselines ----------------------------------------------------------------
+
+def scanned(*open_ports: int, total: int = 10) -> ScanView:
+    view = ScanView(target=TARGET, total=total)
+    for port in open_ports:
+        view.record(PortResult(port, "open", "x", 1.0))
+    for _ in range(total - len(open_ports)):
+        view.record(PortResult(1, "closed", "x"))
+    return view
+
+
+def write_baseline(tmp_path, *ports: int, ip: str = "10.0.0.5"):
+    path = tmp_path / "before.json"
+    cli.export_results(make_console(200), Target(raw=ip, ip=ip), scanned(*ports),
+                       str(path), None)
+    return str(path)
+
+
+def test_a_baseline_round_trips_through_the_json_export(tmp_path):
+    assert cli.load_baseline(make_console(), write_baseline(tmp_path, 22, 80)) == (
+        "10.0.0.5", {22, 80})
+
+
+@pytest.mark.parametrize("content", ["not json", "[]", '{"open_ports": [{"port": 0}]}',
+                                     '{"open_ports": [{"port": "x"}]}', '{"open_ports": 5}',
+                                     '{"target": [], "open_ports": []}'])
+def test_a_file_that_is_not_an_export_is_reported(tmp_path, content):
+    path = tmp_path / "bad.json"
+    path.write_text(content, encoding="utf-8")
+    console = make_console(200)
+    assert cli.load_baseline(console, str(path)) is None
+    assert "not a RedScan --json export" in console.export_text()
+
+
+def test_a_missing_baseline_is_reported(tmp_path):
+    console = make_console(200)
+    assert cli.load_baseline(console, str(tmp_path / "nope.json")) is None
+    assert "could not read baseline" in console.export_text()
+
+
+def test_compare_only_counts_ports_scanned_both_times():
+    console = make_console(160)
+    # 8080 was open before but is outside this scan's port list, so it is not "closed".
+    changes = cli.do_compare(console, TARGET, scanned(22, 443), [22, 80, 443],
+                             ("10.0.0.5", {22, 80, 8080}))
+    assert changes == {"opened": [443], "closed": [80]}
+    out = console.export_text()
+    assert "1 NEWLY OPEN" in out and "1 NO LONGER OPEN" in out
+
+
+def test_compare_with_no_changes_says_so():
+    console = make_console(160)
+    assert cli.do_compare(console, TARGET, scanned(22), [22], (None, {22})) == {
+        "opened": [], "closed": []}
+    assert "NO CHANGES" in console.export_text()
+
+
+def test_compare_warns_when_the_baseline_was_another_host():
+    console = make_console(200)
+    cli.do_compare(console, TARGET, scanned(22), [22], ("10.0.0.9", {22}))
+    assert "recorded against 10.0.0.9" in console.export_text()
+
+
+def test_an_interrupted_scan_is_not_compared():
+    view = scanned(22)
+    view.total += 5
+    assert cli.do_compare(make_console(200), TARGET, view, [22], (None, {80})) is None
+
+
+def test_main_compares_and_records_the_changes(monkeypatch, tmp_path):
+    before = write_baseline(tmp_path, 22)
+    after = tmp_path / "after.json"
+    monkeypatch.setattr(cli, "build_console", lambda palette="red": make_console(200))
+    monkeypatch.setattr(cli, "boot", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "resolve_or_report", lambda console, host: TARGET)
+    monkeypatch.setattr(cli, "do_scan", lambda *a, **k: scanned(3306))
+    assert cli.main(["10.0.0.5", "-p", "22,3306", "--no-audit", "--baseline", before,
+                     "--json", str(after)]) == 0
+    data = json.loads(after.read_text(encoding="utf-8"))
+    assert data["changes_since_baseline"] == {"opened": [3306], "closed": [22]}
+
+
+def test_main_stops_before_scanning_on_a_bad_baseline(monkeypatch, tmp_path):
+    monkeypatch.setattr(cli, "build_console", lambda palette="red": make_console(200))
+    monkeypatch.setattr(cli, "boot", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "resolve_or_report", lambda console, host: TARGET)
+    monkeypatch.setattr(cli, "do_scan", lambda *a, **k: pytest.fail("scanned"))
+    assert cli.main(["10.0.0.5", "--baseline", str(tmp_path / "nope.json")]) == 2
+
+
+@pytest.mark.parametrize("argv", [["--baseline", "a.json"],
+                                  ["10.0.0.0/29", "--baseline", "a.json"],
+                                  ["10.0.0.5", "--ping-only", "--baseline", "a.json"]])
+def test_baseline_needs_a_port_scan(argv, capsys):
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(argv)
+    assert stopped.value.code == 2

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import ipaddress
 import json
 import random
 import socket
@@ -56,6 +57,7 @@ from .theme import (
 from .ui import (
     ScanView,
     audit_panel,
+    changes_panel,
     discovery_summary,
     discovery_view,
     frame,
@@ -302,6 +304,44 @@ def do_audit(console: Console, target: Target, view: ScanView) -> list[Finding]:
     return findings
 
 
+def load_baseline(console: Console, path: str) -> tuple[str | None, set[int]] | None:
+    """The address and open ports an earlier ``--json`` export recorded.
+
+    Read before the scan, so a typo in the path costs a second, not a full sweep.
+    Returns None, having said why, when the file is not a RedScan export.
+    """
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        ports = {int(entry["port"]) for entry in data["open_ports"]}
+        if not all(1 <= port <= 65535 for port in ports):
+            raise ValueError("a port is out of range")
+        ip = data.get("target", {}).get("ip")
+        ip = str(ipaddress.ip_address(ip)) if isinstance(ip, str) else None
+    except OSError as exc:
+        notice(console, f"could not read baseline {path}: {exc.strerror or exc}", "rs.bad")
+        return None
+    except (ValueError, KeyError, TypeError, AttributeError):
+        notice(console, f"{path} is not a RedScan --json export", "rs.bad")
+        return None
+    return ip, ports
+
+
+def do_compare(console: Console, target: Target, view: ScanView, ports: list[int],
+               baseline: tuple[str | None, set[int]]) -> dict | None:
+    """Show what changed since the baseline. Only ports scanned both times count."""
+    if view.done < view.total:
+        notice(console, "the scan was cut short, so there is nothing to compare", "rs.warn")
+        return None
+    ip, before = baseline
+    if ip and ip != target.ip:
+        notice(console, f"the baseline was recorded against {ip}, not {target.ip}", "rs.warn")
+    now = {result.port: result for result in view.open_ports}
+    changes = {"opened": sorted(set(now) - before),
+               "closed": sorted((before & set(ports)) - set(now))}
+    console.print(changes_panel([now[port] for port in changes["opened"]], changes["closed"]))
+    return changes
+
+
 def do_ping(console: Console, target: Target, count: int, interval: float,
             timeout_ms: int, port: int | None = None,
             animate: bool = True) -> tuple[PingStats, list[Pong]]:
@@ -504,7 +544,8 @@ def sarif_log(target: Target, findings: list[Finding]) -> dict:
 def export_results(console: Console, target: Target, view: ScanView,
                    json_path: str | None, csv_path: str | None,
                    sarif_path: str | None = None,
-                   findings: list[Finding] | tuple = ()) -> bool:
+                   findings: list[Finding] | tuple = (),
+                   changes: dict | None = None) -> bool:
     """Write results in the requested formats. Returns False if any write failed.
 
     A bad path is reported rather than raised: the scan is already done, and however
@@ -526,6 +567,8 @@ def export_results(console: Console, target: Target, view: ScanView,
                                                      key=lambda r: r.port)],
             "findings": [asdict(f) for f in findings],
         }
+        if changes is not None:
+            payload["changes_since_baseline"] = changes
         path = Path(json_path)
         try:
             path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
@@ -749,6 +792,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--csv", metavar="FILE", help="write open ports to CSV")
     parser.add_argument("--sarif", metavar="FILE",
                         help="write findings as SARIF 2.1.0 for code scanning")
+    parser.add_argument("--baseline", metavar="FILE",
+                        help="compare with an earlier --json export: what opened, what closed")
     parser.add_argument("--net-info", action="store_true",
                         help="show this machine's addresses and exit")
     parser.add_argument("-V", "--version", action="version",
@@ -766,6 +811,8 @@ def main(argv: list[str] | None = None) -> int:
     sweep = bool(args.target and "/" in args.target)
     if sweep and (args.json or args.csv or args.sarif or args.fail_on):
         parser.error("a subnet sweep only finds hosts; exports and --fail-on are for port scans")
+    if args.baseline and (not args.target or sweep or args.ping_only):
+        parser.error("--baseline compares port scans: give it one host to scan")
     console = build_console(resolve_palette(args))
     launched_bare = not argv
 
@@ -812,12 +859,16 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as exc:
             notice(console, str(exc), "rs.bad")
             return 2
+        baseline = load_baseline(console, args.baseline) if args.baseline else None
+        if args.baseline and baseline is None:
+            return 2
 
         view = do_scan(console, target, ports, args.workers, args.timeout,
                        not args.no_banner)
         findings = [] if args.no_audit else do_audit(console, target, view)
+        changes = do_compare(console, target, view, ports, baseline) if baseline else None
         exported = export_results(console, target, view, args.json, args.csv,
-                                  args.sarif, findings)
+                                  args.sarif, findings, changes)
         if view.done < view.total:
             return 130
         if args.fail_on and any(SEVERITIES.index(f.severity) >= SEVERITIES.index(args.fail_on)

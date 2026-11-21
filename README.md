@@ -69,6 +69,7 @@ palette whose hues rotate while you watch.
 | **Host discovery** | Give it a subnet instead of a host and it pings every address in it at once, then lists who answered with reverse DNS and an OS guess. Up to a /20 per sweep |
 | **TCP ping** | Latency to a single port, for the many networks where ICMP is dropped on the floor |
 | **No admin needed** | No raw sockets anywhere — ICMP goes through the system `ping`, everything else is a plain TCP connect |
+| **Baselines** | `--baseline` compares a scan with an earlier `--json` export and shows every port that has opened or closed since |
 | **Exports** | `--json` and `--csv` for when the pretty version has to become a ticket |
 | **Interactive menu** | Double-click the `.exe` and it asks what you want instead of printing usage and vanishing |
 | **Offline alarm** | When a host that was answering stops, a warhead drops out of the clouds: one white-out, a shockwave that flattens the skyline, a mushroom cloud, fallout. Computed fresh in pure ASCII, scaled to your terminal and painted in your palette |
@@ -115,6 +116,7 @@ redscan router.lan -P -p top        # ping first, then scan
 redscan 10.0.0.5 --tcp-ping 443     # latency to one port, no ICMP
 redscan 192.168.1.0/24              # find the hosts on a subnet
 redscan scanme.nmap.org --json out.json --csv ports.csv
+redscan 10.0.0.5 --baseline out.json  # what opened and closed since then
 redscan --net-info                  # this machine's addresses
 redscan --trip 192.168.1.1          # same scan, considerably less red
 redscan --nuke                      # preview what happens when a target goes offline
@@ -148,6 +150,16 @@ comes straight back, and the flash fades out once rather than strobing. `--no-an
 keeps the log lines and skips the show, as does piping the output somewhere. To see
 it without taking anything down, run `redscan --nuke`, with `--trip` if you want it
 in colours no explosion has ever been.
+
+### Watching for change
+
+Save a scan with `--json`, and later runs with `--baseline` say what moved:
+ports that are newly open, and ports that were open and no longer are. Only
+ports scanned both times count, so a baseline of a full sweep compared against
+a top-ports scan will not report thousands of ports as closed. A scan cut short
+is not compared at all. With `--json` as well, the new export records the
+changes under `changes_since_baseline`. The baseline file is read before the
+scan starts, so a wrong path fails in a second rather than after a full sweep.
 
 ### Palettes
 
@@ -193,6 +205,7 @@ heights, counts and progress mean exactly the same thing in every one of them.
 | `--fail-on SEVERITY` | Exit `1` if any finding is `critical`, `high`, `medium`, `low` or `info` or worse |
 | `--json`, `--csv` | Write results to disk (JSON includes TLS details and findings) |
 | `--sarif` | Write findings as SARIF 2.1.0 |
+| `--baseline FILE` | Compare with an earlier `--json` export; the changes go into the new JSON too |
 | `--net-info` | Show local addresses and exit |
 
 ### Reading the results
