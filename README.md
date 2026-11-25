@@ -114,6 +114,7 @@ redscan 10.0.0.5 -p web,mail        # groups: web, mail, db, remote, files
 redscan 10.0.0.5 -p full -x 9100,515   # everything but the printers
 redscan 10.0.0.5 -p 1-1024 --rate 50  # gently: fifty ports a second
 redscan 8.8.8.8 --ping-only -c 0    # continuous ping monitor, Ctrl+C to stop
+redscan 8.8.8.8 --ping-only -c 60 --csv pings.csv   # a minute of latency, kept
 redscan router.lan -P -p top        # ping first, then scan
 redscan 10.0.0.5 --tcp-ping 443     # latency to one port, no ICMP
 redscan 192.168.1.0/24              # find the hosts on a subnet
@@ -217,7 +218,7 @@ heights, counts and progress mean exactly the same thing in every one of them.
 | `--list-palettes` | Show every palette and exit |
 | `--no-audit` | Skip the security audit (no TLS/HTTP probing of open ports) |
 | `--fail-on SEVERITY` | Exit `1` if any finding is `critical`, `high`, `medium`, `low` or `info` or worse |
-| `--json`, `--csv` | Write results to disk (JSON includes TLS details and findings) |
+| `--json`, `--csv` | Write results to disk (JSON includes TLS details and findings). With `--ping-only`, every reply and the run's statistics; with a subnet, the hosts that answered |
 | `--sarif` | Write findings as SARIF 2.1.0 |
 | `--html` | Write the scan, audit and baseline changes as one self-contained web page |
 | `--baseline FILE` | Compare with an earlier `--json` export; the changes go into the new JSON too |

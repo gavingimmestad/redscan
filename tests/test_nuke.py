@@ -10,7 +10,7 @@ import pytest
 from rich.console import Console
 
 from redscan import cli, nuke, theme
-from redscan.net import OFFLINE_AFTER, OutageWatch, Pong, Target
+from redscan.net import OFFLINE_AFTER, OutageWatch, PingStats, Pong, Target
 from redscan.nuke import DROP, DURATION, FLASH, IMPACT, Detonation
 
 UP = Pong(1, 12.0, ttl=64)
@@ -378,6 +378,7 @@ def test_main_passes_no_anim_through_to_the_monitor(monkeypatch):
 
     def fake_ping(console, target, count, interval, timeout_ms, port=None, animate=True):
         seen["animate"] = animate
+        return PingStats(), []
 
     monkeypatch.setattr(cli, "build_console", lambda palette="red": make_console(120))
     monkeypatch.setattr(cli, "boot", lambda *a, **k: None)

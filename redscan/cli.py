@@ -611,6 +611,32 @@ def export_hosts(console: Console, subnet: str, found: list[Host], finished: boo
     return ok
 
 
+def export_pings(console: Console, target: Target, stats: PingStats, history: list[Pong],
+                 json_path: str | None, csv_path: str | None,
+                 port: int | None = None) -> bool:
+    """Write a ping run, reply by reply. Returns False if any write failed."""
+    ok = True
+    if json_path:
+        payload = {
+            "target": asdict(target),
+            "port": port,       # None for ICMP
+            "sent": stats.sent,
+            "received": stats.received,
+            "loss_pct": round(stats.loss_pct, 2),
+            "best_ms": stats.best,
+            "avg_ms": None if stats.avg is None else round(stats.avg, 2),
+            "worst_ms": stats.worst,
+            "jitter_ms": None if stats.jitter is None else round(stats.jitter, 2),
+            "replies": [asdict(pong) for pong in history],
+        }
+        ok &= _save(console, "json", json_path, _text(json.dumps(payload, indent=2)))
+    if csv_path:
+        ok &= _save(console, "csv", csv_path, _csv(
+            ["seq", "latency_ms", "ttl", "error"],
+            [[pong.seq, pong.latency_ms, pong.ttl, pong.error] for pong in history]))
+    return ok
+
+
 def _save(console: Console, kind: str, where: str, write) -> bool:
     """Run one export's ``write(path)``, reporting rather than raising on a bad path."""
     path = Path(where)
@@ -784,8 +810,10 @@ def interactive(console: Console, args: argparse.Namespace) -> int:
 
         if choice in {"4", "6"}:
             count = 0 if choice == "4" else 4
-            do_ping(console, target, count, args.interval, args.timeout_ms,
-                    animate=not args.no_anim)
+            pings = do_ping(console, target, count, args.interval, args.timeout_ms,
+                            animate=not args.no_anim)
+            if choice == "4":   # the recon combo exports its scan instead
+                export_pings(console, target, *pings, args.json, args.csv)
         if choice == "5":
             port_text = ask(console, "tcp port to ping", "443")
             if not port_text:
@@ -795,8 +823,9 @@ def interactive(console: Console, args: argparse.Namespace) -> int:
             except argparse.ArgumentTypeError:
                 notice(console, f"not a port: {port_text!r}", "rs.bad")
                 continue
-            do_ping(console, target, args.count or 4, args.interval,
-                    args.timeout_ms, port=tcp_port, animate=not args.no_anim)
+            pings = do_ping(console, target, args.count or 4, args.interval,
+                            args.timeout_ms, port=tcp_port, animate=not args.no_anim)
+            export_pings(console, target, *pings, args.json, args.csv, tcp_port)
 
         if ports:
             view = do_scan(console, target, ports, args.workers,
@@ -869,7 +898,7 @@ def build_parser() -> argparse.ArgumentParser:
                         help="exit 1 when a finding is this severe or worse: "
                              + ", ".join(SEVERITIES[::-1]))
     parser.add_argument("--json", metavar="FILE", help="write results to JSON")
-    parser.add_argument("--csv", metavar="FILE", help="write open ports to CSV")
+    parser.add_argument("--csv", metavar="FILE", help="write open ports, live hosts or pings to CSV")
     parser.add_argument("--sarif", metavar="FILE",
                         help="write findings as SARIF 2.1.0 for code scanning")
     parser.add_argument("--html", metavar="FILE",
@@ -895,6 +924,8 @@ def main(argv: list[str] | None = None) -> int:
     sweep = bool(args.target and "/" in args.target)
     if sweep and (args.sarif or args.html or args.fail_on):
         parser.error("a subnet sweep finds hosts: --sarif, --html and --fail-on are for port scans")
+    if args.ping_only and (args.sarif or args.html or args.fail_on):
+        parser.error("--ping-only scans nothing: --sarif, --html and --fail-on are for port scans")
     if args.baseline and (not args.target or sweep or args.ping_only):
         parser.error("--baseline compares port scans: give it one host to scan")
     if args.fail_on_change and not args.baseline:
@@ -938,10 +969,11 @@ def main(argv: list[str] | None = None) -> int:
         console.print(target_panel(target))
 
         if args.ping or args.ping_only or args.tcp_ping:
-            do_ping(console, target, args.count, args.interval, args.timeout_ms,
-                    port=args.tcp_ping, animate=not args.no_anim)
+            pings = do_ping(console, target, args.count, args.interval, args.timeout_ms,
+                            port=args.tcp_ping, animate=not args.no_anim)
         if args.ping_only:
-            return 0
+            return 0 if export_pings(console, target, *pings, args.json, args.csv,
+                                     args.tcp_ping) else 1
 
         try:
             ports = port_list(args.ports, args.exclude)

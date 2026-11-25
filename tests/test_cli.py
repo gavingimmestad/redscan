@@ -10,7 +10,7 @@ import pytest
 from rich.console import Console
 
 from redscan import cli, theme
-from redscan.net import PortResult, Target
+from redscan.net import Pong, PortResult, Target
 from redscan.ui import ScanView
 
 TARGET = Target(raw="10.0.0.5", ip="10.0.0.5")
@@ -807,3 +807,62 @@ def test_the_menu_sweep_exports_too(monkeypatch, tmp_path):
     fake_sweep(monkeypatch, alive=("10.0.0.1",))
     assert cli.interactive(console, parse("--json", str(json_path))) == 0
     assert json.loads(json_path.read_text(encoding="utf-8"))["hosts"][0]["ip"] == "10.0.0.1"
+
+
+# --- Ping exports ---------------------------------------------------------------
+
+def fake_pings(monkeypatch, *latencies):
+    replies = iter(latencies)
+
+    def ping(ip, *rest):
+        latency = next(replies)
+        return Pong(0, latency, 64) if latency is not None else Pong(0, None, error="no reply")
+    monkeypatch.setattr(cli, "icmp_ping", ping)
+    monkeypatch.setattr(cli, "tcp_ping", ping)
+    monkeypatch.setattr(cli, "build_console", lambda palette="red": make_console(140))
+    monkeypatch.setattr(cli, "boot", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "resolve_or_report", lambda console, host: TARGET)
+
+
+def test_a_ping_run_exports_its_replies(monkeypatch, tmp_path):
+    json_path, csv_path = tmp_path / "pings.json", tmp_path / "pings.csv"
+    fake_pings(monkeypatch, 10.0, None, 14.0)
+    assert cli.main(["10.0.0.5", "--ping-only", "-c", "3", "-i", "0", "--json", str(json_path),
+                     "--csv", str(csv_path)]) == 0
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+    assert (data["target"]["ip"], data["port"]) == ("10.0.0.5", None)
+    assert (data["sent"], data["received"], data["loss_pct"]) == (3, 2, 33.33)
+    assert (data["best_ms"], data["avg_ms"], data["worst_ms"], data["jitter_ms"]) == (10, 12, 14, 4)
+    rows = list(csv.DictReader(csv_path.open(encoding="utf-8", newline="")))
+    assert [(r["latency_ms"], r["error"]) for r in rows] == [
+        ("10.0", ""), ("", "no reply"), ("14.0", "")]
+
+
+def test_a_silent_host_still_exports(monkeypatch, tmp_path):
+    json_path = tmp_path / "pings.json"
+    fake_pings(monkeypatch, None, None)
+    assert cli.main(["10.0.0.5", "--ping-only", "--tcp-ping", "443", "-c", "2", "-i", "0",
+                     "--json", str(json_path)]) == 0
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+    assert (data["port"], data["received"], data["avg_ms"]) == (443, 0, None)
+
+
+def test_a_failed_ping_export_shows_in_the_exit_code(monkeypatch, tmp_path):
+    fake_pings(monkeypatch, 1.0)
+    assert cli.main(["10.0.0.5", "--ping-only", "-c", "1", "--json", str(tmp_path)]) == 1
+
+
+def test_the_menu_exports_a_tcp_ping(monkeypatch, tmp_path):
+    json_path = tmp_path / "pings.json"
+    fake_pings(monkeypatch, 1.0)
+    console = make_console(140)
+    feed(console, monkeypatch, "5", "10.0.0.5", "8443")
+    assert cli.interactive(console, parse("-c", "1", "--json", str(json_path))) == 0
+    assert json.loads(json_path.read_text(encoding="utf-8"))["port"] == 8443
+
+
+@pytest.mark.parametrize("flag", [["--sarif", "a"], ["--html", "a"], ["--fail-on", "high"]])
+def test_ping_only_refuses_flags_it_cannot_honour(flag, capsys):
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["10.0.0.5", "--ping-only", *flag])
+    assert stopped.value.code == 2
