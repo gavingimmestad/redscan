@@ -13,6 +13,7 @@ import ipaddress
 import time
 from collections import Counter
 from dataclasses import dataclass, field
+from typing import Iterable
 
 from rich import box
 from rich.align import Align
@@ -35,6 +36,7 @@ from rich.table import Table
 from rich.text import Text
 
 from .audit import SEVERITIES, Finding
+from .audit import Rule as AuditRule
 from .banner import sweep_bar
 from .net import MAX_SWEEP, SERVICES, Host, PingStats, Pong, PortResult, Target, guess_os
 from .theme import (
@@ -517,6 +519,23 @@ def audit_panel(results: list[PortResult], findings: list[Finding]) -> Renderabl
     if findings:
         pieces.extend([Rule(style="rs.rule"), findings_table(findings)])
     return frame(Group(*pieces), "SECURITY AUDIT", box_style=box.DOUBLE, padding=(1, 2))
+
+
+def rules_panel(rules: Iterable[AuditRule]) -> RenderableType:
+    """Every audit rule: its id, how it rates on a LAN and on the internet, and its tags."""
+    table = Table(box=box.SIMPLE_HEAD, border_style="rs.border.dim",
+                  header_style=f"bold {role('strong')}", expand=True, pad_edge=False)
+    table.add_column("RULE", ratio=1)
+    table.add_column("LAN", width=8, no_wrap=True)
+    table.add_column("INTERNET", width=8, no_wrap=True)
+    table.add_column("ATT&CK / CWE", style="rs.muted", width=12, no_wrap=True)
+    for rule in rules:
+        table.add_row(Text.assemble((rule.id, f"bold {role('hot')}"),
+                                    (f"\n{rule.title}", "rs.value")),
+                      Text(rule.lan, style=f"rs.sev.{rule.lan}"),
+                      Text(rule.wan, style=f"rs.sev.{rule.wan}"),
+                      "\n".join(ref for ref in (rule.attack, rule.cwe) if ref) or "—")
+    return frame(table, "AUDIT RULES", padding=(1, 2))
 
 
 def changes_panel(opened: list[PortResult], closed: list[int]) -> RenderableType:

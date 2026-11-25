@@ -246,5 +246,58 @@ class CookieTests(unittest.TestCase):
         self.assertEqual(http["cookies"], ["a=1; Secure", "b=2[31m; HttpOnly"])
 
 
+class RuleListTests(unittest.TestCase):
+    def run_main(self, *argv: str, results=()) -> tuple[int, str]:
+        console = Console(file=io.StringIO(), theme=THEME, width=200, record=True)
+        view = ui.ScanView(target=LAN, total=len(results))
+        for result in results:
+            view.record(result)
+        with mock.patch.object(cli, "build_console", return_value=console), \
+                mock.patch.object(cli, "boot"), \
+                mock.patch.object(cli, "do_scan", return_value=view), \
+                mock.patch.object(cli, "inspect_ports"):
+            return cli.main(list(argv)), console.export_text()
+
+    def test_every_rule_is_listed_once_under_its_own_id(self):
+        defined = [value for value in vars(audit).values() if isinstance(value, audit.Rule)]
+        self.assertEqual(set(audit.RULES.values()), {*defined, *audit.PORT_RULES.values()})
+        self.assertTrue(all(key == rule.id for key, rule in audit.RULES.items()))
+
+    def test_list_rules_prints_them_all_without_scanning(self):
+        code, text = self.run_main("--list-rules")
+        self.assertEqual(code, 0)
+        for rule in audit.RULES.values():
+            self.assertIn(rule.id, text)
+            self.assertIn(rule.title, text)
+
+    def test_an_ignored_rule_reaches_neither_the_gate_nor_the_exports(self):
+        telnet = PortResult(23, "open", "telnet")
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "out.json")
+            argv = ("127.0.0.1", "-p", "23", "--fail-on", "high", "--json", str(path))
+            self.assertEqual(self.run_main(*argv, results=[telnet])[0], 1)
+            code, text = self.run_main(*argv, "--ignore", "EXPOSED-TELNET", results=[telnet])
+            self.assertEqual(code, 0)
+            self.assertIn("1 finding ignored: exposed-telnet", text)
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["findings"], [])
+
+    def test_other_rules_still_count(self):
+        results = [PortResult(23, "open", "telnet"), PortResult(22, "open", "ssh")]
+        code, text = self.run_main("127.0.0.1", "--fail-on", "high", "--ignore", "exposed-ssh",
+                                   "--ignore", "tls-expired", results=results)
+        self.assertEqual(code, 1)
+        self.assertIn("1 finding ignored: exposed-ssh", text)
+
+    def test_a_mistyped_rule_is_refused(self):
+        for value in ("exposed-sssh", "exposed-ssh,nope", ",", ""):
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                cli.main(["127.0.0.1", "--ignore", value])
+
+    def test_ignoring_does_not_leak_between_parses(self):
+        parser = cli.build_parser()
+        parser.parse_args(["h", "--ignore", "exposed-ssh"])
+        self.assertEqual(parser.parse_args(["h"]).ignore, [])
+
+
 if __name__ == "__main__":
     unittest.main()

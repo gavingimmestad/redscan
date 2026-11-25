@@ -303,6 +303,11 @@ def _banner_findings(port: int, banner: str, public: bool) -> Iterator[Finding]:
             yield BACKDOORED.at(port, public, why)
 
 
+# Every rule above by id, in the order they are defined.
+RULES: dict[str, Rule] = {rule.id: rule for rule in (
+    *_EXPOSED.values(), *(value for value in list(globals().values()) if isinstance(value, Rule)))}
+
+
 def analyze(target: Target, results: Iterable[PortResult]) -> list[Finding]:
     """Every finding for a scan, worst first."""
     public = not target.is_private

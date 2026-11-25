@@ -128,6 +128,8 @@ redscan --nuke                      # preview what happens when a target goes of
 redscan --palette vapor             # pick a specific palette
 redscan --list-palettes             # see them all first
 redscan 10.0.0.5 --fail-on high --sarif findings.sarif   # gate a pipeline
+redscan 10.0.0.5 --ignore exposed-ssh,tls-self-signed    # leave out accepted risks
+redscan --list-rules                # every audit rule, with its id
 ```
 
 ### Finding hosts
@@ -218,6 +220,8 @@ heights, counts and progress mean exactly the same thing in every one of them.
 | `--list-palettes` | Show every palette and exit |
 | `--no-audit` | Skip the security audit (no TLS/HTTP probing of open ports) |
 | `--fail-on SEVERITY` | Exit `1` if any finding is `critical`, `high`, `medium`, `low` or `info` or worse |
+| `--ignore RULES` | Audit rules to leave out everywhere: panel, exports, SARIF and `--fail-on`. What was ignored is still named in one line |
+| `--list-rules` | Show every audit rule, its id and its severities, and exit |
 | `--json`, `--csv` | Write results to disk (JSON includes TLS details and findings). With `--ping-only`, every reply and the run's statistics; with a subnet, the hosts that answered |
 | `--sarif` | Write findings as SARIF 2.1.0 |
 | `--html` | Write the scan, audit and baseline changes as one self-contained web page |

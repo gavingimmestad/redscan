@@ -24,7 +24,7 @@ from rich.terminal_theme import MONOKAI
 from rich.text import Text
 
 from . import __version__
-from .audit import SEVERITIES, Finding, analyze
+from .audit import RULES, SEVERITIES, Finding, analyze
 from .banner import hero, logo_text
 from .net import (
     PORT_GROUPS,
@@ -71,6 +71,7 @@ from .ui import (
     notice,
     ping_panel,
     ping_summary,
+    rules_panel,
     scan_summary,
     target_panel,
 )
@@ -126,6 +127,16 @@ def port_list(spec: str, exclude: str | None = None) -> list[int]:
         if not ports:
             raise ValueError("--exclude leaves no ports to scan")
     return ports
+
+
+def rule_ids(text: str) -> list[str]:
+    """An argparse type for audit rules. A typo must not pass for an accepted risk."""
+    ids = text.lower().replace(",", " ").split()
+    unknown = [rule for rule in ids if rule not in RULES]
+    if unknown or not ids:
+        raise argparse.ArgumentTypeError(
+            f"no such rule: {', '.join(unknown) or 'none given'} (see --list-rules)")
+    return ids
 
 
 # --- Palette plumbing ---------------------------------------------------------
@@ -297,16 +308,23 @@ def do_scan(console: Console, target: Target, ports: list[int], workers: int,
     return view
 
 
-def do_audit(console: Console, target: Target, view: ScanView) -> list[Finding]:
-    """Inspect whatever answered, then rule on it."""
+def do_audit(console: Console, target: Target, view: ScanView,
+             ignore: list[str] | tuple = ()) -> list[Finding]:
+    """Inspect whatever answered, then rule on it, leaving out the ``ignore`` rules."""
     if not view.open_ports or view.done < view.total:   # nothing found, or Ctrl+C
         return []
     with console.status(Text("auditing open ports: TLS, HTTP headers, exposure rules",
                              style="rs.hot"),
                         spinner="dots12", spinner_style="rs.spinner"):
         inspect_ports(target, view.open_ports)
-    findings = analyze(target, view.open_ports)
+    everything = analyze(target, view.open_ports)
+    findings = [finding for finding in everything if finding.id not in ignore]
     console.print(audit_panel(view.open_ports, findings))
+    count = len(everything) - len(findings)
+    if count:        # silence here would read as a clean bill of health
+        hidden = sorted({finding.id for finding in everything if finding.id in ignore})
+        notice(console, f"{count} finding{'' if count == 1 else 's'} ignored: "
+                        f"{', '.join(hidden)}", "rs.warn")
     return findings
 
 
@@ -830,7 +848,7 @@ def interactive(console: Console, args: argparse.Namespace) -> int:
         if ports:
             view = do_scan(console, target, ports, args.workers,
                            args.timeout, not args.no_banner, args.rate)
-            findings = [] if args.no_audit else do_audit(console, target, view)
+            findings = [] if args.no_audit else do_audit(console, target, view, args.ignore)
             export_results(console, target, view, args.json, args.csv,
                            args.sarif, findings, html_path=args.html,
                            audited=not args.no_audit)
@@ -894,6 +912,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     parser.add_argument("--no-audit", action="store_true",
                         help="skip the security audit of open ports")
+    parser.add_argument("--ignore", metavar="RULES", type=rule_ids, default=[], action="extend",
+                        help="audit rules to leave out, by id, such as exposed-ssh,tls-self-signed")
+    parser.add_argument("--list-rules", action="store_true",
+                        help="show every audit rule and exit")
     parser.add_argument("--fail-on", metavar="SEVERITY", choices=SEVERITIES[::-1],
                         help="exit 1 when a finding is this severe or worse: "
                              + ", ".join(SEVERITIES[::-1]))
@@ -933,9 +955,9 @@ def main(argv: list[str] | None = None) -> int:
     console = build_console(resolve_palette(args))
     launched_bare = not argv
 
-    if args.list_palettes:
+    if args.list_palettes or args.list_rules:
         console.print()
-        console.print(palette_gallery())
+        console.print(palette_gallery() if args.list_palettes else rules_panel(RULES.values()))
         return 0
 
     try:
@@ -986,7 +1008,7 @@ def main(argv: list[str] | None = None) -> int:
 
         view = do_scan(console, target, ports, args.workers, args.timeout,
                        not args.no_banner, args.rate)
-        findings = [] if args.no_audit else do_audit(console, target, view)
+        findings = [] if args.no_audit else do_audit(console, target, view, args.ignore)
         changes = do_compare(console, target, view, ports, baseline) if baseline else None
         exported = export_results(console, target, view, args.json, args.csv,
                                   args.sarif, findings, changes, html_path=args.html,
