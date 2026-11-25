@@ -300,6 +300,23 @@ def test_top_and_full_are_what_they_say():
     assert 22 in net.parse_ports("top,60000") and 60000 in net.parse_ports("top,60000")
 
 
+def test_groups_mix_with_everything_else():
+    assert net.parse_ports("mail") == [25, 110, 143, 465, 587, 993, 995]
+    assert net.parse_ports("MAIL, 24-26,22") == [22, 24, 25, 26, 110, 143, 465, 587, 993, 995]
+    assert set(net.parse_ports("web")) == net.HTTP_PORTS
+
+
+@pytest.mark.parametrize("group", net.PORT_GROUPS)
+def test_every_group_holds_real_ports_in_order(group):
+    ports = net.PORT_GROUPS[group]
+    assert list(ports) == sorted(set(ports)) and 1 <= ports[0] and ports[-1] <= 65535
+
+
+def test_a_mistyped_group_lists_the_real_ones():
+    with pytest.raises(ValueError, match="web, mail, db, remote, files"):
+        net.parse_ports("webb")
+
+
 @pytest.mark.parametrize("spec", ["abc", "0", "65536", "70000", "1-70000", "0-5", "5-", "-5", "1-2-3"])
 def test_impossible_port_specs_are_refused(spec):
     with pytest.raises(ValueError):

@@ -110,6 +110,7 @@ redscan                             # interactive menu
 redscan 192.168.1.1                 # scan the 88 curated ports
 redscan example.com -p 1-1024       # scan a range
 redscan 10.0.0.5 -p full            # all 65,535 ports
+redscan 10.0.0.5 -p web,mail        # groups: web, mail, db, remote, files
 redscan 10.0.0.5 -p full -x 9100,515   # everything but the printers
 redscan 10.0.0.5 -p 1-1024 --rate 50  # gently: fifty ports a second
 redscan 8.8.8.8 --ping-only -c 0    # continuous ping monitor, Ctrl+C to stop
@@ -197,7 +198,7 @@ heights, counts and progress mean exactly the same thing in every one of them.
 
 | Flag | Meaning |
 |---|---|
-| `-p, --ports` | `top`, `full`, `22,80,443`, `1-1024`, or any mix |
+| `-p, --ports` | `22,80,443`, `1-1024`, a group (`top`, `full`, `web`, `mail`, `db`, `remote`, `files`), or any mix |
 | `-x, --exclude` | Ports to leave out, same syntax as `--ports` |
 | `-P, --ping` | Ping the target before scanning |
 | `--ping-only` | Ping and skip the scan |

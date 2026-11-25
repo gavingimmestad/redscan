@@ -27,6 +27,7 @@ from . import __version__
 from .audit import SEVERITIES, Finding, analyze
 from .banner import hero, logo_text
 from .net import (
+    PORT_GROUPS,
     SWEEP_WORKERS,
     Host,
     OutageWatch,
@@ -770,7 +771,7 @@ def interactive(console: Console, args: argparse.Namespace) -> int:
 
         spec = {"1": "top", "6": "top", "3": "full"}.get(choice, "")
         if choice == "2":
-            spec = ask(console, "ports (e.g. 22,80,443 or 1-1024)", "1-1024")
+            spec = ask(console, "ports (e.g. 22,80,443, 1-1024 or web)", "1-1024")
             if not spec:
                 continue
         elif choice == "3":
@@ -820,7 +821,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="hostname or IP address, or a subnet such as 192.168.1.0/24 "
                              "to find the hosts on it")
     parser.add_argument("-p", "--ports", default="top",
-                        help="ports: 'top', 'full', '22,80,443' or '1-1024'")
+                        help="ports: '22,80,443', '1-1024', or a group: top, full, "
+                             + ", ".join(PORT_GROUPS))
     parser.add_argument("-x", "--exclude", metavar="PORTS",
                         help="ports to leave out, same syntax as --ports")
     parser.add_argument("-P", "--ping", action="store_true",

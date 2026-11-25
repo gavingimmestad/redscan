@@ -66,6 +66,15 @@ HTTP_PORTS = {80, 81, 443, 591, 2082, 2083, 2086, 3000, 5000, 5601, 8000,
               8008, 8080, 8081, 8086, 8088, 8123, 8443, 8888, 9000, 9090,
               9200, 10000, 15672, 32400}
 
+# Names for the ports that tend to be wanted together, usable anywhere a port is.
+PORT_GROUPS: dict[str, tuple[int, ...]] = {
+    "web": tuple(sorted(HTTP_PORTS)),
+    "mail": (25, 110, 143, 465, 587, 993, 995),
+    "db": (1433, 1521, 3306, 5432, 6379, 8086, 9200, 11211, 27017, 27018),
+    "remote": (22, 23, 3389, 5555, 5900, 5985, 5986, 6000),
+    "files": (20, 21, 69, 139, 445, 548, 873, 989, 990, 2049),
+}
+
 # Ports that expect a TLS hello straight away (no STARTTLS dance first).
 TLS_PORTS = {465, 636, 853, 990, 992, 993, 995, 2376, 3269, 5061, 5671, 5986,
              6443, 6697, 8883, 9443}
@@ -720,7 +729,7 @@ def discover_hosts(ips: Iterable[str], timeout_ms: int = 1200,
 
 
 def parse_ports(spec: str) -> list[int]:
-    """Parse '22,80,1000-2000,top' into a sorted list of unique ports."""
+    """Parse '22,80,1000-2000,web,top' into a sorted list of unique ports."""
     spec = (spec or "").strip().lower()
     if not spec or spec in {"top", "default"}:
         return list(TOP_PORTS)
@@ -735,6 +744,9 @@ def parse_ports(spec: str) -> list[int]:
             continue
         if chunk in {"full", "all"}:
             found.update(range(1, 65536))
+            continue
+        if chunk in PORT_GROUPS:
+            found.update(PORT_GROUPS[chunk])
             continue
         if "-" in chunk:
             lo_s, _, hi_s = chunk.partition("-")
@@ -751,7 +763,8 @@ def parse_ports(spec: str) -> list[int]:
             try:
                 port = int(chunk)
             except ValueError as exc:
-                raise ValueError(f"bad port: {chunk!r}") from exc
+                raise ValueError(f"bad port: {chunk!r} (groups: top, full, "
+                                 f"{', '.join(PORT_GROUPS)})") from exc
             if not 1 <= port <= 65535:
                 raise ValueError(f"ports must be 1-65535: {port}")
             found.add(port)
