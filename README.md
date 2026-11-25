@@ -61,8 +61,8 @@ palette whose hues rotate while you watch.
 | **88 curated ports** | The ports that actually tell you something, named — `ssh`, `smb`, `redis`, `mongodb`, `plex`, `rabbitmq-ui` and friends |
 | **Full 65,535 sweep** | 400 concurrent socket workers by default, thousands of ports per second on a LAN |
 | **Banner grabbing** | Service fingerprints pulled straight off the socket, with a real `HEAD` request on HTTP-ish ports. Services that introduce themselves (SSH, FTP, SMTP, POP3, IMAP, VNC) are named by what they say, so SSH on 2222 shows as `ssh` |
-| **Security audit** | Every open port is checked against 33 rules; each finding carries a severity, a MITRE ATT&CK technique, a CWE and a fix. Severity depends on scope: SMB on a LAN is `low`, SMB on the internet is `critical` |
-| **TLS inspection** | Protocol and cipher, certificate subject, issuer and expiry, chain trust, hostname match, and whether the server still accepts TLS 1.0/1.1 |
+| **Security audit** | Every open port is checked against 34 rules; each finding carries a severity, a MITRE ATT&CK technique, a CWE and a fix. Severity depends on scope: SMB on a LAN is `low`, SMB on the internet is `critical` |
+| **TLS inspection** | Protocol and cipher, certificate subject, issuer and expiry, chain trust, hostname match, and whether the server still accepts TLS 1.0/1.1. SMTP, IMAP, POP3 and FTP are asked to upgrade with STARTTLS and judged the same way |
 | **HTTP header audit** | Cookies without `Secure` or `HttpOnly`, missing HSTS, CSP, `X-Content-Type-Options` and clickjacking protection, cleartext HTTP with no redirect, version-leaking `Server` headers |
 | **CI gate** | `--fail-on high` exits 1 when a finding is that severe; `--sarif` writes SARIF 2.1.0 for code-scanning dashboards |
 | **Ping monitor** | Live ICMP latency with per-reply heat bars, a history sparkline, loss, jitter and a TTL-based OS guess |
@@ -253,6 +253,9 @@ After the scan, RedScan inspects what answered and rules on it:
   databases, unauthenticated data stores, the Docker API and more.
 - **TLS** is checked with a verifying handshake against this machine's trust store,
   then a second one capped at TLS 1.1 to catch deprecated protocols.
+- **STARTTLS** is asked of SMTP, submission, IMAP, POP3 and FTP services, on any port
+  their banner gave them away on. A service that says no is flagged; one that never
+  answers is not, since silence proves nothing.
 - **HTTP** gets one `HEAD /` and its response headers are judged, cookies included:
   a cookie with no `HttpOnly`, or with no `Secure` on an HTTPS service, is flagged by name.
 - **Banners** are read for what they admit to: SSH protocol 1, OpenSSH releases hit
@@ -260,11 +263,11 @@ After the scan, RedScan inspects what answered and rules on it:
   These cost nothing extra, since the banner was grabbed during the scan, and run on
   any port, so SSH on 2222 is judged the same as SSH on 22.
 
-It only talks to ports where TLS or HTTP is expected (web ports, implicit-TLS ports,
-anything that already answered in HTTP), so it never sends a handshake to something
+It only talks to ports where TLS, HTTP or STARTTLS is expected (web ports, implicit-TLS
+ports, mail and FTP services, anything that already answered in HTTP), so it never sends a handshake to something
 like a raw print server. Port rules go by the service that normally lives on a port:
 they report exposure, not confirmed vulnerabilities. Version rules
-cannot see distribution backports, so treat them as a reason to check the package. STARTTLS services are not inspected.
+cannot see distribution backports, so treat them as a reason to check the package.
 
 ## Build the executable yourself
 

@@ -332,6 +332,7 @@ class PortResult:
     banner: str | None = None
     tls: dict | None = None     # filled in by inspect_ports
     http: dict | None = None    # filled in by inspect_ports
+    starttls: bool | None = None    # did it accept STARTTLS? None: not asked, or no answer
 
     @property
     def is_open(self) -> bool:
@@ -509,8 +510,8 @@ def scan_ports(ip: str, ports: Iterable[int], workers: int = 400,
 # --- Service inspection -------------------------------------------------------
 #
 # Scanning only connects and listens. This part talks, so it sticks to ports
-# where a TLS hello or an HTTP request is what the service expects: a raw print
-# server on 9100 would put our handshake on paper.
+# where a TLS hello, an HTTP request or a STARTTLS command is what the service
+# expects: a raw print server on 9100 would put our handshake on paper.
 
 def clean(text: str, limit: int = 96) -> str:
     """Remote text made safe to print: no control characters, one line, bounded."""
@@ -539,12 +540,65 @@ def _tls_context(kind: str) -> ssl.SSLContext:
     return ctx
 
 
+class StartTLSRefused(OSError):
+    """The service understood STARTTLS and said no."""
+
+
+# How each protocol is asked to switch to TLS: what to say (nothing, to hear the
+# greeting), the line that ends the reply, and the status in it that means go on.
+_CODE = re.compile(rb"^(\d{3})(?!-).*\n", re.MULTILINE)
+_POP3 = re.compile(rb"^(\+OK|-ERR).*\n", re.MULTILINE)
+_SMTP = ((b"", _CODE, b"220"), (b"EHLO redscan.invalid\r\n", _CODE, b"250"),
+         (b"STARTTLS\r\n", _CODE, b"220"))
+_STARTTLS = {
+    "smtp": _SMTP,
+    "submission": _SMTP,
+    "ftp": ((b"", _CODE, b"220"), (b"AUTH TLS\r\n", _CODE, b"234")),
+    "pop3": ((b"", _POP3, b"+OK"), (b"STLS\r\n", _POP3, b"+OK")),
+    "imap": ((b"", re.compile(rb"^\* (\w+).*\n", re.MULTILINE), b"OK"),
+             (b"a STARTTLS\r\n", re.compile(rb"^a (\w+).*\n", re.MULTILINE), b"OK")),
+}
+
+
+def _ask_for_tls(sock: socket.socket, service: str, timeout: float) -> None:
+    """Talk a plaintext service up to the moment a TLS handshake can start.
+
+    Raises StartTLSRefused on a clear no, and plain OSError when the service never
+    finished answering or is not what its port suggested, which proves nothing.
+    """
+    script = _STARTTLS[service]
+    for step, (say, reply, wanted) in enumerate(script, start=1):
+        sock.settimeout(timeout)
+        sock.sendall(say)
+        deadline = time.monotonic() + timeout
+        raw = b""
+        while not (answer := reply.search(raw)):
+            if len(raw) > 8192 or time.monotonic() >= deadline:
+                raise OSError(f"no {service} reply")
+            sock.settimeout(max(deadline - time.monotonic(), 0.01))
+            chunk = sock.recv(1024)
+            if not chunk:
+                raise OSError(f"{service} hung up")
+            raw += chunk
+        if answer[1].upper() != wanted:
+            # 421 is "closing the connection": too busy to say, rather than no.
+            refused = step == len(script) and answer[1] != b"421"
+            raise (StartTLSRefused if refused else OSError)(f"{service} answered {answer[1]!r}")
+
+
 def _tls_connect(ip: str, port: int, kind: str, hostname: str | None,
-                 timeout: float) -> ssl.SSLSocket:
+                 timeout: float, service: str = "") -> ssl.SSLSocket:
     """Connect and handshake. The timeout bounds each step, not each packet."""
     context = _tls_context(kind)             # before the socket: a failure here leaks nothing
-    return context.wrap_socket(socket.create_connection((ip, port), timeout=timeout),
-                               server_hostname=hostname)
+    sock = socket.create_connection((ip, port), timeout=timeout)
+    try:
+        if service in _STARTTLS:
+            _ask_for_tls(sock, service, timeout)
+            sock.settimeout(timeout)
+        return context.wrap_socket(sock, server_hostname=hostname)
+    except BaseException:
+        sock.close()
+        raise
 
 
 def _decode_cert(der: bytes) -> dict:
@@ -636,21 +690,28 @@ def inspect_port(ip: str, result: PortResult, hostname: str | None = None,
                  timeout: float = 3.0) -> None:
     """Fill in ``result.tls`` and ``result.http`` for one open port."""
     host = hostname or ip
+    upgrades = result.service in _STARTTLS
     verdict: dict = {}
     # Handshake the way a careful client would. Only when the certificate fails
     # that do we come back without verification to see what was presented.
     for kind in ("name" if hostname else "trust", "any"):
         try:
-            with _tls_connect(ip, result.port, kind, hostname, timeout) as tls:
+            with _tls_connect(ip, result.port, kind, hostname, timeout, result.service) as tls:
                 result.tls = _tls_facts(tls) | verdict
-                result.http = http_probe(tls, host, timeout)
+                if upgrades:
+                    result.starttls = True
+                else:
+                    result.http = http_probe(tls, host, timeout)
             break
+        except StartTLSRefused:
+            result.starttls = bool(verdict)  # a bad certificate means it agreed a moment ago
+            return
         except ssl.SSLCertVerificationError as exc:
             verdict = {"trusted": False, "trust_error": exc.verify_message,
                        "verify_code": exc.verify_code}
         except (OSError, ValueError):        # no TLS here; it may still be plain HTTP
-            if not verdict and (result.port in HTTP_PORTS
-                                or (result.banner or "").startswith("HTTP/")):
+            if not verdict and not upgrades and (result.port in HTTP_PORTS
+                                                 or (result.banner or "").startswith("HTTP/")):
                 with contextlib.suppress(OSError):
                     with socket.create_connection((ip, result.port), timeout=timeout) as sock:
                         result.http = http_probe(sock, host, timeout)
@@ -659,7 +720,8 @@ def inspect_port(ip: str, result: PortResult, hostname: str | None = None,
     # And does it still shake hands when offered nothing newer than TLS 1.1?
     if result.tls and not result.tls["legacy"]:
         with contextlib.suppress(OSError, ValueError):
-            with _tls_connect(ip, result.port, "legacy", hostname, timeout) as old:
+            with _tls_connect(ip, result.port, "legacy", hostname, timeout,
+                              result.service) as old:
                 result.tls["legacy"] = old.version()
 
 
@@ -667,7 +729,7 @@ def inspect_ports(target: Target, results: Iterable[PortResult],
                   timeout: float = 3.0) -> None:
     """Inspect, concurrently, every open port we know how to talk to."""
     speakable = [r for r in results if r.is_open and (
-        r.port in HTTP_PORTS or r.port in TLS_PORTS
+        r.port in HTTP_PORTS or r.port in TLS_PORTS or r.service in _STARTTLS
         or (r.banner or "").startswith("HTTP/"))]
     if not speakable:
         return

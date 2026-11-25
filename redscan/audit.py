@@ -170,6 +170,12 @@ TLS_LEGACY = Rule(
     "Disable SSLv3, TLS 1.0 and TLS 1.1 (RFC 8996); serve TLS 1.2 or newer.",
     "T1557", "CWE-327")
 
+TLS_NOT_OFFERED = Rule(
+    "starttls-refused", "Service refuses to upgrade to TLS", "low", "medium",
+    "Install a certificate and turn on STARTTLS (AUTH TLS on FTP), or serve the "
+    "implicit-TLS port instead.", "T1040", "CWE-319",
+    "It declined STARTTLS, so logins and content cross the network in cleartext.")
+
 # OpenSSL X509_V_ERR_* codes, as reported by ssl.SSLCertVerificationError.
 _CERT_EXPIRED, _SELF_SIGNED, _NAME_MISMATCH = 10, (18, 19), 62
 EXPIRY_WARNING_DAYS = 30
@@ -320,6 +326,8 @@ def analyze(target: Target, results: Iterable[PortResult]) -> list[Finding]:
             findings.append(rule.at(result.port, public))
         if result.banner:
             findings.extend(_banner_findings(result.port, result.banner, public))
+        if result.starttls is False:
+            findings.append(TLS_NOT_OFFERED.at(result.port, public))
         if result.tls:
             findings.extend(_tls_findings(result.port, result.tls, public))
         if result.http:

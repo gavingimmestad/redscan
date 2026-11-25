@@ -246,6 +246,111 @@ class CookieTests(unittest.TestCase):
         self.assertEqual(http["cookies"], ["a=1; Secure", "b=2[31m; HttpOnly"])
 
 
+# What a server says: its greeting, then (command prefix, reply) pairs.
+TALK = {
+    "smtp": (b"220-mx.test hello\r\n220 ESMTP\r\n", {
+        b"EHLO ": b"250-mx.test\r\n250 STARTTLS\r\n", b"STARTTLS": b"220 go ahead\r\n"}),
+    "ftp": (b"220 FTP ready\r\n", {b"AUTH TLS": b"234 go ahead\r\n"}),
+    "pop3": (b"+OK ready\r\n", {b"STLS": b"+OK begin\r\n"}),
+    "imap": (b"* OK ready\r\n", {b"a STARTTLS": b"* NOTE\r\na ok begin\r\n"}),
+}
+TALK["submission"] = TALK["smtp"]
+LAST = {service: list(replies)[-1] for service, (_, replies) in TALK.items()}
+
+
+class StartTLSTests(unittest.TestCase):
+    def serve(self, greeting: bytes, replies: dict[bytes, bytes], upgrade: bool = True):
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(CERT)
+        heard: list[bytes] = []
+
+        class Talker(socketserver.StreamRequestHandler):
+            def handle(self):
+                with contextlib.suppress(OSError):
+                    self.wfile.write(greeting)
+                    for line in self.rfile:
+                        heard.append(line)
+                        reply = next((r for ask, r in replies.items() if line.startswith(ask)), b"")
+                        self.wfile.write(reply)
+                        if upgrade and line.startswith((b"STARTTLS", b"AUTH", b"STLS", b"a START")):
+                            with context.wrap_socket(self.request, server_side=True) as tls:
+                                heard.append(tls.recv(64))      # empty, unless spoken to
+                            return
+
+        server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Talker)
+        server.daemon_threads = True
+        threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server.server_address[1], heard
+
+    def inspect(self, service: str, port: int, timeout: float = 3.0) -> PortResult:
+        result = PortResult(port, "open", service)
+        net.inspect_port("127.0.0.1", result, timeout=timeout)
+        return result
+
+    def test_every_protocol_upgrades_and_shows_its_certificate(self):
+        self.assertEqual(set(TALK), set(net._STARTTLS))
+        for service, talk in TALK.items():
+            with self.subTest(service):
+                port, heard = self.serve(*talk)
+                result = self.inspect(service, port)
+                self.assertIs(result.starttls, True)
+                self.assertEqual((result.tls["subject"], result.tls["trusted"]),
+                                 ("redscan.test", False))
+                self.assertIsNone(result.http)
+                self.assertFalse([line for line in heard if line.startswith(b"HEAD")])
+                self.assertIn("tls-self-signed", ids(LAN, result))
+                self.assertNotIn("starttls-refused", ids(LAN, result))
+
+    def test_a_refusal_is_a_finding(self):
+        no = {"smtp": b"502 no\r\n", "submission": b"454 not now\r\n", "ftp": b"500 no\r\n",
+              "pop3": b"-ERR no\r\n", "imap": b"a BAD no\r\n"}
+        for service, (greeting, replies) in TALK.items():
+            with self.subTest(service):
+                port, _ = self.serve(greeting, replies | {LAST[service]: no[service]},
+                                     upgrade=False)
+                result = self.inspect(service, port)
+                self.assertIs(result.starttls, False)
+                self.assertIsNone(result.tls)
+                self.assertIn("starttls-refused", ids(LAN, result))
+
+    def test_silence_proves_nothing(self):
+        greeting, replies = TALK["smtp"]
+        for label, talk in {"no greeting": (b"", {}),
+                            "busy": (b"421 too many connections\r\n", {}),
+                            "not smtp at all": (b"SSH-2.0-x\r\n", {}),
+                            "no answer to STARTTLS": (greeting, replies | {b"STARTTLS": b""}),
+                            "busy at STARTTLS": (greeting, replies | {b"STARTTLS": b"421 bye\r\n"}),
+                            }.items():
+            with self.subTest(label):
+                port, _ = self.serve(*talk, upgrade=False)
+                result = self.inspect("smtp", port, timeout=0.3)
+                self.assertIsNone(result.starttls)
+                self.assertNotIn("starttls-refused", ids(LAN, result))
+
+    def test_a_no_after_a_yes_is_not_a_refusal(self):
+        failed = ssl.SSLCertVerificationError(1, "bad certificate")
+        failed.verify_code, failed.verify_message = 18, "self-signed certificate"
+        with mock.patch.object(net, "_tls_connect", side_effect=[failed, net.StartTLSRefused()]):
+            self.assertIs(self.inspect("smtp", 25).starttls, True)
+
+    def test_an_endless_reply_is_given_up_on(self):
+        port, _ = self.serve(b"220-x\r\n" * 20000, {}, upgrade=False)
+        self.assertIsNone(self.inspect("smtp", port, timeout=0.5).starttls)
+
+    def test_nothing_is_said_to_a_service_that_greets_wrongly(self):
+        port, heard = self.serve(b"HTTP/1.1 400 Bad Request\r\n", {}, upgrade=False)
+        self.inspect("ftp", port, timeout=0.3)
+        self.assertEqual(heard, [])
+
+    def test_mail_and_ftp_are_inspected_wherever_they_are(self):
+        with mock.patch.object(net, "inspect_port") as inspect:
+            net.inspect_ports(LAN, [PortResult(2525, "open", "smtp"),
+                                    PortResult(22, "open", "ssh")])
+            self.assertEqual([call.args[1].port for call in inspect.call_args_list], [2525])
+
+
 class RuleListTests(unittest.TestCase):
     def run_main(self, *argv: str, results=()) -> tuple[int, str]:
         console = Console(file=io.StringIO(), theme=THEME, width=200, record=True)
