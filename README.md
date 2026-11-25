@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-1.4.0-E8102B?style=for-the-badge&labelColor=2B0509">
+  <img alt="version" src="https://img.shields.io/badge/version-1.5.0-E8102B?style=for-the-badge&labelColor=2B0509">
   <img alt="python" src="https://img.shields.io/badge/python-3.10%2B-C81E3A?style=for-the-badge&labelColor=2B0509">
   <img alt="platform" src="https://img.shields.io/badge/windows%20%7C%20linux%20%7C%20macos-FF3B2E?style=for-the-badge&labelColor=2B0509">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-8B0000?style=for-the-badge&labelColor=2B0509">
@@ -311,7 +311,7 @@ redscan/
 │   ├── audit.py     exposure, TLS and HTTP rules mapped to ATT&CK and CWE
 │   ├── ui.py        every panel, table, sparkline and stat tile
 │   └── cli.py       arguments, palette selection, interactive menu, exports
-├── tests/           490 tests, including real sockets on loopback
+├── tests/           529 tests, including real sockets on loopback
 ├── tools/
 │   ├── make_icon.py renders assets/redscan.ico with no image libraries
 │   └── make_demo.py renders the detonation to assets/nuke.gif, no terminal needed

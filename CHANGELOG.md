@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.5.0 - 2026-11-24
+
+### Added
+- **STARTTLS inspection**: SMTP, submission, IMAP, POP3 and FTP services are asked to
+  upgrade, and the certificate and protocol they offer are audited like any other. A
+  service that refuses is the new rule `starttls-refused`. 34 rules in all.
+- `--markdown FILE` writes the scan, audit and baseline changes for a ticket or a wiki,
+  with everything the target sent kept inside code spans.
+- `--ignore RULES` leaves accepted risks out of the audit, exports and `--fail-on`;
+  `--list-rules` shows every rule and its id.
+- Port groups: `web`, `mail`, `db`, `remote` and `files`, anywhere a port is accepted.
+- `--ping-only` exports with `--json` and `--csv`, reply by reply, as do the menu's pings.
+
+### Changed
+- `--ping-only` refuses `--sarif`, `--html`, `--markdown` and `--fail-on`, which it used
+  to accept and ignore.
+
 ## 1.4.0 - 2026-11-20
 
 ### Added
