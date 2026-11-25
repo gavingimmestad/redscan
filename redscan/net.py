@@ -512,7 +512,7 @@ def scan_ports(ip: str, ports: Iterable[int], workers: int = 400,
 # where a TLS hello or an HTTP request is what the service expects: a raw print
 # server on 9100 would put our handshake on paper.
 
-def _clean(text: str, limit: int = 96) -> str:
+def clean(text: str, limit: int = 96) -> str:
     """Remote text made safe to print: no control characters, one line, bounded."""
     return " ".join(_BANNER_STRIP.sub("", text).split())[:limit]
 
@@ -566,7 +566,7 @@ def _cert_name(rdns: tuple | None, *prefer: str) -> str | None:
     """The first of the ``prefer`` attributes present in an X.509 name."""
     fields = {key: value for rdn in rdns or () for key, value in rdn}
     name = next((fields[key] for key in prefer if fields.get(key)), None)
-    return _clean(name) if name else None
+    return clean(name) if name else None
 
 
 def _tls_facts(tls: ssl.SSLSocket) -> dict:
@@ -581,7 +581,7 @@ def _tls_facts(tls: ssl.SSLSocket) -> dict:
         "bits": bits,
         # Newer certificates carry no common name at all, only alternative names.
         "subject": (_cert_name(cert.get("subject"), "commonName", "organizationName")
-                    or next((_clean(v) for _, v in cert.get("subjectAltName", ())), None)),
+                    or next((clean(v) for _, v in cert.get("subjectAltName", ())), None)),
         "issuer": _cert_name(cert.get("issuer"), "organizationName", "commonName"),
         "expires": None,
         "days_left": None,
@@ -627,8 +627,8 @@ def http_probe(sock: socket.socket, host: str, timeout: float = 3.0) -> dict | N
     headers = email.message_from_string(head.partition("\r\n")[2])
     return {
         "status": int(status[1]),
-        "headers": {name: _clean(headers[name], 200) for name in _HTTP_KEPT if headers[name]},
-        "cookies": [_clean(cookie, 200) for cookie in headers.get_all("set-cookie") or ()],
+        "headers": {name: clean(headers[name], 200) for name in _HTTP_KEPT if headers[name]},
+        "cookies": [clean(cookie, 200) for cookie in headers.get_all("set-cookie") or ()],
     }
 
 
@@ -715,7 +715,7 @@ def discover_hosts(ips: Iterable[str], timeout_ms: int = 1200,
     def check(ip: str) -> Host:
         pong = icmp_ping(ip, 0, timeout_ms)
         name = _reverse_dns(ip) if pong.alive else None
-        return Host(ip, pong, _clean(name) if name else None)   # a PTR record is remote text
+        return Host(ip, pong, clean(name) if name else None)   # a PTR record is remote text
 
     ips = list(ips)
     if not ips:

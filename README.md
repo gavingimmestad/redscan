@@ -70,7 +70,7 @@ palette whose hues rotate while you watch.
 | **TCP ping** | Latency to a single port, for the many networks where ICMP is dropped on the floor |
 | **No admin needed** | No raw sockets anywhere — ICMP goes through the system `ping`, everything else is a plain TCP connect |
 | **Baselines** | `--baseline` compares a scan with an earlier `--json` export and shows every port that has opened or closed since |
-| **Exports** | `--json` and `--csv` for when the pretty version has to become a ticket, and `--html` for a self-contained report page in the same palette as the terminal |
+| **Exports** | `--json` and `--csv` for when the pretty version has to become a ticket, `--markdown` for the ticket itself, and `--html` for a self-contained report page in the same palette as the terminal |
 | **Interactive menu** | Double-click the `.exe` and it asks what you want instead of printing usage and vanishing |
 | **Offline alarm** | When a host that was answering stops, a warhead drops out of the clouds: one white-out, a shockwave that flattens the skyline, a mushroom cloud, fallout. Computed fresh in pure ASCII, scaled to your terminal and painted in your palette |
 | **Six palettes** | Red by default. `--trip` picks one of five psychedelic ones, where the banner is lit by a moving plasma field, the radar grows three comet heads, borders breathe and every hue rotates in real time |
@@ -122,6 +122,7 @@ redscan 192.168.1.0/24 --csv hosts.csv   # ...and keep the list
 redscan scanme.nmap.org --json out.json --csv ports.csv
 redscan 10.0.0.5 --baseline out.json  # what opened and closed since then
 redscan 10.0.0.5 --html report.html   # the results as a page you can send someone
+redscan 10.0.0.5 --markdown report.md   # ...or as Markdown, ready for a ticket
 redscan --net-info                  # this machine's addresses
 redscan --trip 192.168.1.1          # same scan, considerably less red
 redscan --nuke                      # preview what happens when a target goes offline
@@ -225,6 +226,7 @@ heights, counts and progress mean exactly the same thing in every one of them.
 | `--json`, `--csv` | Write results to disk (JSON includes TLS details and findings). With `--ping-only`, every reply and the run's statistics; with a subnet, the hosts that answered |
 | `--sarif` | Write findings as SARIF 2.1.0 |
 | `--html` | Write the scan, audit and baseline changes as one self-contained web page |
+| `--markdown` | Write the same as Markdown, with everything the target sent kept inside code spans |
 | `--baseline FILE` | Compare with an earlier `--json` export; the changes go into the new JSON too |
 | `--fail-on-change` | With `--baseline`, exit `1` if any port opened or closed |
 | `--net-info` | Show local addresses and exit |

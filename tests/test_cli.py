@@ -10,6 +10,7 @@ import pytest
 from rich.console import Console
 
 from redscan import cli, theme
+from redscan.audit import Finding
 from redscan.net import Pong, PortResult, Target
 from redscan.ui import ScanView
 
@@ -861,8 +862,75 @@ def test_the_menu_exports_a_tcp_ping(monkeypatch, tmp_path):
     assert json.loads(json_path.read_text(encoding="utf-8"))["port"] == 8443
 
 
-@pytest.mark.parametrize("flag", [["--sarif", "a"], ["--html", "a"], ["--fail-on", "high"]])
+@pytest.mark.parametrize("flag", [["--sarif", "a"], ["--html", "a"], ["--markdown", "a"],
+                                  ["--fail-on", "high"]])
 def test_ping_only_refuses_flags_it_cannot_honour(flag, capsys):
     with pytest.raises(SystemExit) as stopped:
         cli.main(["10.0.0.5", "--ping-only", *flag])
     assert stopped.value.code == 2
+
+
+# --- Markdown report ------------------------------------------------------------
+
+def finding(**changed) -> Finding:
+    return Finding(**{"id": "exposed-ssh", "severity": "low", "port": 1000, "title": "SSH exposed",
+                      "detail": "Reachable.", "fix": "Use keys.", "attack": "T1021.004"} | changed)
+
+
+def test_the_markdown_report_holds_the_scan_the_audit_and_the_changes(tmp_path):
+    path = tmp_path / "report.md"
+    assert cli.export_results(make_console(200), TARGET, finished_view("OpenSSH_9.9"), None, None,
+                              findings=[finding()], changes={"opened": [1000], "closed": []},
+                              audited=True, markdown_path=str(path))
+    text = path.read_text(encoding="utf-8")
+    assert text.startswith("# RedScan report: `10.0.0.5`\n")
+    assert "2 of 2 ports scanned: 1 open, 1 closed, 0 filtered." in text
+    assert "| 1000 | `x` | 1.5 ms | `OpenSSH_9.9` |" in text
+    assert "- **Newly open:** 1000\n- **No longer open:** none" in text
+    assert "### LOW: SSH exposed (port 1000)" in text
+    assert "- **Rule:** `exposed-ssh`, T1021.004" in text
+
+
+@pytest.mark.parametrize("banner", ["![x](http://evil.test/t.png)", "a | b | c", "`` `@everyone` ``",
+                                    "<img src=x>", "one\ntwo", "ends with a \\"])
+def test_a_banner_cannot_break_out_of_its_cell(banner):
+    report = cli.markdown_report(TARGET, finished_view(banner), [])
+    row = next(line for line in report.splitlines() if line.startswith("| 1000 "))
+    cells = row.strip("| ").split(" | ")
+    assert len(cells) == 4
+    assert cells[3].startswith("`") and cells[3].endswith("`") and cells[3].count("`") == 2
+
+
+def test_a_finding_that_quotes_the_target_is_code_too():
+    report = cli.markdown_report(TARGET, finished_view("x"), [finding(detail="Server: 1.1 `@all`")],
+                                 audited=True)
+    assert "`Server: 1.1 '@all'`" in report.splitlines()
+
+
+def test_the_markdown_audit_matches_what_ran():
+    assert "Findings" not in cli.markdown_report(TARGET, finished_view("x"), [])
+    assert "Nothing here trips a rule." in cli.markdown_report(TARGET, finished_view("x"), [],
+                                                               audited=True)
+    partial = finished_view("x")
+    partial.total = 10
+    text = cli.markdown_report(TARGET, partial, [], audited=True)
+    assert "cut short" in text and "Findings" not in text
+
+
+def test_the_markdown_tls_table_shows_the_certificate():
+    view = finished_view("x")
+    view.open_ports[0].tls = {"version": "TLSv1.3", "cipher": "AES", "subject": None,
+                              "issuer": "A|B", "expires": "2030-01-01", "trusted": False,
+                              "trust_error": "self-signed certificate"}
+    assert ("| 1000 | `TLSv1.3` | `AES` | — | `A¦B` | 2030-01-01 | `self-signed certificate` |"
+            in cli.markdown_report(TARGET, view, [], audited=True))
+
+
+def test_main_writes_the_markdown(monkeypatch, tmp_path):
+    path = tmp_path / "report.md"
+    monkeypatch.setattr(cli, "build_console", lambda palette="red": make_console(200))
+    monkeypatch.setattr(cli, "boot", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "resolve_or_report", lambda console, host: TARGET)
+    monkeypatch.setattr(cli, "do_scan", lambda *a, **k: finished_view("x"))
+    assert cli.main(["10.0.0.5", "-p", "22", "--no-audit", "--markdown", str(path)]) == 0
+    assert path.read_text(encoding="utf-8").startswith("# RedScan report")

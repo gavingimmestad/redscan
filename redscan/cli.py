@@ -34,6 +34,7 @@ from .net import (
     PingStats,
     Pong,
     Target,
+    clean,
     discover_hosts,
     icmp_ping,
     inspect_ports,
@@ -570,7 +571,7 @@ def export_results(console: Console, target: Target, view: ScanView,
                    sarif_path: str | None = None,
                    findings: list[Finding] | tuple = (),
                    changes: dict | None = None, html_path: str | None = None,
-                   audited: bool = False) -> bool:
+                   audited: bool = False, markdown_path: str | None = None) -> bool:
     """Write results in the requested formats. Returns False if any write failed.
 
     A bad path is reported rather than raised: the scan is already done, and however
@@ -607,6 +608,9 @@ def export_results(console: Console, target: Target, view: ScanView,
     if html_path:
         ok &= _save(console, "html", html_path,
                     _text(html_report(target, view, list(findings), changes, audited)))
+    if markdown_path:
+        ok &= _save(console, "markdown", markdown_path,
+                    _text(markdown_report(target, view, list(findings), changes, audited)))
     return ok
 
 
@@ -718,6 +722,61 @@ def html_report(target: Target, view: ScanView, findings: list[Finding],
                                    changes["closed"]))
     # target.ip came out of the resolver, so it is a bare address: nothing to escape.
     return report.export_html(theme=MONOKAI, code_format=HTML_PAGE.format(title=target.ip))
+
+
+def _code(text: object) -> str:
+    """Remote text as a Markdown code span, where it can be nothing but text.
+
+    No images or links to load, no HTML, and no @mention to go off when the report is
+    pasted into an issue. A backtick would end the span and a pipe the table cell.
+    """
+    safe = clean(str(text), 1000).replace("`", "'").replace("|", "¦")
+    return f"`{safe}`" if safe else "—"
+
+
+def _rows(header: list[str], rows: list[list]) -> list[str]:
+    return ["| " + " | ".join(map(str, row)) + " |"
+            for row in (header, ["---"] * len(header), *rows)] + [""]
+
+
+def markdown_report(target: Target, view: ScanView, findings: list[Finding],
+                    changes: dict | None = None, audited: bool = False) -> str:
+    """The scan as Markdown, for pasting into a ticket or a wiki."""
+    ports = sorted(view.open_ports, key=lambda result: result.port)
+    stamp = datetime.now().astimezone().isoformat(" ", "minutes")
+    lines = [f"# RedScan report: {_code(target.label)}", "",
+             f"RedScan {__version__}, {stamp}. {view.done:,} of {view.total:,} ports scanned: "
+             f"{len(ports):,} open, {view.closed:,} closed, {view.filtered:,} filtered.", ""]
+    if view.done < view.total:
+        lines += ["**The scan was cut short, so this is only part of the picture.**", ""]
+    if ports:
+        lines += ["## Open ports", "", *_rows(
+            ["Port", "Service", "Latency", "Banner"],
+            [[r.port, _code(r.service), "—" if r.latency_ms is None else f"{r.latency_ms:.1f} ms",
+              _code(r.banner or "")] for r in ports])]
+    if changes is not None:
+        lines += ["## Changes since the baseline", ""]
+        lines += [f"- **{what}:** {', '.join(map(str, changes[key])) or 'none'}"
+                  for what, key in (("Newly open", "opened"), ("No longer open", "closed"))]
+        lines.append("")
+    if audited and ports and view.done >= view.total:     # what do_audit printed
+        with_tls = [(r.port, r.tls) for r in ports if r.tls]
+        if with_tls:
+            lines += ["## TLS", "", *_rows(
+                ["Port", "Protocol", "Cipher", "Certificate", "Issuer", "Expires", "Trust"],
+                [[port, _code(tls["version"]), _code(tls["cipher"]), _code(tls["subject"] or ""),
+                  _code(tls["issuer"] or ""), tls["expires"] or "—",
+                  "trusted" if tls["trusted"] else _code(tls["trust_error"])]
+                 for port, tls in with_tls])]
+        lines += ["## Findings", ""]
+        for finding in findings:
+            refs = [f"`{finding.id}`", *filter(None, (finding.attack, finding.cwe))]
+            lines += [f"### {finding.severity.upper()}: {finding.title} (port {finding.port})", "",
+                      _code(finding.detail), "", f"- **Fix:** {finding.fix}",
+                      f"- **Rule:** {', '.join(refs)}", ""]
+        if not findings:
+            lines += ["Nothing here trips a rule.", ""]
+    return "\n".join(lines)
 
 
 # --- Interactive menu ---------------------------------------------------------
@@ -851,7 +910,7 @@ def interactive(console: Console, args: argparse.Namespace) -> int:
             findings = [] if args.no_audit else do_audit(console, target, view, args.ignore)
             export_results(console, target, view, args.json, args.csv,
                            args.sarif, findings, html_path=args.html,
-                           audited=not args.no_audit)
+                           audited=not args.no_audit, markdown_path=args.markdown)
 
         console.print(Rule(style="rs.rule"))
 
@@ -925,6 +984,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="write findings as SARIF 2.1.0 for code scanning")
     parser.add_argument("--html", metavar="FILE",
                         help="write the scan, audit and changes as a self-contained web page")
+    parser.add_argument("--markdown", metavar="FILE",
+                        help="write the scan, audit and changes as Markdown for a ticket or wiki")
     parser.add_argument("--baseline", metavar="FILE",
                         help="compare with an earlier --json export: what opened, what closed")
     parser.add_argument("--fail-on-change", action="store_true",
@@ -944,10 +1005,9 @@ def main(argv: list[str] | None = None) -> int:
         # A pipeline gate that passes because nothing was checked is worse than none.
         parser.error("--fail-on and --sarif need the audit: drop --no-audit")
     sweep = bool(args.target and "/" in args.target)
-    if sweep and (args.sarif or args.html or args.fail_on):
-        parser.error("a subnet sweep finds hosts: --sarif, --html and --fail-on are for port scans")
-    if args.ping_only and (args.sarif or args.html or args.fail_on):
-        parser.error("--ping-only scans nothing: --sarif, --html and --fail-on are for port scans")
+    if (sweep or args.ping_only) and (args.sarif or args.html or args.markdown or args.fail_on):
+        what = "a subnet sweep finds hosts" if sweep else "--ping-only scans nothing"
+        parser.error(f"{what}: --sarif, --html, --markdown and --fail-on are for port scans")
     if args.baseline and (not args.target or sweep or args.ping_only):
         parser.error("--baseline compares port scans: give it one host to scan")
     if args.fail_on_change and not args.baseline:
@@ -1012,7 +1072,7 @@ def main(argv: list[str] | None = None) -> int:
         changes = do_compare(console, target, view, ports, baseline) if baseline else None
         exported = export_results(console, target, view, args.json, args.csv,
                                   args.sarif, findings, changes, html_path=args.html,
-                                  audited=not args.no_audit)
+                                  audited=not args.no_audit, markdown_path=args.markdown)
         if view.done < view.total:
             return 130
         if args.fail_on and any(SEVERITIES.index(f.severity) >= SEVERITIES.index(args.fail_on)
