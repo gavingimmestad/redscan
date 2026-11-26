@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.6.0 - 2026-11-26
+
+### Added
+- `--diff OLD NEW` compares two `--json` exports without scanning: ports that opened
+  and closed, findings that are new and findings that are gone. With `--fail-on`, only
+  new findings fail, so a pipeline can accept a known risk and still catch a new one.
+  The files are read as untrusted input.
+- `--junit FILE` writes the audit as JUnit XML for CI test reports. Every open port is
+  a test case; findings at `--fail-on` or worse are failures, and a scan cut short is
+  an error rather than a pass.
+- A rule for weak TLS ciphers, `tls-weak-cipher`: RC4, DES, 3DES, NULL, EXPORT and
+  anonymous suites, or keys under 128 bits. 35 rules in all.
+
+### Changed
+- `--fail-on-change` works with `--diff` as well as `--baseline`.
+
+### Fixed
+- The changes panel shows service names as text, never as Rich markup.
+
 ## 1.5.0 - 2026-11-24
 
 ### Added
