@@ -61,7 +61,7 @@ palette whose hues rotate while you watch.
 | **88 curated ports** | The ports that actually tell you something, named — `ssh`, `smb`, `redis`, `mongodb`, `plex`, `rabbitmq-ui` and friends |
 | **Full 65,535 sweep** | 400 concurrent socket workers by default, thousands of ports per second on a LAN |
 | **Banner grabbing** | Service fingerprints pulled straight off the socket, with a real `HEAD` request on HTTP-ish ports. Services that introduce themselves (SSH, FTP, SMTP, POP3, IMAP, VNC) are named by what they say, so SSH on 2222 shows as `ssh` |
-| **Security audit** | Every open port is checked against 35 rules; each finding carries a severity, a MITRE ATT&CK technique, a CWE and a fix. Severity depends on scope: SMB on a LAN is `low`, SMB on the internet is `critical` |
+| **Security audit** | A threat needle swings up its gauge, overshoots and settles on a 0-100 score. Every open port is checked against 35 rules; each finding carries a severity, a MITRE ATT&CK technique, a CWE and a fix. Severity depends on scope: SMB on a LAN is `low`, SMB on the internet is `critical` |
 | **TLS inspection** | Protocol and cipher, certificate subject, issuer and expiry, chain trust, hostname match, and whether the server still accepts TLS 1.0/1.1. SMTP, IMAP, POP3 and FTP are asked to upgrade with STARTTLS and judged the same way |
 | **HTTP header audit** | Cookies without `Secure` or `HttpOnly`, missing HSTS, CSP, `X-Content-Type-Options` and clickjacking protection, cleartext HTTP with no redirect, version-leaking `Server` headers |
 | **CI gate** | `--fail-on high` exits 1 when a finding is that severe; `--sarif` writes SARIF 2.1.0 for code-scanning dashboards, and `--junit` a JUnit XML report that Jenkins, GitLab and Azure DevOps show as test results |
@@ -267,7 +267,13 @@ heights, counts and progress mean exactly the same thing in every one of them.
 
 <p align="center"><em>A deliberately misconfigured lab host on 127.0.0.1.</em></p>
 
-After the scan, RedScan inspects what answered and rules on it:
+After the scan, RedScan inspects what answered and rules on it, then sums it up as a
+**threat score** from 0 to 100: each critical finding weighs 40, high 18, medium 7,
+low 2 and info nothing, so one critical alone reads `HIGH`. The levels are
+`ALL QUIET`, `GUARDED`, `ELEVATED`, `HIGH` and `SEVERE`. In a terminal the needle
+swings up to it first (`--no-anim` skips that), and the score goes into the `--json`
+export under `threat` and at the top of the `--markdown` findings.
+
 
 - **Exposure rules** flag services that should not be reachable - Telnet, SMB, RDP,
   databases, unauthenticated data stores, the Docker API and more.

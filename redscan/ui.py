@@ -506,14 +506,72 @@ def findings_table(findings: list[Finding]) -> Table:
     return table
 
 
+THREAT_WEIGHT = {"critical": 40, "high": 18, "medium": 7, "low": 2, "info": 0}
+THREAT_LEVELS = ((70, "SEVERE", "critical"), (40, "HIGH", "high"), (15, "ELEVATED", "medium"),
+                 (1, "GUARDED", "low"), (0, "ALL QUIET", "info"))
+GAUGE_WIDTH = 50
+
+
+def threat_score(findings: Iterable[Finding]) -> int:
+    """One number for how bad the audit looks: severities weighted, capped at 100.
+
+    A single critical finding lands in HIGH on its own; info findings weigh nothing.
+    """
+    return min(100, sum(THREAT_WEIGHT[finding.severity] for finding in findings))
+
+
+def threat_level(score: int) -> tuple[str, str]:
+    """The level a score falls in, and the severity style it is painted in."""
+    return next((label, style) for floor_, label, style in THREAT_LEVELS if score >= floor_)
+
+
+def threat_gauge(score: int, needle: float | None = None, width: int = GAUGE_WIDTH) -> Text:
+    """A heat track with a needle over it and the verdict under it.
+
+    ``needle`` lets an animation swing the needle somewhere other than the score.
+    """
+    width = max(width, 12)
+    needle = score if needle is None else max(0.0, min(100.0, needle))
+    at = round(needle / 100 * (width - 1))
+    stops = heat_stops()
+    tripping = is_tripping()
+    drift = phase(0.5) if tripping else 0.0
+    text = Text(justify="center", no_wrap=True)
+    text.append(" " * at + "▼" + " " * (width - 1 - at) + "\n", style=f"bold {role('glow')}")
+    for i in range(width):
+        fraction = i / (width - 1)
+        if i <= at:
+            colour = cycle_color(fraction * 0.8 - drift, stops) if tripping else ramp_color(fraction, stops)
+            text.append("▰", style=f"bold {colour}")
+        else:
+            text.append("▱", style="rs.border.dim")
+    label, style = threat_level(score)
+    text.append(f"\nTHREAT {round(needle):>3}/100", style="rs.label")
+    text.append("  ·  ", style="rs.dim")
+    text.append(f" {label} ", style=f"rs.sev.{style}")
+    return text
+
+
+def needle_swing(score: int, frames: int = 24) -> list[float]:
+    """Where the needle points on each frame of its swing: past the score, then back."""
+    c1 = 1.70158
+    c3 = c1 + 1
+
+    def overshoot(x: float) -> float:    # ease-out-back
+        return 1 + c3 * (x - 1) ** 3 + c1 * (x - 1) ** 2
+
+    return [max(0.0, min(100.0, score * overshoot(k / frames))) for k in range(1, frames + 1)]
+
+
 def audit_panel(results: list[PortResult], findings: list[Finding]) -> RenderableType:
-    """The security verdict: severity tally, TLS details, then every finding."""
+    """The security verdict: threat gauge, severity tally, TLS details, then every finding."""
     counts = Counter(finding.severity for finding in findings)
     verdict = Text("   ").join(
         Text(f" {counts[level]} {level.upper()} ", style=f"rs.sev.{level}")
         for level in reversed(SEVERITIES) if counts[level]
     ) if findings else Text("NO FINDINGS - nothing here trips a rule", style="rs.muted")
-    pieces: list[RenderableType] = [Align.center(verdict)]
+    pieces: list[RenderableType] = [Align.center(threat_gauge(threat_score(findings))),
+                                    Text(""), Align.center(verdict)]
     with_tls = [result for result in results if result.tls]
     if with_tls:
         pieces.extend([Rule(style="rs.rule"), tls_table(with_tls)])

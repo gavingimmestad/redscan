@@ -73,12 +73,16 @@ from .ui import (
     frame,
     heading,
     make_progress,
+    needle_swing,
     notice,
     ping_panel,
     ping_summary,
     rules_panel,
     scan_summary,
     target_panel,
+    threat_gauge,
+    threat_level,
+    threat_score,
 )
 
 PSYCHEDELIC = sorted(name for name, p in PALETTES.items() if p.psychedelic)
@@ -314,7 +318,7 @@ def do_scan(console: Console, target: Target, ports: list[int], workers: int,
 
 
 def do_audit(console: Console, target: Target, view: ScanView,
-             ignore: list[str] | tuple = ()) -> list[Finding]:
+             ignore: list[str] | tuple = (), animate: bool = False) -> list[Finding]:
     """Inspect whatever answered, then rule on it, leaving out the ``ignore`` rules."""
     if not view.open_ports or view.done < view.total:   # nothing found, or Ctrl+C
         return []
@@ -324,6 +328,8 @@ def do_audit(console: Console, target: Target, view: ScanView,
         inspect_ports(target, view.open_ports)
     everything = analyze(target, view.open_ports)
     findings = [finding for finding in everything if finding.id not in ignore]
+    if animate and console.is_terminal:
+        swing_needle(console, threat_score(findings))
     console.print(audit_panel(view.open_ports, findings))
     count = len(everything) - len(findings)
     if count:        # silence here would read as a clean bill of health
@@ -336,6 +342,19 @@ def do_audit(console: Console, target: Target, view: ScanView,
 def _remote(value: object, limit: int = 1000) -> str:
     """Text from an export file: whoever wrote the file could have put anything in it."""
     return clean(value, limit) if isinstance(value, str) else ""
+
+
+def swing_needle(console: Console, score: int) -> None:
+    """The threat needle swings up past the score and settles, before the verdict lands."""
+    try:
+        with Live(console=console, refresh_per_second=40, transient=True) as live:
+            for needle in needle_swing(score):
+                live.update(frame(Align.center(threat_gauge(score, needle)),
+                                  "THREAT ASSESSMENT", padding=(1, 2)))
+                time.sleep(0.025)
+            time.sleep(0.25)
+    except KeyboardInterrupt:       # skip the show, keep the verdict
+        pass
 
 
 def load_export(console: Console, path: str, what: str = "") -> dict | None:
@@ -712,6 +731,9 @@ def export_results(console: Console, target: Target, view: ScanView,
                                                      key=lambda r: r.port)],
             "findings": [asdict(f) for f in findings],
         }
+        if audited and view.done >= view.total:
+            payload["threat"] = {"score": threat_score(findings),
+                                 "level": threat_level(threat_score(findings))[0]}
         if changes is not None:
             payload["changes_since_baseline"] = changes
         ok &= _save(console, "json", json_path, _text(json.dumps(payload, indent=2)))
@@ -890,7 +912,8 @@ def markdown_report(target: Target, view: ScanView, findings: list[Finding],
                   _code(tls["issuer"] or ""), tls["expires"] or "—",
                   "trusted" if tls["trusted"] else _code(tls["trust_error"])]
                  for port, tls in with_tls])]
-        lines += ["## Findings", ""]
+        label, _ = threat_level(threat_score(findings))
+        lines += ["## Findings", "", f"**Threat score: {threat_score(findings)}/100, {label}.**", ""]
         for finding in findings:
             refs = [f"`{finding.id}`", *filter(None, (finding.attack, finding.cwe))]
             lines += [f"### {finding.severity.upper()}: {finding.title} (port {finding.port})", "",
@@ -1029,7 +1052,8 @@ def interactive(console: Console, args: argparse.Namespace) -> int:
         if ports:
             view = do_scan(console, target, ports, args.workers,
                            args.timeout, not args.no_banner, args.rate)
-            findings = [] if args.no_audit else do_audit(console, target, view, args.ignore)
+            findings = [] if args.no_audit else do_audit(
+                console, target, view, args.ignore, animate=not args.no_anim)
             export_results(console, target, view, args.json, args.csv,
                            args.sarif, findings, html_path=args.html,
                            audited=not args.no_audit, markdown_path=args.markdown,
@@ -1215,7 +1239,8 @@ def main(argv: list[str] | None = None) -> int:
 
         view = do_scan(console, target, ports, args.workers, args.timeout,
                        not args.no_banner, args.rate)
-        findings = [] if args.no_audit else do_audit(console, target, view, args.ignore)
+        findings = [] if args.no_audit else do_audit(
+            console, target, view, args.ignore, animate=not args.no_anim)
         changes = do_compare(console, target, view, ports, baseline) if baseline else None
         exported = export_results(console, target, view, args.json, args.csv,
                                   args.sarif, findings, changes, html_path=args.html,

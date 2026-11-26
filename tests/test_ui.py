@@ -440,3 +440,43 @@ def test_discovery_view_carries_the_radar(palette):
     progress.add_task("pinging", total=8)
     out = render(ui.discovery_view("10.0.0.0/29", progress, [sweep_host("10.0.0.3")]), 120)
     assert "RADAR" in out and "LIVE HOSTS" in out and "◉" in out
+
+
+# --- Threat gauge ---------------------------------------------------------------
+
+def finding_of(severity: str):
+    from redscan.audit import Finding
+    return Finding("x", severity, 1, "t", "d", "f")
+
+
+def test_threat_score_weighs_severity_and_caps_at_100():
+    assert ui.threat_score([]) == 0
+    assert ui.threat_score([finding_of("info")] * 50) == 0
+    assert ui.threat_score([finding_of("critical")]) == 40
+    assert ui.threat_score([finding_of("critical")] * 9) == 100
+
+
+@pytest.mark.parametrize("score,label", [(0, "ALL QUIET"), (1, "GUARDED"), (15, "ELEVATED"),
+                                         (40, "HIGH"), (69, "HIGH"), (70, "SEVERE"), (100, "SEVERE")])
+def test_threat_levels(score, label):
+    assert ui.threat_level(score)[0] == label
+
+
+def test_threat_gauge_needle_sits_over_the_score(palette):
+    for score in (0, 37, 100):
+        needle, track, label = ui.threat_gauge(score).plain.split("\n")
+        assert len(needle) == len(track) == ui.GAUGE_WIDTH
+        assert needle.index("▼") == round(score / 100 * (ui.GAUGE_WIDTH - 1))
+        assert track.count("▰") == needle.index("▼") + 1
+        assert f"{score:>3}/100" in label
+
+
+def test_the_needle_overshoots_then_settles_on_the_score():
+    swing = ui.needle_swing(50)
+    assert max(swing) > 50 and swing[-1] == pytest.approx(50)
+    assert all(0 <= x <= 100 for x in ui.needle_swing(100))       # never off the dial
+
+
+def test_audit_panel_leads_with_the_gauge(palette):
+    out = render(ui.audit_panel([], [finding_of("high")]), 120)
+    assert "THREAT  18/100" in out and "ELEVATED" in out

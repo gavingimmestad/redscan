@@ -1085,3 +1085,15 @@ def test_diff_refuses_flags_it_would_ignore(extra, capsys):
     with pytest.raises(SystemExit):
         cli.main(["--diff", "a.json", "b.json", *extra])
     assert "--diff" in capsys.readouterr().err
+
+
+def test_exports_carry_the_threat_score(tmp_path):
+    view = scanned(23)
+    findings = [issue("exposed-telnet", "critical", 23)]
+    cli.export_results(make_console(200), TARGET, view, str(tmp_path / "a.json"), None,
+                       findings=findings, audited=True, markdown_path=str(tmp_path / "a.md"))
+    data = json.loads((tmp_path / "a.json").read_text(encoding="utf-8"))
+    assert data["threat"] == {"score": 40, "level": "HIGH"}
+    assert "**Threat score: 40/100, HIGH.**" in (tmp_path / "a.md").read_text(encoding="utf-8")
+    cli.export_results(make_console(200), TARGET, view, str(tmp_path / "b.json"), None)
+    assert "threat" not in json.loads((tmp_path / "b.json").read_text(encoding="utf-8"))
