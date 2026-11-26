@@ -507,3 +507,21 @@ def test_the_needle_overshoots_then_settles_on_the_score():
 def test_audit_panel_leads_with_the_gauge(palette):
     out = render(ui.audit_panel([], [finding_of("high")]), 120)
     assert "THREAT  18/100" in out and "ELEVATED" in out
+
+
+def test_radar_spreads_a_small_subnet_around_the_dial(palette):
+    hosts = [sweep_host(f"10.0.0.{n}", latency=1.0) for n in range(1, 7)]
+    spread = ui.radar_scope(hosts, None, subnet="10.0.0.0/29").plain
+    assert spread.count("◉") == 6                           # six blips, not one pile
+    assert "✸" in ui.radar_scope(hosts, None).plain          # by last octet alone, they pile up
+
+
+def test_radar_range_is_absolute_so_equal_hosts_are_not_all_on_the_rim(palette):
+    lines = radar_lines([sweep_host("10.0.0.64", latency=1.0)], None)
+    row = next(r for r, line in enumerate(lines) if "◉" in line)
+    assert row < len(lines) - 2                              # well inside, not on the edge
+
+
+def test_scope_leaves_headroom_over_a_steady_line(palette):
+    rows = scope_rows(pongs(4.0, 4.0, 4.0, 4.0), height=4)
+    assert not any(dots(char) & 0x09 for char in rows[0])    # the topmost dots stay dark

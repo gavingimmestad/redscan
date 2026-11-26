@@ -140,7 +140,7 @@ def latency_scope(history: list[Pong], width: int = 48, height: int = 4,
     width = (len(window) + 1) // 2
     levels = height * 4
     alive = [p.latency_ms for p in window if p.latency_ms is not None]
-    top = ceiling or max(alive, default=0.0) or 1.0
+    top = ceiling or max(alive, default=0.0) * 1.25 or 1.0      # headroom over the peak
     cells = [[0] * width for _ in range(height)]
     heat = [0.0] * width
     lost = [False] * width
@@ -710,26 +710,40 @@ RADAR_RADIUS = 7         # rows from the centre to the rim; the scope is twice a
 _TRAIL = 1.15            # radians of afterglow behind the beam
 
 
-def _bearing(ip: str) -> float:
-    """Where a host sits around the scope: its last octet, read as a compass bearing."""
-    return math.tau * (int(ipaddress.ip_address(ip)) & 255) / 256
+RADAR_RANGE_MS = 100.0   # the rim, unless something answers slower than this
 
 
-def radar_scope(hosts: list[Host], sweep: float | None, radius: int = RADAR_RADIUS) -> Text:
+def _bearing(ip: str, subnet: str | None) -> float:
+    """Where a host sits around the scope: its place in the subnet, as a compass bearing.
+
+    Without a subnet, its last octet. Spreading by place keeps a /29 from piling all
+    eight addresses into one corner of a dial meant for 256.
+    """
+    address = int(ipaddress.ip_address(ip))
+    if subnet:
+        network = ipaddress.ip_network(subnet, strict=False)
+        if ipaddress.ip_address(ip) in network:
+            return math.tau * (address - int(network.network_address)) / network.num_addresses
+    return math.tau * (address & 255) / 256
+
+
+def radar_scope(hosts: list[Host], sweep: float | None, radius: int = RADAR_RADIUS,
+                subnet: str | None = None) -> Text:
     """A radar screen: rings, a rotating beam with a fading wake, a blip per host.
 
-    A blip's bearing is its last octet and its range is its round-trip time on a log
-    scale, so the hosts that answer fastest sit nearest the middle, which is this
-    machine. A blip flares as the beam passes over it. ``sweep`` None draws no beam.
+    A blip's bearing is its place in ``subnet`` and its range is its round-trip time on
+    a log scale out to 100 ms, so the hosts that answer fastest sit nearest the middle,
+    which is this machine. A blip flares as the beam passes over it. ``sweep`` None
+    draws no beam.
     """
     radius = max(radius, 3)
     height, width = 2 * radius + 1, 4 * radius + 1      # terminal cells are twice as tall
     cy, cx = radius, 2 * radius
     stops = heat_stops()
-    ceiling = max((h.pong.latency_ms or 0.0 for h in hosts), default=1.0) or 1.0
+    ceiling = max([RADAR_RANGE_MS, *(h.pong.latency_ms or 0.0 for h in hosts)])
     blips: dict[tuple[int, int], list[Host]] = {}
     for host in hosts:
-        bearing = _bearing(host.ip)
+        bearing = _bearing(host.ip, subnet)
         reach = 0.2 + 0.72 * math.log1p(host.pong.latency_ms or 0.0) / math.log1p(ceiling)
         row = cy + round(math.sin(bearing) * reach * radius)
         col = cx + round(math.cos(bearing) * reach * radius * 2)
@@ -781,7 +795,7 @@ def discovery_view(subnet: str, progress: Progress, found: list[Host],
     """Live host sweep: progress, the radar, then whoever has answered so far."""
     if sweep is None:
         sweep = phase(0.35) * math.tau
-    scope = frame(Align.center(radar_scope(found, sweep)), "RADAR", offset=0.4)
+    scope = frame(Align.center(radar_scope(found, sweep, subnet=subnet)), "RADAR", offset=0.4)
     board = Table.grid(expand=True, padding=(0, 0))
     board.add_column(width=4 * RADAR_RADIUS + 5, no_wrap=True)
     board.add_column(ratio=1)
@@ -808,7 +822,7 @@ def discovery_summary(subnet: str, found: list[Host], done: int, total: int) -> 
     ]
     pieces: list[RenderableType] = [Align.center(verdict), Rule(style="rs.rule"), kv_table(rows)]
     if found:
-        pieces.extend([Rule(style="rs.rule"), Align.center(radar_scope(found, None)),
+        pieces.extend([Rule(style="rs.rule"), Align.center(radar_scope(found, None, subnet=subnet)),
                        Rule(style="rs.rule"), hosts_table(found, limit=MAX_SWEEP)])
     return frame(Group(*pieces), "DISCOVERY COMPLETE" if finished else "DISCOVERY INTERRUPTED",
                  box_style=box.DOUBLE, padding=(1, 2))
