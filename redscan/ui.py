@@ -53,7 +53,6 @@ from .theme import (
     role,
 )
 
-SPARKS = "▁▂▃▄▅▆▇█"
 BLOCKS = " ░▒▓█"
 
 
@@ -122,27 +121,56 @@ def make_progress(description: str = "scanning") -> Progress:
 
 # --- Small graphics -----------------------------------------------------------
 
-def sparkline(values: list[float], width: int = 48,
-              ceiling: float | None = None) -> Text:
-    """Latency history as a heat-coloured sparkline.
+# Which bit lights which dot in a braille cell, by [row][column] (Unicode's own order).
+_BRAILLE = ((0x01, 0x08), (0x02, 0x10), (0x04, 0x20), (0x40, 0x80))
 
-    Glyph height always encodes latency. The *colour* is what goes strange:
-    under a psychedelic palette it scrolls, so the history shimmers.
+
+def latency_scope(history: list[Pong], width: int = 48, height: int = 4,
+                  ceiling: float | None = None) -> Text:
+    """Latency as an oscilloscope trace drawn in braille: two replies per character.
+
+    Each character is a 2x4 grid of dots, so ``height`` rows give four times as many
+    levels as a sparkline. Consecutive replies are joined by a vertical stroke, so a
+    spike reads as a spike. A lost reply marks the bottom row with a red cross. Dot
+    height always encodes latency; under a psychedelic palette only the colour moves.
     """
-    text = Text()
-    if not values:
+    window = history[-width * 2:]
+    if not window:
         return Text("no samples yet", style="rs.muted")
-    window = values[-width:]
-    top = ceiling or max(window) or 1.0
+    width = (len(window) + 1) // 2
+    levels = height * 4
+    alive = [p.latency_ms for p in window if p.latency_ms is not None]
+    top = ceiling or max(alive, default=0.0) or 1.0
+    cells = [[0] * width for _ in range(height)]
+    heat = [0.0] * width
+    lost = [False] * width
+    previous: int | None = None
+    for x, pong in enumerate(window):
+        col, side = divmod(x, 2)
+        if pong.latency_ms is None:
+            lost[col], previous = True, None
+            continue
+        fraction = min(pong.latency_ms / top, 1.0)
+        level = levels - 1 - round(fraction * (levels - 1))     # dot row, 0 at the top
+        heat[col] = max(heat[col], fraction)
+        low, high = sorted((level, level if previous is None else previous))
+        for dot in range(low, high + 1):
+            cells[dot // 4][col] |= _BRAILLE[dot % 4][side]
+        previous = level
     tripping = is_tripping()
     drift = phase(0.3) if tripping else 0.0
     stops = heat_stops()
-    for i, value in enumerate(window):
-        fraction = min(value / top, 1.0)
-        glyph = SPARKS[min(int(fraction * (len(SPARKS) - 1)), len(SPARKS) - 1)]
-        color = (cycle_color(fraction * 0.6 + i / 40.0 - drift, stops)
-                 if tripping else ramp_color(fraction, stops))
-        text.append(glyph, style=f"bold {color}")
+    text = Text(no_wrap=True)
+    for row in range(height):
+        for col in range(width):
+            if row == height - 1 and lost[col]:
+                text.append("×", style="rs.bad")
+                continue
+            colour = (cycle_color(heat[col] * 0.6 + col / 40.0 - drift, stops) if tripping
+                      else ramp_color(heat[col], stops))
+            text.append(chr(0x2800 + cells[row][col]), style=f"bold {colour}")
+        if row < height - 1:
+            text.append("\n")
     return text
 
 
@@ -345,7 +373,7 @@ class ScanView:
 
 def ping_panel(target: Target, stats: PingStats, history: list[Pong],
                width: int = 80) -> RenderableType:
-    """Live ping dashboard: reply log, sparkline and rolling statistics."""
+    """Live ping dashboard: reply log, latency oscilloscope and rolling statistics."""
     tripping = is_tripping()
     table = Table(
         box=box.SIMPLE_HEAD,
@@ -404,7 +432,7 @@ def ping_panel(target: Target, stats: PingStats, history: list[Pong],
 
     graph = frame(
         Group(
-            sparkline(stats.samples, width=max(width - 12, 20)),
+            latency_scope(history, width=max(width - 12, 20), height=3),
             Text(f"peak {ceiling:.1f} ms", style="rs.muted"),
         ),
         "LATENCY",
@@ -651,7 +679,7 @@ def ping_summary(target: Target, stats: PingStats, history: list[Pong]) -> Rende
             Rule(style="rs.rule"),
             kv_table(rows),
             Rule(style="rs.rule"),
-            Align.center(sparkline(stats.samples, width=60)),
+            Align.center(latency_scope(history, width=60, height=5)),
         ),
         "PING COMPLETE",
         box_style=box.DOUBLE,

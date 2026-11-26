@@ -111,39 +111,66 @@ def test_frame_with_a_label_shows_it(palette):
     assert "PROGRESS" in render(ui.frame(ui.kv_table([("a", "b")]), "PROGRESS"))
 
 
-# --- sparkline ----------------------------------------------------------------
+# --- latency scope --------------------------------------------------------------
 
-def test_sparkline_says_so_when_empty(palette):
-    assert ui.sparkline([]).plain == "no samples yet"
-
-
-def test_sparkline_draws_one_glyph_per_sample(palette):
-    assert len(ui.sparkline([1.0, 2.0, 3.0]).plain) == 3
+def pongs(*latencies):
+    return [Pong(i, latency) for i, latency in enumerate(latencies)]
 
 
-def test_sparkline_respects_its_width_budget(palette):
-    assert len(ui.sparkline([float(i) for i in range(200)], width=30).plain) == 30
+def scope_rows(history, **kw):
+    return ui.latency_scope(history, **kw).plain.split("\n")
 
 
-def test_sparkline_glyph_height_tracks_latency(palette):
-    """Colour may wander, but a tall bar must always mean a slow reply."""
-    low, high = ui.sparkline([1.0, 100.0]).plain
-    assert ui.SPARKS.index(low) < ui.SPARKS.index(high)
+def dots(char: str) -> int:
+    return ord(char) - 0x2800
 
 
-def test_sparkline_handles_all_zero_samples(palette):
-    assert len(ui.sparkline([0.0, 0.0, 0.0]).plain) == 3
+def test_scope_says_so_when_empty(palette):
+    assert ui.latency_scope([]).plain == "no samples yet"
 
 
-def test_sparkline_respects_an_explicit_ceiling(palette):
-    assert ui.sparkline([5.0], ceiling=1000.0).plain[0] == ui.SPARKS[0]
+def test_scope_packs_two_replies_per_character(palette):
+    rows = scope_rows(pongs(1.0, 2.0, 3.0), height=4)
+    assert len(rows) == 4 and {len(row) for row in rows} == {2}
 
 
-def test_sparkline_colours_scroll_only_when_tripping():
+def test_scope_respects_its_width_budget(palette):
+    rows = scope_rows(pongs(*[float(i) for i in range(500)]), width=30, height=3)
+    assert {len(row) for row in rows} == {30}
+
+
+def test_scope_height_tracks_latency(palette):
+    """Colour may wander, but a high dot must always mean a slow reply."""
+    rows = scope_rows(pongs(1.0, 1.0, 100.0, 100.0), height=4)
+    assert dots(rows[-1][0]) and not dots(rows[0][0])       # fast: bottom row only
+    assert dots(rows[0][1])                                  # slow: reaches the top
+
+
+def test_scope_joins_a_spike_with_a_stroke(palette):
+    rows = scope_rows(pongs(1.0, 100.0), height=4)
+    assert all(dots(row[0]) for row in rows)                 # every row between is lit
+
+
+def test_scope_marks_lost_replies(palette):
+    rows = scope_rows([Pong(0, 5.0), Pong(1, None), Pong(2, 5.0), Pong(3, 5.0)], height=3)
+    assert rows[-1][0] == "×" and rows[-1][1] != "×"
+
+
+def test_scope_handles_all_zero_and_all_lost(palette):
+    assert len(scope_rows(pongs(0.0, 0.0, 0.0))) == 4
+    assert scope_rows([Pong(0, None), Pong(1, None)], height=2)[-1] == "×"
+
+
+def test_scope_respects_an_explicit_ceiling(palette):
+    rows = scope_rows(pongs(5.0, 5.0), height=2, ceiling=1000.0)
+    assert not dots(rows[0][0])
+
+
+def test_scope_colours_hold_still_on_a_still_palette():
     theme.set_palette("red")
-    values = [3.0, 9.0, 4.0, 11.0]
-    still = [s.style for s in ui.sparkline(values).spans]
-    assert still == [s.style for s in ui.sparkline(values).spans]
+    history = pongs(3.0, 9.0, 4.0, 11.0)
+    assert ([s.style for s in ui.latency_scope(history).spans]
+            == [s.style for s in ui.latency_scope(history).spans])
 
 
 # --- coverage_strip -----------------------------------------------------------

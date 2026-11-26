@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>An unreasonably good looking port scanner and IP pinger for the terminal.</strong><br>
-  Live radar sweep, plasma-lit banner, banner grabbing, latency sparklines —
+  Live radar sweep, plasma-lit banner, banner grabbing, a braille latency oscilloscope —
   in angry red, or in five palettes that will not sit still.<br>
   And when a host goes offline, a warhead falls out of the sky.<br>
   Then it audits what it found, mapped to MITRE ATT&CK and CWE.
@@ -65,7 +65,7 @@ palette whose hues rotate while you watch.
 | **TLS inspection** | Protocol and cipher, certificate subject, issuer and expiry, chain trust, hostname match, and whether the server still accepts TLS 1.0/1.1. SMTP, IMAP, POP3 and FTP are asked to upgrade with STARTTLS and judged the same way |
 | **HTTP header audit** | Cookies without `Secure` or `HttpOnly`, missing HSTS, CSP, `X-Content-Type-Options` and clickjacking protection, cleartext HTTP with no redirect, version-leaking `Server` headers |
 | **CI gate** | `--fail-on high` exits 1 when a finding is that severe; `--sarif` writes SARIF 2.1.0 for code-scanning dashboards, and `--junit` a JUnit XML report that Jenkins, GitLab and Azure DevOps show as test results |
-| **Ping monitor** | Live ICMP latency with per-reply heat bars, a history sparkline, loss, jitter and a TTL-based OS guess |
+| **Ping monitor** | Live ICMP latency with per-reply heat bars, a braille oscilloscope trace (two replies per character, four levels per row, spikes drawn as strokes, lost replies as red crosses), loss, jitter and a TTL-based OS guess |
 | **Host discovery** | Give it a subnet instead of a host and it pings every address in it at once, on a live radar scope: a beam turns, and every host that answers lands as a blip at its own bearing, nearer the middle the faster it replied. Then it lists who answered with reverse DNS and an OS guess. Up to a /20 per sweep |
 | **TCP ping** | Latency to a single port, for the many networks where ICMP is dropped on the floor |
 | **No admin needed** | No raw sockets anywhere — ICMP goes through the system `ping`, everything else is a plain TCP connect |
@@ -336,7 +336,7 @@ redscan/
 │   ├── net.py       resolution, ICMP/TCP ping, threaded scanning, host discovery,
 │   │                TLS/HTTP inspection
 │   ├── audit.py     exposure, TLS and HTTP rules mapped to ATT&CK and CWE
-│   ├── ui.py        every panel, table, sparkline and stat tile
+│   ├── ui.py        every panel, table, scope, gauge and radar
 │   └── cli.py       arguments, palette selection, interactive menu, exports
 ├── tests/           548 tests, including real sockets on loopback
 ├── tools/
@@ -355,8 +355,8 @@ python -m pytest
 ```
 
 Most of the UI suite runs twice, once on a still palette and once on a moving
-one, asserting on the information rather than the colours: a tall sparkline bar
-has to mean a slow reply no matter what hue it happens to be.
+one, asserting on the information rather than the colours: a high dot on the
+oscilloscope has to mean a slow reply no matter what hue it happens to be.
 
 ## Scan only what you are allowed to scan
 
