@@ -61,7 +61,7 @@ palette whose hues rotate while you watch.
 | **88 curated ports** | The ports that actually tell you something, named — `ssh`, `smb`, `redis`, `mongodb`, `plex`, `rabbitmq-ui` and friends |
 | **Full 65,535 sweep** | 400 concurrent socket workers by default, thousands of ports per second on a LAN |
 | **Banner grabbing** | Service fingerprints pulled straight off the socket, with a real `HEAD` request on HTTP-ish ports. Services that introduce themselves (SSH, FTP, SMTP, POP3, IMAP, VNC) are named by what they say, so SSH on 2222 shows as `ssh` |
-| **Security audit** | Every open port is checked against 34 rules; each finding carries a severity, a MITRE ATT&CK technique, a CWE and a fix. Severity depends on scope: SMB on a LAN is `low`, SMB on the internet is `critical` |
+| **Security audit** | Every open port is checked against 35 rules; each finding carries a severity, a MITRE ATT&CK technique, a CWE and a fix. Severity depends on scope: SMB on a LAN is `low`, SMB on the internet is `critical` |
 | **TLS inspection** | Protocol and cipher, certificate subject, issuer and expiry, chain trust, hostname match, and whether the server still accepts TLS 1.0/1.1. SMTP, IMAP, POP3 and FTP are asked to upgrade with STARTTLS and judged the same way |
 | **HTTP header audit** | Cookies without `Secure` or `HttpOnly`, missing HSTS, CSP, `X-Content-Type-Options` and clickjacking protection, cleartext HTTP with no redirect, version-leaking `Server` headers |
 | **CI gate** | `--fail-on high` exits 1 when a finding is that severe; `--sarif` writes SARIF 2.1.0 for code-scanning dashboards |
@@ -252,7 +252,8 @@ After the scan, RedScan inspects what answered and rules on it:
 - **Exposure rules** flag services that should not be reachable - Telnet, SMB, RDP,
   databases, unauthenticated data stores, the Docker API and more.
 - **TLS** is checked with a verifying handshake against this machine's trust store,
-  then a second one capped at TLS 1.1 to catch deprecated protocols.
+  then a second one capped at TLS 1.1 to catch deprecated protocols. A handshake that
+  settles on RC4, DES, 3DES, a NULL, EXPORT or anonymous suite, or keys under 128 bits, is flagged.
 - **STARTTLS** is asked of SMTP, submission, IMAP, POP3 and FTP services, on any port
   their banner gave them away on. A service that says no is flagged; one that never
   answers is not, since silence proves nothing.

@@ -127,6 +127,24 @@ class AuditTests(unittest.TestCase):
                          ["tls-untrusted"])
         self.assertEqual(tls_ids(legacy="TLSv1"), ["tls-deprecated-protocol"])
 
+    def test_weak_cipher_rule(self):
+        def tls_ids(cipher, bits):
+            return ids(WAN, PortResult(8443, "open", "https-alt",
+                                       tls=TLS_OK | {"cipher": cipher, "bits": bits}))
+
+        for weak in ("RC4-SHA", "DES-CBC3-SHA", "ECDHE-RSA-DES-CBC3-SHA", "NULL-SHA256",
+                     "EXP-RC4-MD5", "ADH-AES128-SHA", "AECDH-AES256-SHA"):
+            self.assertEqual(tls_ids(weak, 128), ["tls-weak-cipher"], weak)
+        self.assertEqual(tls_ids("SOMETHING-ODD", 56), ["tls-weak-cipher"])   # short keys alone
+        for fine in ("TLS_AES_256_GCM_SHA384", "ECDHE-RSA-AES128-GCM-SHA256",
+                     "TLS_CHACHA20_POLY1305_SHA256"):
+            self.assertEqual(tls_ids(fine, 128), [], fine)
+        self.assertEqual(tls_ids(None, None), [])                # nothing known, nothing claimed
+        finding = audit.analyze(WAN, [PortResult(8443, "open", "https-alt",
+                                                 tls=TLS_OK | {"cipher": "RC4-SHA", "bits": 128})])[0]
+        self.assertEqual((finding.severity, finding.cwe), ("high", "CWE-327"))
+        self.assertIn("RC4-SHA with 128-bit keys", finding.detail)
+
     def test_remote_text_is_not_rich_markup(self):
         result = web(8080, 200, {"server": "evil/1.0 [/bogus] [bold]x"})
         out = io.StringIO()

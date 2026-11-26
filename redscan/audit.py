@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass
 from typing import Iterable, Iterator
 
-from .net import PortResult, Target
+from .net import PortResult, Target, clean
 
 SEVERITIES = ("info", "low", "medium", "high", "critical")   # mildest first
 
@@ -169,6 +169,10 @@ TLS_LEGACY = Rule(
     "tls-deprecated-protocol", "Deprecated TLS protocol accepted", "low", "medium",
     "Disable SSLv3, TLS 1.0 and TLS 1.1 (RFC 8996); serve TLS 1.2 or newer.",
     "T1557", "CWE-327")
+TLS_WEAK_CIPHER = Rule(
+    "tls-weak-cipher", "Weak TLS cipher negotiated", "medium", "high",
+    "Disable RC4, DES, 3DES, NULL, EXPORT and anonymous suites; offer AES-GCM or "
+    "ChaCha20-Poly1305.", "T1557", "CWE-327")
 
 TLS_NOT_OFFERED = Rule(
     "starttls-refused", "Service refuses to upgrade to TLS", "low", "medium",
@@ -179,6 +183,16 @@ TLS_NOT_OFFERED = Rule(
 # OpenSSL X509_V_ERR_* codes, as reported by ssl.SSLCertVerificationError.
 _CERT_EXPIRED, _SELF_SIGNED, _NAME_MISMATCH = 10, (18, 19), 62
 EXPIRY_WARNING_DAYS = 30
+# Pieces of an OpenSSL cipher name that mark it broken. Names split on - and _, so
+# DES matches DES-CBC3-SHA but not the AES inside every modern suite.
+_WEAK_CIPHER_PARTS = {"RC4", "DES", "3DES", "NULL", "EXP", "EXPORT", "ADH", "AECDH",
+                      "ANON", "MD5"}
+
+
+def _weak_cipher(tls: dict) -> bool:
+    parts = set(re.split(r"[-_]", (tls.get("cipher") or "").upper()))
+    bits = tls.get("bits")
+    return bool(parts & _WEAK_CIPHER_PARTS) or (isinstance(bits, int) and 0 < bits < 128)
 
 
 def _tls_findings(port: int, tls: dict, public: bool) -> Iterator[Finding]:
@@ -200,6 +214,10 @@ def _tls_findings(port: int, tls: dict, public: bool) -> Iterator[Finding]:
                                f"This machine's trust store rejected it: {tls['trust_error']}.")
     if tls["legacy"]:
         yield TLS_LEGACY.at(port, public, f"The server completed a {tls['legacy']} handshake.")
+    if _weak_cipher(tls):
+        bits = f" with {tls['bits']}-bit keys" if tls.get("bits") else ""
+        yield TLS_WEAK_CIPHER.at(port, public,
+                                 f"The handshake settled on {clean(tls['cipher'])}{bits}.")
 
 
 # --- HTTP: what the response headers say --------------------------------------
