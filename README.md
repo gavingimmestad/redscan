@@ -121,6 +121,7 @@ redscan 192.168.1.0/24              # find the hosts on a subnet
 redscan 192.168.1.0/24 --csv hosts.csv   # ...and keep the list
 redscan scanme.nmap.org --json out.json --csv ports.csv
 redscan 10.0.0.5 --baseline out.json  # what opened and closed since then
+redscan --diff monday.json friday.json # the same, between two saved scans, no network
 redscan 10.0.0.5 --html report.html   # the results as a page you can send someone
 redscan 10.0.0.5 --markdown report.md   # ...or as Markdown, ready for a ticket
 redscan --net-info                  # this machine's addresses
@@ -179,6 +180,19 @@ scan into an alarm:
 redscan 10.0.0.5 -p full --baseline known-good.json --fail-on-change || notify-me
 ```
 
+`--diff OLD NEW` does the same between two exports you already have, without
+sending a packet, and compares their findings too: what is new and what has been
+fixed. With `--fail-on`, only *new* findings count, so a pipeline can live with a
+known `exposed-ssh` and still fail the day Redis turns up. Exports record how many
+ports were scanned but not which, so compare scans of the same port list; RedScan
+warns when the counts differ, when either scan was cut short, and when the two
+files are about different hosts. The files are treated as untrusted: names and
+details from them are shown as plain text.
+
+```bash
+redscan --diff last-week.json today.json --fail-on high   # only new trouble fails
+```
+
 ### Palettes
 
 ```
@@ -230,7 +244,8 @@ heights, counts and progress mean exactly the same thing in every one of them.
 | `--html` | Write the scan, audit and baseline changes as one self-contained web page |
 | `--markdown` | Write the same as Markdown, with everything the target sent kept inside code spans |
 | `--baseline FILE` | Compare with an earlier `--json` export; the changes go into the new JSON too |
-| `--fail-on-change` | With `--baseline`, exit `1` if any port opened or closed |
+| `--fail-on-change` | With `--baseline` or `--diff`, exit `1` if any port opened or closed |
+| `--diff OLD NEW` | Compare two `--json` exports, ports and findings, without scanning. `--fail-on` then fails only on new findings |
 | `--net-info` | Show local addresses and exit |
 
 ### Reading the results

@@ -16,6 +16,7 @@ from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 
+from rich import box
 from rich.align import Align
 from rich.console import Console, RenderableType
 from rich.live import Live
@@ -34,6 +35,7 @@ from .net import (
     OutageWatch,
     PingStats,
     Pong,
+    PortResult,
     Target,
     clean,
     discover_hosts,
@@ -67,6 +69,7 @@ from .ui import (
     changes_panel,
     discovery_summary,
     discovery_view,
+    findings_table,
     frame,
     heading,
     make_progress,
@@ -330,26 +333,96 @@ def do_audit(console: Console, target: Target, view: ScanView,
     return findings
 
 
+def _remote(value: object, limit: int = 1000) -> str:
+    """Text from an export file: whoever wrote the file could have put anything in it."""
+    return clean(value, limit) if isinstance(value, str) else ""
+
+
+def load_export(console: Console, path: str, what: str = "") -> dict | None:
+    """An earlier ``--json`` export: its address, open ports and findings, checked.
+
+    Returns None, having said why, when the file cannot be read or is not an export.
+    Everything in it is treated as untrusted, the way a banner is.
+    """
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        ports = {}
+        for entry in data["open_ports"]:
+            port = int(entry["port"])
+            if not 1 <= port <= 65535:
+                raise ValueError("a port is out of range")
+            ports[port] = PortResult(port, "open", _remote(entry.get("service"), 40) or "unknown")
+        findings = []
+        for entry in data.get("findings") or []:
+            if entry["severity"] not in SEVERITIES or not 1 <= int(entry["port"]) <= 65535:
+                raise ValueError("not a finding")
+            findings.append(Finding(_remote(entry["id"], 80), entry["severity"], int(entry["port"]),
+                                    _remote(entry.get("title")), _remote(entry.get("detail")),
+                                    _remote(entry.get("fix")), _remote(entry.get("attack"), 20)
+                                    or None, _remote(entry.get("cwe"), 20) or None))
+        ip = data.get("target", {}).get("ip")
+        ip = str(ipaddress.ip_address(ip)) if isinstance(ip, str) else None
+        scanned, queued = data.get("scanned"), data.get("queued")
+    except OSError as exc:
+        notice(console, f"could not read {what}{path}: {exc.strerror or exc}", "rs.bad")
+        return None
+    except (ValueError, KeyError, TypeError, AttributeError):
+        notice(console, f"{path} is not a RedScan --json export", "rs.bad")
+        return None
+    return {"ip": ip, "ports": ports, "findings": findings,
+            "complete": scanned == queued, "queued": queued}
+
+
 def load_baseline(console: Console, path: str) -> tuple[str | None, set[int]] | None:
     """The address and open ports an earlier ``--json`` export recorded.
 
     Read before the scan, so a typo in the path costs a second, not a full sweep.
     Returns None, having said why, when the file is not a RedScan export.
     """
-    try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-        ports = {int(entry["port"]) for entry in data["open_ports"]}
-        if not all(1 <= port <= 65535 for port in ports):
-            raise ValueError("a port is out of range")
-        ip = data.get("target", {}).get("ip")
-        ip = str(ipaddress.ip_address(ip)) if isinstance(ip, str) else None
-    except OSError as exc:
-        notice(console, f"could not read baseline {path}: {exc.strerror or exc}", "rs.bad")
+    export = load_export(console, path, "baseline ")
+    return None if export is None else (export["ip"], set(export["ports"]))
+
+
+def do_diff(console: Console, old_path: str, new_path: str) -> dict | None:
+    """Compare two ``--json`` exports without touching the network.
+
+    Returns the ports that opened and closed and the findings that appeared and went
+    away, or None when either file is not an export (already reported).
+    """
+    old, new = load_export(console, old_path), load_export(console, new_path)
+    if old is None or new is None:
         return None
-    except (ValueError, KeyError, TypeError, AttributeError):
-        notice(console, f"{path} is not a RedScan --json export", "rs.bad")
-        return None
-    return ip, ports
+    if old["ip"] != new["ip"]:
+        notice(console, f"these are two different hosts: {old['ip']} and {new['ip']}", "rs.warn")
+    if not (old["complete"] and new["complete"]):
+        notice(console, "one of the scans was cut short, so a missing port may never have "
+                        "been tried", "rs.warn")
+    elif old["queued"] != new["queued"]:
+        # shortcut: exports record how many ports were scanned, not which; compare
+        # like with like until the export says which ports it covered.
+        notice(console, f"the scans tried {old['queued']:,} and {new['queued']:,} ports, so a "
+                        "port missing from one may not have been scanned", "rs.warn")
+    opened = sorted(set(new["ports"]) - set(old["ports"]))
+    closed = sorted(set(old["ports"]) - set(new["ports"]))
+    console.print(changes_panel([new["ports"][port] for port in opened], closed))
+
+    def key(finding: Finding) -> tuple[str, int]:
+        return finding.id, finding.port
+
+    before = {key(finding) for finding in old["findings"]}
+    after = {key(finding) for finding in new["findings"]}
+    appeared = [finding for finding in new["findings"] if key(finding) not in before]
+    resolved = sorted(before - after, key=lambda pair: (pair[1], pair[0]))
+    if appeared:
+        console.print(frame(findings_table(appeared), "NEW FINDINGS", box_style=box.DOUBLE,
+                            padding=(1, 2)))
+    if resolved:
+        notice(console, "no longer found: " + ", ".join(f"{rule} on {port}"
+                                                       for rule, port in resolved), "rs.good")
+    if not appeared and not resolved:
+        notice(console, "the same findings as before", "rs.muted")
+    return {"opened": opened, "closed": closed, "new_findings": appeared,
+            "resolved_findings": resolved}
 
 
 def do_compare(console: Console, target: Target, view: ScanView, ports: list[int],
@@ -1041,7 +1114,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--baseline", metavar="FILE",
                         help="compare with an earlier --json export: what opened, what closed")
     parser.add_argument("--fail-on-change", action="store_true",
-                        help="exit 1 when any port opened or closed since the baseline")
+                        help="exit 1 when any port opened or closed since the baseline, "
+                             "or between the --diff files")
+    parser.add_argument("--diff", nargs=2, metavar=("OLD", "NEW"),
+                        help="compare two --json exports without scanning: ports and findings")
     parser.add_argument("--net-info", action="store_true",
                         help="show this machine's addresses and exit")
     parser.add_argument("-V", "--version", action="version",
@@ -1062,10 +1138,14 @@ def main(argv: list[str] | None = None) -> int:
         what = "a subnet sweep finds hosts" if sweep else "--ping-only scans nothing"
         parser.error(f"{what}: --sarif, --junit, --html, --markdown and --fail-on "
                      "are for port scans")
+    if args.diff and (args.target or args.baseline or args.json or args.csv or args.sarif
+                      or args.html or args.markdown or args.junit):
+        parser.error("--diff compares two files and scans nothing: "
+                     "give it no target, baseline or exports")
     if args.baseline and (not args.target or sweep or args.ping_only):
         parser.error("--baseline compares port scans: give it one host to scan")
-    if args.fail_on_change and not args.baseline:
-        parser.error("--fail-on-change needs a --baseline to compare with")
+    if args.fail_on_change and not (args.baseline or args.diff):
+        parser.error("--fail-on-change needs a --baseline or --diff to compare with")
     console = build_console(resolve_palette(args))
     launched_bare = not argv
 
@@ -1086,6 +1166,19 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.net_info:
             do_network_info(console)
+            return 0
+
+        if args.diff:
+            diff = do_diff(console, *args.diff)
+            if diff is None:
+                return 2
+            if args.fail_on and any(SEVERITIES.index(f.severity) >= SEVERITIES.index(args.fail_on)
+                                    for f in diff["new_findings"]):
+                notice(console, f"new findings at {args.fail_on} or above: exiting 1", "rs.bad")
+                return 1
+            if args.fail_on_change and (diff["opened"] or diff["closed"]):
+                notice(console, "ports changed between the two scans: exiting 1", "rs.bad")
+                return 1
             return 0
 
         if not args.target:

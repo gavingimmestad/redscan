@@ -554,7 +554,7 @@ def changes_panel(opened: list[PortResult], closed: list[int]) -> RenderableType
         table.add_column("SERVICE", style="rs.value", width=15, no_wrap=True)
         table.add_column("CHANGE", ratio=1)
         for result in sorted(opened, key=lambda r: r.port):
-            table.add_row(Text("+", style="rs.open"), str(result.port), result.service,
+            table.add_row(Text("+", style="rs.open"), str(result.port), Text(result.service),
                           Text("newly open", style="rs.open"))
         for port in closed:
             table.add_row(Text("-", style="rs.muted"), str(port), SERVICES.get(port, "unknown"),

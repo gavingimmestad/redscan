@@ -996,3 +996,92 @@ def test_main_writes_junit(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "do_audit", lambda *a, **k: [issue("exposed-telnet", "high", 23)])
     assert cli.main(["10.0.0.5", "--junit", str(out), "--fail-on", "critical"]) == 0
     assert 'failures="0"' in out.read_text(encoding="utf-8")
+
+
+# --- Comparing two exports ------------------------------------------------------
+
+def export(tmp_path, name: str, *ports: int, findings=(), ip: str = "10.0.0.5", total: int = 10):
+    path = tmp_path / name
+    cli.export_results(make_console(200), Target(raw=ip, ip=ip), scanned(*ports, total=total),
+                       str(path), None, findings=list(findings))
+    return str(path)
+
+
+def test_diff_reports_ports_and_findings_both_ways(tmp_path):
+    old = export(tmp_path, "old.json", 22, 23, findings=[issue("exposed-telnet", "high", 23)])
+    new = export(tmp_path, "new.json", 22, 3306, findings=[issue("exposed-database", "low", 3306)])
+    console = make_console(200)
+    diff = cli.do_diff(console, old, new)
+    assert (diff["opened"], diff["closed"]) == ([3306], [23])
+    assert [f.id for f in diff["new_findings"]] == ["exposed-database"]
+    assert diff["resolved_findings"] == [("exposed-telnet", 23)]
+    out = console.export_text()
+    assert "NEW FINDINGS" in out and "no longer found: exposed-telnet on 23" in out
+
+
+def test_diff_of_identical_exports_is_quiet(tmp_path):
+    old = export(tmp_path, "old.json", 22, findings=[issue("exposed-ssh", "info", 22)])
+    console = make_console(200)
+    diff = cli.do_diff(console, old, old)
+    assert diff["opened"] == diff["closed"] == diff["new_findings"] == []
+    assert "NO CHANGES" in console.export_text()
+
+
+def test_diff_warns_about_other_hosts_and_other_port_lists(tmp_path):
+    old = export(tmp_path, "old.json", 22, ip="10.0.0.9", total=10)
+    new = export(tmp_path, "new.json", 22, total=20)
+    console = make_console(220)
+    cli.do_diff(console, old, new)
+    out = console.export_text()
+    assert "two different hosts" in out and "tried 10 and 20 ports" in out
+
+
+def test_diff_treats_the_files_as_untrusted(tmp_path):
+    path = tmp_path / "evil.json"
+    path.write_text(json.dumps({"target": {"ip": "10.0.0.5"}, "scanned": 1, "queued": 1,
+                                "open_ports": [{"port": 80, "service": "[bold red]x\x1b[2J"}],
+                                "findings": []}), encoding="utf-8")
+    console = make_console(200)
+    cli.do_diff(console, export(tmp_path, "old.json"), str(path))
+    out = console.export_text()
+    assert "[bold red]x" in out and "\x1b[2J" not in out       # shown as text, not obeyed
+
+
+@pytest.mark.parametrize("finding", [{"id": "x", "severity": "apocalyptic", "port": 1},
+                                     {"id": "x", "severity": "low", "port": 70000},
+                                     {"severity": "low", "port": 1}])
+def test_diff_refuses_a_file_with_a_broken_finding(tmp_path, finding):
+    path = tmp_path / "bad.json"
+    path.write_text(json.dumps({"open_ports": [], "findings": [finding]}), encoding="utf-8")
+    console = make_console(200)
+    assert cli.do_diff(console, str(path), str(path)) is None
+    assert "not a RedScan --json export" in console.export_text()
+
+
+def run_diff(monkeypatch, *argv: str) -> int:
+    monkeypatch.setattr(cli, "build_console", lambda palette="red": make_console(200))
+    monkeypatch.setattr(cli, "boot", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "do_scan", lambda *a, **k: pytest.fail("scanned"))
+    return cli.main(list(argv))
+
+
+def test_main_diff_gates_only_on_new_findings(monkeypatch, tmp_path):
+    telnet = issue("exposed-telnet", "high", 23)
+    old = export(tmp_path, "old.json", 23, findings=[telnet])
+    same = export(tmp_path, "same.json", 23, findings=[telnet])
+    worse = export(tmp_path, "worse.json", 23, 6379,
+                   findings=[telnet, issue("unauthenticated-datastore", "medium", 6379)])
+    assert run_diff(monkeypatch, "--diff", old, same, "--fail-on", "high") == 0   # old news
+    assert run_diff(monkeypatch, "--diff", old, worse, "--fail-on", "high") == 0
+    assert run_diff(monkeypatch, "--diff", old, worse, "--fail-on", "medium") == 1
+    assert run_diff(monkeypatch, "--diff", old, worse) == 0
+    assert run_diff(monkeypatch, "--diff", old, worse, "--fail-on-change") == 1
+    assert run_diff(monkeypatch, "--diff", old, str(tmp_path / "nope.json")) == 2
+
+
+@pytest.mark.parametrize("extra", [["10.0.0.5"], ["--json", "x.json"], ["--junit", "x.xml"],
+                                   ["--baseline", "x.json"]])
+def test_diff_refuses_flags_it_would_ignore(extra, capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["--diff", "a.json", "b.json", *extra])
+    assert "--diff" in capsys.readouterr().err
