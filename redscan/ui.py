@@ -10,6 +10,7 @@ it all sits still, exactly as it did in 1.0.
 from __future__ import annotations
 
 import ipaddress
+import math
 import time
 from collections import Counter
 from dataclasses import dataclass, field
@@ -619,13 +620,91 @@ def hosts_table(hosts: list[Host], limit: int = 18) -> Table:
     return table
 
 
-def discovery_view(subnet: str, progress: Progress, found: list[Host]) -> RenderableType:
-    """Live host sweep: progress, then whoever has answered so far."""
+RADAR_RADIUS = 7         # rows from the centre to the rim; the scope is twice as wide
+_TRAIL = 1.15            # radians of afterglow behind the beam
+
+
+def _bearing(ip: str) -> float:
+    """Where a host sits around the scope: its last octet, read as a compass bearing."""
+    return math.tau * (int(ipaddress.ip_address(ip)) & 255) / 256
+
+
+def radar_scope(hosts: list[Host], sweep: float | None, radius: int = RADAR_RADIUS) -> Text:
+    """A radar screen: rings, a rotating beam with a fading wake, a blip per host.
+
+    A blip's bearing is its last octet and its range is its round-trip time on a log
+    scale, so the hosts that answer fastest sit nearest the middle, which is this
+    machine. A blip flares as the beam passes over it. ``sweep`` None draws no beam.
+    """
+    radius = max(radius, 3)
+    height, width = 2 * radius + 1, 4 * radius + 1      # terminal cells are twice as tall
+    cy, cx = radius, 2 * radius
+    stops = heat_stops()
+    ceiling = max((h.pong.latency_ms or 0.0 for h in hosts), default=1.0) or 1.0
+    blips: dict[tuple[int, int], list[Host]] = {}
+    for host in hosts:
+        bearing = _bearing(host.ip)
+        reach = 0.2 + 0.72 * math.log1p(host.pong.latency_ms or 0.0) / math.log1p(ceiling)
+        row = cy + round(math.sin(bearing) * reach * radius)
+        col = cx + round(math.cos(bearing) * reach * radius * 2)
+        blips.setdefault((row, col), []).append(host)
+    labels: dict[tuple[int, int], str] = {}
+    for (row, col), here in blips.items():
+        tag = str(int(ipaddress.ip_address(here[0].ip)) & 255) if len(here) == 1 else f"×{len(here)}"
+        for start in (col + 1, col - len(tag)):         # right of the blip, else left of it
+            cells = [(row, start + k) for k in range(len(tag))]
+            if all(0 <= c < width and (r, c) not in blips and (r, c) not in labels
+                   and (r, c) != (cy, cx) for r, c in cells):
+                labels.update(zip(cells, tag))
+                break
+
+    text = Text(no_wrap=True)
+    for row in range(height):
+        for col in range(width):
+            dx, dy = (col - cx) / 2, row - cy
+            reach = math.hypot(dx, dy) / radius
+            wake = ((sweep - math.atan2(dy, dx)) % math.tau) if sweep is not None else math.inf
+            if (row, col) in blips:
+                lit = wake < 0.5
+                many = len(blips[(row, col)]) > 1
+                text.append("✸" if many else "◉",
+                            style=f"bold {role('glow') if lit else role('hot')}")
+            elif (row, col) in labels:
+                text.append(labels[(row, col)], style="rs.muted")
+            elif row == cy and col == cx:
+                text.append("◆", style=f"bold {role('bright')}")
+            elif reach > 1.04:
+                text.append(" ")
+            elif wake < _TRAIL and reach <= 1.0:
+                heat = 1 - wake / _TRAIL
+                text.append("▓" if heat > 0.85 else "▒" if heat > 0.45 else "░",
+                            style=ramp_color(heat, stops))
+            elif reach > 0.93 or abs(reach - 2 / 3) < 0.045 or abs(reach - 1 / 3) < 0.06:
+                text.append("·", style="rs.border")
+            elif row == cy or col == cx:
+                text.append("·", style="rs.border.dim")
+            else:
+                text.append(" ")
+        if row < height - 1:
+            text.append("\n")
+    return text
+
+
+def discovery_view(subnet: str, progress: Progress, found: list[Host],
+                   sweep: float | None = None) -> RenderableType:
+    """Live host sweep: progress, the radar, then whoever has answered so far."""
+    if sweep is None:
+        sweep = phase(0.35) * math.tau
+    scope = frame(Align.center(radar_scope(found, sweep)), "RADAR", offset=0.4)
+    board = Table.grid(expand=True, padding=(0, 0))
+    board.add_column(width=4 * RADAR_RADIUS + 5, no_wrap=True)
+    board.add_column(ratio=1)
+    board.add_row(scope, frame(hosts_table(found, limit=12), "LIVE HOSTS", offset=0.45))
     return Group(
         frame(Align.center(heading("R E D S C A N   ::   H O S T   D I S C O V E R Y"))),
         frame(Group(Align.center(Text(subnet, style=f"bold {role('glow')}")), progress),
               "SWEEPING", offset=0.3),
-        frame(hosts_table(found), "LIVE HOSTS", offset=0.45),
+        board,
     )
 
 
@@ -643,7 +722,8 @@ def discovery_summary(subnet: str, found: list[Host], done: int, total: int) -> 
     ]
     pieces: list[RenderableType] = [Align.center(verdict), Rule(style="rs.rule"), kv_table(rows)]
     if found:
-        pieces.extend([Rule(style="rs.rule"), hosts_table(found, limit=MAX_SWEEP)])
+        pieces.extend([Rule(style="rs.rule"), Align.center(radar_scope(found, None)),
+                       Rule(style="rs.rule"), hosts_table(found, limit=MAX_SWEEP)])
     return frame(Group(*pieces), "DISCOVERY COMPLETE" if finished else "DISCOVERY INTERRUPTED",
                  box_style=box.DOUBLE, padding=(1, 2))
 

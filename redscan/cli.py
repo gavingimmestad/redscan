@@ -538,14 +538,14 @@ def do_discover(console: Console, spec: str, timeout_ms: int,
     task = progress.add_task("pinging", total=len(ips))
     results = discover_hosts(ips, timeout_ms, workers)
     try:
-        with Live(discovery_view(label, progress, found), console=console,
-                  refresh_per_second=12, transient=True) as live:
+        # A callable, not a renderable, so the radar beam keeps turning between replies.
+        with Live(console=console, refresh_per_second=15, transient=True,
+                  get_renderable=lambda: discovery_view(label, progress, found)):
             for host in results:
                 done += 1
                 progress.advance(task)
                 if host.pong.alive:
                     found.append(host)
-                live.update(discovery_view(label, progress, found))
     except KeyboardInterrupt:
         notice(console, "interrupted", "rs.warn")
     finally:

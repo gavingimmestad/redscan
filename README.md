@@ -66,7 +66,7 @@ palette whose hues rotate while you watch.
 | **HTTP header audit** | Cookies without `Secure` or `HttpOnly`, missing HSTS, CSP, `X-Content-Type-Options` and clickjacking protection, cleartext HTTP with no redirect, version-leaking `Server` headers |
 | **CI gate** | `--fail-on high` exits 1 when a finding is that severe; `--sarif` writes SARIF 2.1.0 for code-scanning dashboards, and `--junit` a JUnit XML report that Jenkins, GitLab and Azure DevOps show as test results |
 | **Ping monitor** | Live ICMP latency with per-reply heat bars, a history sparkline, loss, jitter and a TTL-based OS guess |
-| **Host discovery** | Give it a subnet instead of a host and it pings every address in it at once, then lists who answered with reverse DNS and an OS guess. Up to a /20 per sweep |
+| **Host discovery** | Give it a subnet instead of a host and it pings every address in it at once, on a live radar scope: a beam turns, and every host that answers lands as a blip at its own bearing, nearer the middle the faster it replied. Then it lists who answered with reverse DNS and an OS guess. Up to a /20 per sweep |
 | **TCP ping** | Latency to a single port, for the many networks where ICMP is dropped on the floor |
 | **No admin needed** | No raw sockets anywhere — ICMP goes through the system `ping`, everything else is a plain TCP connect |
 | **Baselines** | `--baseline` compares a scan with an earlier `--json` export and shows every port that has opened or closed since |
@@ -139,7 +139,10 @@ redscan --list-rules                # every audit rule, with its id
 
 Give a subnet in CIDR form and RedScan sweeps it instead of scanning ports:
 every address is pinged, 64 at a time, and the ones that answer are listed with
-their reverse DNS name and a TTL-based OS guess. Host bits are fine
+their reverse DNS name and a TTL-based OS guess. While it runs, a radar scope
+turns beside the list: each host is a blip whose bearing is its last octet and
+whose range is its round-trip time, so the closest machines crowd the middle and
+the slow ones sit out on the rim. Host bits are fine
 (`192.168.1.77/24` sweeps `192.168.1.0/24`), and a sweep stops at 4,096 addresses
 so a mistyped `/8` cannot start sixteen million pings. Menu entry `9` offers this
 machine's own /24. Hosts that drop ICMP, which includes Windows on a public

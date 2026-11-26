@@ -395,3 +395,48 @@ def test_discovery_summary_when_nobody_answers(palette):
     out = render(ui.discovery_summary("10.0.0.0/29", [], 3, 6), 120)
     assert "NO HOSTS ANSWERED" in out
     assert "DISCOVERY INTERRUPTED" in out
+
+
+# --- Radar ----------------------------------------------------------------------
+
+def radar_lines(hosts, sweep=1.0, radius=ui.RADAR_RADIUS):
+    return ui.radar_scope(hosts, sweep, radius).plain.split("\n")
+
+
+def test_radar_is_a_fixed_grid_whatever_it_shows(palette):
+    for hosts in ([], [sweep_host("10.0.0.3")], [sweep_host(f"10.0.0.{n}") for n in range(1, 60)]):
+        lines = radar_lines(hosts)
+        assert len(lines) == 2 * ui.RADAR_RADIUS + 1
+        assert {len(line) for line in lines} == {4 * ui.RADAR_RADIUS + 1}
+
+
+def test_radar_puts_a_blip_and_a_label_on_every_host(palette):
+    hosts = [sweep_host("10.0.0.3"), sweep_host("10.0.0.130")]
+    plain = "\n".join(radar_lines(hosts, sweep=None))
+    assert plain.count("◉") == 2 and "3" in plain and "130" in plain
+    assert "◆" in plain                                      # this machine, in the middle
+
+
+def test_radar_stacks_hosts_that_land_on_one_spot(palette):
+    plain = "\n".join(radar_lines([sweep_host("10.0.0.7"), sweep_host("10.0.1.7")], None))
+    assert "✸" in plain and "×2" in plain and "◉" not in plain
+
+
+def test_radar_faster_hosts_sit_nearer_the_middle(palette):
+    def distance(latency):
+        host = ui.Host("10.0.0.64", Pong(0, latency, 64))             # bearing: straight down
+        lines = radar_lines([host, ui.Host("10.0.0.192", Pong(0, 200.0, 64))], None)
+        return next(row for row, line in enumerate(lines) if "◉" in line and "64" in line)
+    assert distance(0.5) < distance(150.0)
+
+
+def test_radar_beam_turns(palette):
+    assert radar_lines([], 0.0) != radar_lines([], 2.0)
+    assert not any(c in "".join(radar_lines([], None)) for c in "░▒▓")   # no beam, no wake
+
+
+def test_discovery_view_carries_the_radar(palette):
+    progress = ui.make_progress()
+    progress.add_task("pinging", total=8)
+    out = render(ui.discovery_view("10.0.0.0/29", progress, [sweep_host("10.0.0.3")]), 120)
+    assert "RADAR" in out and "LIVE HOSTS" in out and "◉" in out
