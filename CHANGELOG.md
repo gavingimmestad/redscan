@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.7.0 - 2026-11-26
+
+### Added
+- **Radar scope** for host discovery: a beam turns with a fading wake while the sweep
+  runs, and each host that answers lands as a labelled blip, its bearing its place in
+  the subnet and its range its round-trip time, so the fastest hosts crowd the middle.
+  Blips flare as the beam passes, stacked hosts show as one marked blip, and a still
+  copy goes into the closing report.
+- **Threat gauge**: the audit is scored from 0 to 100 (critical 40, high 18, medium 7,
+  low 2) and rated `ALL QUIET`, `GUARDED`, `ELEVATED`, `HIGH` or `SEVERE`. In a terminal
+  its needle swings up, overshoots and settles before the verdict prints. The score goes
+  into the audit panel, the HTML report, `--json` (`threat`) and `--markdown`.
+- **Latency oscilloscope**: the ping monitor and its summary trace latency in braille,
+  two replies per character and four levels per row, with spikes drawn as strokes and
+  lost replies marked with a red cross.
+
+### Removed
+- The one-row latency sparkline, which the oscilloscope replaces.
+
 ## 1.6.0 - 2026-11-26
 
 ### Added
