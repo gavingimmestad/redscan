@@ -934,3 +934,65 @@ def test_main_writes_the_markdown(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "do_scan", lambda *a, **k: finished_view("x"))
     assert cli.main(["10.0.0.5", "-p", "22", "--no-audit", "--markdown", str(path)]) == 0
     assert path.read_text(encoding="utf-8").startswith("# RedScan report")
+
+
+# --- JUnit export --------------------------------------------------------------
+
+def junit(view, findings, fail_on=None):
+    import xml.etree.ElementTree as ET
+    return ET.fromstring(cli.junit_report(TARGET, view, findings, fail_on))
+
+
+def issue(rule_id: str, severity: str, port: int, detail: str = "why") -> Finding:
+    return Finding(rule_id, severity, port, rule_id.title(), detail, "fix it")
+
+
+def test_junit_passes_clean_ports_and_fails_findings():
+    suite = junit(scanned(22, 443), [issue("exposed-ssh", "info", 22)])
+    assert (suite.get("tests"), suite.get("failures"), suite.get("errors")) == ("2", "1", "0")
+    names = [case.get("name") for case in suite.iter("testcase")]
+    assert names == ["443/tcp x", "exposed-ssh on 22/tcp"]
+    failure = suite.find("testcase/failure")
+    assert failure.get("type") == "info" and "Fix: fix it" in failure.text
+
+
+def test_junit_only_fails_what_fail_on_would():
+    findings = [issue("exposed-telnet", "high", 23), issue("exposed-ssh", "info", 22)]
+    suite = junit(scanned(22, 23), findings, fail_on="high")
+    assert suite.get("failures") == "1"
+    passed = [case for case in suite.iter("testcase") if case.find("failure") is None]
+    assert passed[0].find("system-out").text.startswith("INFO: ")
+
+
+def test_junit_escapes_what_the_target_sent():
+    detail = 'Set without it: <script>alert("x")</script> & more'
+    suite = junit(scanned(80), [issue("http-cookie-no-httponly", "low", 80, detail)])
+    assert detail in suite.find("testcase/failure").text       # parsed back intact
+
+
+def test_junit_marks_an_interrupted_scan_as_an_error():
+    view = scanned(22)
+    view.total += 5
+    suite = junit(view, [])
+    assert suite.get("errors") == "1"
+    assert "stopped after 10 of 15" in suite.find("testcase/error").get("message")
+
+
+def test_junit_needs_the_audit_and_a_port_scan(capsys):
+    for argv in (["10.0.0.5", "--no-audit", "--junit", "a.xml"],
+                 ["10.0.0.0/24", "--junit", "a.xml"],
+                 ["10.0.0.5", "--ping-only", "--junit", "a.xml"]):
+        with pytest.raises(SystemExit):
+            cli.main(argv)
+    assert "--junit" in capsys.readouterr().err
+
+
+def test_main_writes_junit(monkeypatch, tmp_path):
+    out = tmp_path / "audit.xml"
+    monkeypatch.setattr(cli, "build_console", lambda palette="red": make_console(200))
+    monkeypatch.setattr(cli, "boot", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "resolve_or_report", lambda console, host: TARGET)
+    monkeypatch.setattr(cli, "do_scan", lambda *a, **k: scanned(23))
+    monkeypatch.setattr(cli, "do_audit", lambda *a, **k: [issue("exposed-telnet", "high", 23)])
+    assert cli.main(["10.0.0.5", "--junit", str(out), "--fail-on", "critical"]) == 0
+    assert 'failures="0"' in out.read_text(encoding="utf-8")

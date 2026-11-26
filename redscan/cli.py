@@ -11,6 +11,7 @@ import random
 import socket
 import sys
 import time
+import xml.etree.ElementTree as ET
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
@@ -566,12 +567,57 @@ def sarif_log(target: Target, findings: list[Finding]) -> dict:
     }
 
 
+def junit_report(target: Target, view: ScanView, findings: list[Finding],
+                 fail_on: str | None = None) -> str:
+    """The audit as JUnit XML, the format CI servers show as a test report.
+
+    Each open port is a test case, so a clean port shows up as a pass, and each finding
+    is a case of its own: a failure when it is at ``fail_on`` or worse (every finding
+    when no threshold is set), otherwise a pass with the finding in its output.
+    """
+    threshold = SEVERITIES.index(fail_on or "info")
+    flagged = {finding.port for finding in findings}
+    suite = ET.Element("testsuite", name=f"RedScan {target.ip}")
+    cases = 0
+    for result in sorted(view.open_ports, key=lambda r: r.port):
+        if result.port not in flagged:
+            ET.SubElement(suite, "testcase", classname=f"redscan.{target.ip}",
+                          name=f"{result.port}/tcp {clean(result.service)}")
+            cases += 1
+    failures = 0
+    for finding in findings:
+        case = ET.SubElement(suite, "testcase", classname=f"redscan.{target.ip}",
+                             name=f"{finding.id} on {finding.port}/tcp")
+        body = f"{finding.detail}\nFix: {finding.fix}"
+        if SEVERITIES.index(finding.severity) >= threshold:
+            failure = ET.SubElement(case, "failure", type=finding.severity,
+                                    message=f"{finding.severity.upper()}: {finding.title}")
+            failure.text = body
+            failures += 1
+        else:
+            ET.SubElement(case, "system-out").text = f"{finding.severity.upper()}: {body}"
+        cases += 1
+    errors = int(view.done < view.total)
+    if errors:      # no findings from a scan cut short must not read as a green build
+        case = ET.SubElement(suite, "testcase", classname=f"redscan.{target.ip}", name="scan")
+        ET.SubElement(case, "error", type="interrupted",
+                      message=f"the scan stopped after {view.done:,} of {view.total:,} ports")
+        cases += 1
+    suite.set("tests", str(cases))
+    suite.set("failures", str(failures))
+    suite.set("errors", str(errors))
+    suite.set("time", f"{view.elapsed:.3f}")
+    ET.indent(suite)
+    return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(suite, encoding="unicode") + "\n"
+
+
 def export_results(console: Console, target: Target, view: ScanView,
                    json_path: str | None, csv_path: str | None,
                    sarif_path: str | None = None,
                    findings: list[Finding] | tuple = (),
                    changes: dict | None = None, html_path: str | None = None,
-                   audited: bool = False, markdown_path: str | None = None) -> bool:
+                   audited: bool = False, markdown_path: str | None = None,
+                   junit_path: str | None = None, fail_on: str | None = None) -> bool:
     """Write results in the requested formats. Returns False if any write failed.
 
     A bad path is reported rather than raised: the scan is already done, and however
@@ -611,6 +657,9 @@ def export_results(console: Console, target: Target, view: ScanView,
     if markdown_path:
         ok &= _save(console, "markdown", markdown_path,
                     _text(markdown_report(target, view, list(findings), changes, audited)))
+    if junit_path:
+        ok &= _save(console, "junit", junit_path,
+                    _text(junit_report(target, view, list(findings), fail_on)))
     return ok
 
 
@@ -910,7 +959,8 @@ def interactive(console: Console, args: argparse.Namespace) -> int:
             findings = [] if args.no_audit else do_audit(console, target, view, args.ignore)
             export_results(console, target, view, args.json, args.csv,
                            args.sarif, findings, html_path=args.html,
-                           audited=not args.no_audit, markdown_path=args.markdown)
+                           audited=not args.no_audit, markdown_path=args.markdown,
+                           junit_path=args.junit, fail_on=args.fail_on)
 
         console.print(Rule(style="rs.rule"))
 
@@ -986,6 +1036,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="write the scan, audit and changes as a self-contained web page")
     parser.add_argument("--markdown", metavar="FILE",
                         help="write the scan, audit and changes as Markdown for a ticket or wiki")
+    parser.add_argument("--junit", metavar="FILE",
+                        help="write the audit as JUnit XML, failing findings at --fail-on or worse")
     parser.add_argument("--baseline", metavar="FILE",
                         help="compare with an earlier --json export: what opened, what closed")
     parser.add_argument("--fail-on-change", action="store_true",
@@ -1001,13 +1053,15 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.no_audit and (args.fail_on or args.sarif):
+    if args.no_audit and (args.fail_on or args.sarif or args.junit):
         # A pipeline gate that passes because nothing was checked is worse than none.
-        parser.error("--fail-on and --sarif need the audit: drop --no-audit")
+        parser.error("--fail-on, --sarif and --junit need the audit: drop --no-audit")
     sweep = bool(args.target and "/" in args.target)
-    if (sweep or args.ping_only) and (args.sarif or args.html or args.markdown or args.fail_on):
+    if (sweep or args.ping_only) and (args.sarif or args.html or args.markdown or args.fail_on
+                                      or args.junit):
         what = "a subnet sweep finds hosts" if sweep else "--ping-only scans nothing"
-        parser.error(f"{what}: --sarif, --html, --markdown and --fail-on are for port scans")
+        parser.error(f"{what}: --sarif, --junit, --html, --markdown and --fail-on "
+                     "are for port scans")
     if args.baseline and (not args.target or sweep or args.ping_only):
         parser.error("--baseline compares port scans: give it one host to scan")
     if args.fail_on_change and not args.baseline:
@@ -1072,7 +1126,8 @@ def main(argv: list[str] | None = None) -> int:
         changes = do_compare(console, target, view, ports, baseline) if baseline else None
         exported = export_results(console, target, view, args.json, args.csv,
                                   args.sarif, findings, changes, html_path=args.html,
-                                  audited=not args.no_audit, markdown_path=args.markdown)
+                                  audited=not args.no_audit, markdown_path=args.markdown,
+                                  junit_path=args.junit, fail_on=args.fail_on)
         if view.done < view.total:
             return 130
         if args.fail_on and any(SEVERITIES.index(f.severity) >= SEVERITIES.index(args.fail_on)

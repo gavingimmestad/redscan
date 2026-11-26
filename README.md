@@ -64,7 +64,7 @@ palette whose hues rotate while you watch.
 | **Security audit** | Every open port is checked against 35 rules; each finding carries a severity, a MITRE ATT&CK technique, a CWE and a fix. Severity depends on scope: SMB on a LAN is `low`, SMB on the internet is `critical` |
 | **TLS inspection** | Protocol and cipher, certificate subject, issuer and expiry, chain trust, hostname match, and whether the server still accepts TLS 1.0/1.1. SMTP, IMAP, POP3 and FTP are asked to upgrade with STARTTLS and judged the same way |
 | **HTTP header audit** | Cookies without `Secure` or `HttpOnly`, missing HSTS, CSP, `X-Content-Type-Options` and clickjacking protection, cleartext HTTP with no redirect, version-leaking `Server` headers |
-| **CI gate** | `--fail-on high` exits 1 when a finding is that severe; `--sarif` writes SARIF 2.1.0 for code-scanning dashboards |
+| **CI gate** | `--fail-on high` exits 1 when a finding is that severe; `--sarif` writes SARIF 2.1.0 for code-scanning dashboards, and `--junit` a JUnit XML report that Jenkins, GitLab and Azure DevOps show as test results |
 | **Ping monitor** | Live ICMP latency with per-reply heat bars, a history sparkline, loss, jitter and a TTL-based OS guess |
 | **Host discovery** | Give it a subnet instead of a host and it pings every address in it at once, then lists who answered with reverse DNS and an OS guess. Up to a /20 per sweep |
 | **TCP ping** | Latency to a single port, for the many networks where ICMP is dropped on the floor |
@@ -129,6 +129,7 @@ redscan --nuke                      # preview what happens when a target goes of
 redscan --palette vapor             # pick a specific palette
 redscan --list-palettes             # see them all first
 redscan 10.0.0.5 --fail-on high --sarif findings.sarif   # gate a pipeline
+redscan 10.0.0.5 --fail-on high --junit audit.xml        # ...and show it as test results
 redscan 10.0.0.5 --ignore exposed-ssh,tls-self-signed    # leave out accepted risks
 redscan --list-rules                # every audit rule, with its id
 ```
@@ -225,6 +226,7 @@ heights, counts and progress mean exactly the same thing in every one of them.
 | `--list-rules` | Show every audit rule, its id and its severities, and exit |
 | `--json`, `--csv` | Write results to disk (JSON includes TLS details and findings). With `--ping-only`, every reply and the run's statistics; with a subnet, the hosts that answered |
 | `--sarif` | Write findings as SARIF 2.1.0 |
+| `--junit` | Write the audit as JUnit XML: every open port is a test case, and findings at `--fail-on` or worse (all of them without it) are failures. A scan cut short is an error, never a pass |
 | `--html` | Write the scan, audit and baseline changes as one self-contained web page |
 | `--markdown` | Write the same as Markdown, with everything the target sent kept inside code spans |
 | `--baseline FILE` | Compare with an earlier `--json` export; the changes go into the new JSON too |
