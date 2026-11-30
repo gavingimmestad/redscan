@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 import pytest
 from rich.console import Console
 
-from redscan import cli, ui
+from redscan import cli, compare, exports, ui
 from redscan.audit import Finding
 from redscan.net import Host, Pong, PortResult, Target
 from redscan.theme import THEME
@@ -40,9 +40,9 @@ def finding(port: int, severity: str = "high", rule: str = "exposed-telnet") -> 
     return Finding(rule, severity, port, "Telnet exposed", "why", "fix it", "T1040", "CWE-319")
 
 
-def two_hosts() -> list[cli.HostScan]:
-    return [cli.HostScan(A, view_of(A, 22, 23), [finding(23)]),
-            cli.HostScan(B, view_of(B, 80), [])]
+def two_hosts() -> list[exports.HostScan]:
+    return [exports.HostScan(A, view_of(A, 22, 23), [finding(23)]),
+            exports.HostScan(B, view_of(B, 80), [])]
 
 
 # --- Targets ------------------------------------------------------------------
@@ -219,7 +219,7 @@ def test_targets_can_come_from_a_file(monkeypatch, tmp_path):
 
 def test_json_of_several_hosts_lists_them(tmp_path):
     path = tmp_path / "run.json"
-    assert cli.export_scans(make_console(), two_hosts(), json_path=str(path), audited=True)
+    assert exports.export_scans(make_console(), two_hosts(), json_path=str(path), audited=True)
     data = json.loads(path.read_text(encoding="utf-8"))
     assert [host["target"]["ip"] for host in data["hosts"]] == ["10.0.0.1", "10.0.0.2"]
     assert data["hosts"][0]["risk"] == {"score": 18, "level": "medium"}
@@ -228,27 +228,27 @@ def test_json_of_several_hosts_lists_them(tmp_path):
 
 def test_json_of_one_host_keeps_the_single_host_shape(tmp_path):
     path = tmp_path / "one.json"
-    cli.export_scans(make_console(), two_hosts()[:1], json_path=str(path))
+    exports.export_scans(make_console(), two_hosts()[:1], json_path=str(path))
     assert "hosts" not in json.loads(path.read_text(encoding="utf-8"))
 
 
 def test_csv_of_several_hosts_has_a_host_column(tmp_path):
     path = tmp_path / "run.csv"
-    cli.export_scans(make_console(), two_hosts(), csv_path=str(path))
+    exports.export_scans(make_console(), two_hosts(), csv_path=str(path))
     rows = list(csv.DictReader(path.open(encoding="utf-8")))
     assert [(row["host"], row["port"]) for row in rows] == [("10.0.0.1", "22"), ("10.0.0.1", "23"),
                                                              ("10.0.0.2", "80")]
 
 
 def test_junit_of_several_hosts_is_a_suite_each():
-    root = ET.fromstring(cli.junit_reports(two_hosts(), "high"))
+    root = ET.fromstring(exports.junit_reports(two_hosts(), "high"))
     assert root.tag == "testsuites" and len(root) == 2
     assert (root.get("tests"), root.get("failures"), root.get("errors")) == ("3", "1", "0")
 
 
 def test_sarif_of_several_hosts_is_one_run_with_every_result():
-    log = cli.sarif_logs([cli.HostScan(A, view_of(A, 23), [finding(23)]),
-                          cli.HostScan(B, view_of(B, 23), [finding(23)])])
+    log = exports.sarif_logs([exports.HostScan(A, view_of(A, 23), [finding(23)]),
+                          exports.HostScan(B, view_of(B, 23), [finding(23)])])
     run_ = log["runs"][0]
     assert [r["id"] for r in run_["tool"]["driver"]["rules"]] == ["exposed-telnet"]
     assert [r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
@@ -256,7 +256,7 @@ def test_sarif_of_several_hosts_is_one_run_with_every_result():
 
 
 def test_markdown_of_several_hosts_has_a_summary_and_a_section_each():
-    text = cli.markdown_page(two_hosts(), audited=True)
+    text = exports.markdown_page(two_hosts(), audited=True)
     assert text.startswith("# RedScan report: 2 hosts\n")
     assert "| `10.0.0.1 (a.lan)` | 2 | 1 | 18/100 |" in text
     assert "## RedScan report: `10.0.0.1 (a.lan)`" in text and "### Open ports" in text
@@ -264,7 +264,7 @@ def test_markdown_of_several_hosts_has_a_summary_and_a_section_each():
 
 
 def test_html_of_several_hosts_holds_each_report():
-    page = cli.html_page(two_hosts(), audited=True)
+    page = exports.html_page(two_hosts(), audited=True)
     assert page.count("Scan report for") == 2 and "Done: 2 hosts" in page
 
 
@@ -272,37 +272,37 @@ def test_html_of_several_hosts_holds_each_report():
 
 def write(tmp_path, name, scans):
     path = tmp_path / name
-    cli.export_scans(make_console(), scans, json_path=str(path))
+    exports.export_scans(make_console(), scans, json_path=str(path))
     return str(path)
 
 
 def test_a_multi_host_baseline_is_matched_by_address(tmp_path):
-    baselines = cli.load_baseline(make_console(), write(tmp_path, "b.json", two_hosts()))
+    baselines = compare.load_baseline(make_console(), write(tmp_path, "b.json", two_hosts()))
     assert baselines == [("10.0.0.1", {22, 23}), ("10.0.0.2", {80})]
     console = make_console()
-    assert cli.baseline_for(console, B, baselines, alone=False) == ("10.0.0.2", {80})
+    assert compare.baseline_for(console, B, baselines, alone=False) == ("10.0.0.2", {80})
 
 
 def test_a_host_missing_from_the_baseline_counts_every_port_as_new(tmp_path):
     console = make_console()
     stranger = Target("10.0.0.9", "10.0.0.9")
-    assert cli.baseline_for(console, stranger, [("10.0.0.1", {22})], alone=False) == \
+    assert compare.baseline_for(console, stranger, [("10.0.0.1", {22})], alone=False) == \
         ("10.0.0.9", set())
     assert "not in the baseline" in console.export_text()
 
 
 def test_one_host_against_one_host_compares_even_if_the_address_moved():
-    assert cli.baseline_for(make_console(), B, [("10.0.0.1", {22})], alone=True) == \
+    assert compare.baseline_for(make_console(), B, [("10.0.0.1", {22})], alone=True) == \
         ("10.0.0.1", {22})
 
 
 def test_diff_of_several_hosts_matches_them_up(tmp_path):
     old = write(tmp_path, "old.json", two_hosts())
-    new = write(tmp_path, "new.json", [cli.HostScan(A, view_of(A, 22), []),
-                                       cli.HostScan(Target("10.0.0.3", "10.0.0.3"),
+    new = write(tmp_path, "new.json", [exports.HostScan(A, view_of(A, 22), []),
+                                       exports.HostScan(Target("10.0.0.3", "10.0.0.3"),
                                                     view_of(B, 443), [])])
     console = make_console()
-    diff = cli.do_diff(console, old, new)
+    diff = compare.do_diff(console, old, new)
     out = console.export_text()
     assert sorted(diff["opened"]) == [443] and sorted(diff["closed"]) == [23, 80]
     assert "only in the old scan" in out and "only in the new scan" in out
@@ -314,5 +314,5 @@ def test_a_sweep_export_is_not_mistaken_for_a_scan(tmp_path):
     path.write_text(json.dumps({"subnet": "10.0.0.0/30", "complete": True,
                                 "hosts": [{"ip": "10.0.0.1", "name": None}]}), encoding="utf-8")
     console = make_console()
-    assert cli.load_baseline(console, str(path)) is None
+    assert compare.load_baseline(console, str(path)) is None
     assert "not a RedScan --json export" in console.export_text()

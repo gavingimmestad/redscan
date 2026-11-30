@@ -9,7 +9,7 @@ import threading
 import pytest
 from rich.console import Console
 
-from redscan import cli, net, ui
+from redscan import cli, exports, net, ui
 from redscan.net import PortResult, Target
 from redscan.theme import THEME
 
@@ -191,7 +191,7 @@ def test_exports_carry_versions_and_titles(tmp_path):
     view.record(PortResult(80, "open", "http", 1.0, "HTTP/1.1 200 OK", version="nginx 1.24.0",
                            http={"status": 200, "headers": {}, "title": "=cmd()"}))
     console = Console(file=io.StringIO(), theme=THEME, width=120)
-    cli.export_results(console, TARGET, view, str(tmp_path / "a.json"), str(tmp_path / "a.csv"),
+    exports.export_results(console, TARGET, view, str(tmp_path / "a.json"), str(tmp_path / "a.csv"),
                        markdown_path=str(tmp_path / "a.md"))
     import csv
     import json

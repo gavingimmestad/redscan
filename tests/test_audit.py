@@ -14,7 +14,7 @@ from unittest import mock
 
 from rich.console import Console
 
-from redscan import audit, cli, net, ui
+from redscan import audit, cli, exports, net, ui
 from redscan.net import PortResult, Target
 from redscan.theme import THEME
 
@@ -157,7 +157,7 @@ class AuditTests(unittest.TestCase):
         view.record(PortResult(23, "open", "telnet"))
         findings = audit.analyze(WAN, view.open_ports)
         with tempfile.TemporaryDirectory() as tmp:
-            cli.export_results(Console(file=io.StringIO()), WAN, view,
+            exports.export_results(Console(file=io.StringIO()), WAN, view,
                                f"{tmp}/out.json", None, f"{tmp}/out.sarif", findings)
             report = json.loads(Path(tmp, "out.json").read_text(encoding="utf-8"))
             sarif = json.loads(Path(tmp, "out.sarif").read_text(encoding="utf-8"))

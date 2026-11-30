@@ -8,7 +8,7 @@ import json
 import pytest
 from rich.console import Console
 
-from redscan import cli, ui
+from redscan import cli, exports, ui
 from redscan.net import PortResult, Target
 from redscan.theme import THEME
 
@@ -78,7 +78,7 @@ def test_fail_on_change_ends_the_watch_on_the_first_change(monkeypatch):
 
 def test_the_first_pass_compares_with_a_baseline_if_given(monkeypatch, tmp_path):
     baseline = tmp_path / "known.json"
-    cli.export_results(Console(file=io.StringIO()), A, view_of(22), str(baseline), None)
+    exports.export_results(Console(file=io.StringIO()), A, view_of(22), str(baseline), None)
     code, _, out = run(monkeypatch, ["10.0.0.1", "--watch", "60", "--baseline", str(baseline),
                                      "--fail-on-change"], (22, 23), stop_after=99)
     assert code == 1 and "Changes since the baseline: 1 opened, 0 closed" in out

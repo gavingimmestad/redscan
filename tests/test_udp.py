@@ -12,7 +12,7 @@ from contextlib import contextmanager
 import pytest
 from rich.console import Console
 
-from redscan import audit, cli, udp, ui
+from redscan import audit, cli, compare, exports, udp, ui
 from redscan.net import PortResult, Target
 from redscan.theme import THEME
 
@@ -305,7 +305,7 @@ def test_exports_carry_udp(tmp_path):
     view = view_with_udp()
     found = audit.analyze(LAN, view.open_ports + view.udp_open)
     console = Console(file=io.StringIO(), theme=THEME, width=120)
-    cli.export_results(console, LAN, view, str(tmp_path / "a.json"), str(tmp_path / "a.csv"),
+    exports.export_results(console, LAN, view, str(tmp_path / "a.json"), str(tmp_path / "a.csv"),
                        str(tmp_path / "a.sarif"), found, junit_path=str(tmp_path / "a.xml"),
                        markdown_path=str(tmp_path / "a.md"), audited=True)
     data = json.loads((tmp_path / "a.json").read_text(encoding="utf-8"))
@@ -324,9 +324,9 @@ def test_a_baseline_ignores_udp_and_a_diff_keeps_udp_findings(tmp_path):
     view = view_with_udp()
     found = audit.analyze(LAN, view.open_ports + view.udp_open)
     path = tmp_path / "a.json"
-    cli.export_results(Console(file=io.StringIO()), LAN, view, str(path), None, findings=found)
-    assert cli.load_baseline(Console(file=io.StringIO()), str(path)) == [("10.0.0.5", {22})]
-    exported = cli.load_exports(Console(file=io.StringIO()), str(path))[0]["findings"]
+    exports.export_results(Console(file=io.StringIO()), LAN, view, str(path), None, findings=found)
+    assert compare.load_baseline(Console(file=io.StringIO()), str(path)) == [("10.0.0.5", {22})]
+    exported = compare.load_exports(Console(file=io.StringIO()), str(path))[0]["findings"]
     assert ("udp-open-resolver", "udp") in {(f.id, f.proto) for f in exported}
 
 
@@ -334,7 +334,7 @@ def test_an_export_with_an_unknown_protocol_is_refused(tmp_path):
     path = tmp_path / "bad.json"
     path.write_text(json.dumps({"target": {"ip": "10.0.0.5"}, "open_ports": [], "findings": [
         {"id": "x", "severity": "low", "port": 1, "proto": "sctp"}]}), encoding="utf-8")
-    assert cli.load_exports(Console(file=io.StringIO()), str(path)) is None
+    assert compare.load_exports(Console(file=io.StringIO()), str(path)) is None
 
 
 def test_the_flag_parses():

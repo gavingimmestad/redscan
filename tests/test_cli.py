@@ -9,7 +9,7 @@ import json
 import pytest
 from rich.console import Console
 
-from redscan import cli
+from redscan import cli, compare, exports
 from redscan.audit import Finding
 from redscan.net import Pong, PortResult, Target
 from redscan.theme import THEME
@@ -247,7 +247,7 @@ def finished_view(*banners: str) -> ScanView:
 def test_exports_hold_what_the_scan_found(tmp_path):
     json_path, csv_path = tmp_path / "out.json", tmp_path / "out.csv"
     console = make_console(160)
-    assert cli.export_results(console, TARGET, finished_view('smtp, "quoted"', "ssh"),
+    assert exports.export_results(console, TARGET, finished_view('smtp, "quoted"', "ssh"),
                               str(json_path), str(csv_path))
     data = json.loads(json_path.read_text(encoding="utf-8"))
     assert data["counts"] == {"open": 2, "closed": 1, "filtered": 0}
@@ -260,21 +260,21 @@ def test_exports_hold_what_the_scan_found(tmp_path):
 @pytest.mark.parametrize("banner", ["=cmd()", "+1+1", "-2+3", "@SUM(A1)", "\tx"])
 def test_a_banner_cannot_become_a_spreadsheet_formula(tmp_path, banner):
     csv_path = tmp_path / "out.csv"
-    cli.export_results(make_console(160), TARGET, finished_view(banner), None, str(csv_path))
+    exports.export_results(make_console(160), TARGET, finished_view(banner), None, str(csv_path))
     row = next(csv.DictReader(csv_path.open(encoding="utf-8", newline="")))
     assert row["banner"] == "'" + banner
 
 
 def test_the_json_keeps_a_banner_exactly_as_sent(tmp_path):
     json_path = tmp_path / "out.json"
-    cli.export_results(make_console(160), TARGET, finished_view("=cmd()"), str(json_path), None)
+    exports.export_results(make_console(160), TARGET, finished_view("=cmd()"), str(json_path), None)
     assert json.loads(json_path.read_text(encoding="utf-8"))["open_ports"][0]["banner"] == "=cmd()"
 
 
 def test_an_unwritable_path_is_reported_not_raised(tmp_path):
     console = make_console(200)
     missing = tmp_path / "no" / "such" / "folder"
-    assert not cli.export_results(console, TARGET, finished_view("x"),
+    assert not exports.export_results(console, TARGET, finished_view("x"),
                                   str(missing / "a.json"), str(tmp_path))
     text = console.export_text()
     assert text.count("could not write") == 2
@@ -283,7 +283,7 @@ def test_an_unwritable_path_is_reported_not_raised(tmp_path):
 def test_one_bad_export_does_not_stop_the_other(tmp_path):
     csv_path = tmp_path / "out.csv"
     console = make_console(200)
-    assert not cli.export_results(console, TARGET, finished_view("x"),
+    assert not exports.export_results(console, TARGET, finished_view("x"),
                                   str(tmp_path / "no" / "a.json"), str(csv_path))
     assert csv_path.exists()
 
@@ -400,13 +400,13 @@ def scanned(*open_ports: int, total: int = 10) -> ScanView:
 
 def write_baseline(tmp_path, *ports: int, ip: str = "10.0.0.5"):
     path = tmp_path / "before.json"
-    cli.export_results(make_console(200), Target(raw=ip, ip=ip), scanned(*ports),
+    exports.export_results(make_console(200), Target(raw=ip, ip=ip), scanned(*ports),
                        str(path), None)
     return str(path)
 
 
 def test_a_baseline_round_trips_through_the_json_export(tmp_path):
-    assert cli.load_baseline(make_console(), write_baseline(tmp_path, 22, 80)) == [
+    assert compare.load_baseline(make_console(), write_baseline(tmp_path, 22, 80)) == [
         ("10.0.0.5", {22, 80})]
 
 
@@ -417,20 +417,20 @@ def test_a_file_that_is_not_an_export_is_reported(tmp_path, content):
     path = tmp_path / "bad.json"
     path.write_text(content, encoding="utf-8")
     console = make_console(200)
-    assert cli.load_baseline(console, str(path)) is None
+    assert compare.load_baseline(console, str(path)) is None
     assert "not a RedScan --json export" in console.export_text()
 
 
 def test_a_missing_baseline_is_reported(tmp_path):
     console = make_console(200)
-    assert cli.load_baseline(console, str(tmp_path / "nope.json")) is None
+    assert compare.load_baseline(console, str(tmp_path / "nope.json")) is None
     assert "could not read baseline" in console.export_text()
 
 
 def test_compare_only_counts_ports_scanned_both_times():
     console = make_console(160)
     # 8080 was open before but is outside this scan's port list, so it is not "closed".
-    changes = cli.do_compare(console, TARGET, scanned(22, 443), [22, 80, 443],
+    changes = compare.do_compare(console, TARGET, scanned(22, 443), [22, 80, 443],
                              ("10.0.0.5", {22, 80, 8080}))
     assert changes == {"opened": [443], "closed": [80]}
     out = console.export_text()
@@ -439,21 +439,21 @@ def test_compare_only_counts_ports_scanned_both_times():
 
 def test_compare_with_no_changes_says_so():
     console = make_console(160)
-    assert cli.do_compare(console, TARGET, scanned(22), [22], (None, {22})) == {
+    assert compare.do_compare(console, TARGET, scanned(22), [22], (None, {22})) == {
         "opened": [], "closed": []}
     assert ": none" in console.export_text()
 
 
 def test_compare_warns_when_the_baseline_was_another_host():
     console = make_console(200)
-    cli.do_compare(console, TARGET, scanned(22), [22], ("10.0.0.9", {22}))
+    compare.do_compare(console, TARGET, scanned(22), [22], ("10.0.0.9", {22}))
     assert "recorded against 10.0.0.9" in console.export_text()
 
 
 def test_an_interrupted_scan_is_not_compared():
     view = scanned(22)
     view.total += 5
-    assert cli.do_compare(make_console(200), TARGET, view, [22], (None, {80})) is None
+    assert compare.do_compare(make_console(200), TARGET, view, [22], (None, {80})) is None
 
 
 def test_main_compares_and_records_the_changes(monkeypatch, tmp_path):
@@ -488,7 +488,7 @@ def test_baseline_needs_a_port_scan(argv, capsys):
 
 def test_the_html_report_is_a_page_with_the_scan_on_it(tmp_path):
     path = tmp_path / "report.html"
-    assert cli.export_results(make_console(200), TARGET, finished_view("OpenSSH"), None, None,
+    assert exports.export_results(make_console(200), TARGET, finished_view("OpenSSH"), None, None,
                               html_path=str(path))
     page = path.read_text(encoding="utf-8")
     assert page.startswith("<!DOCTYPE html>")
@@ -500,21 +500,21 @@ def test_the_html_report_is_a_page_with_the_scan_on_it(tmp_path):
 def test_the_html_report_carries_the_audit_and_the_changes():
     from redscan.audit import Finding
     finding = Finding("exposed-telnet", "high", 1000, "Telnet exposed", "why", "fix it")
-    page = cli.html_report(TARGET, finished_view("x"), [finding],
+    page = exports.html_report(TARGET, finished_view("x"), [finding],
                            {"opened": [1000], "closed": [22]}, audited=True)
     assert "Audit:" in page and "Telnet exposed" in page
     assert "Changes since the baseline" in page and "now open" in page
 
 
 def test_a_banner_cannot_write_html_into_the_report():
-    page = cli.html_report(TARGET, finished_view("<script>alert(1)</script>"), [])
+    page = exports.html_report(TARGET, finished_view("<script>alert(1)</script>"), [])
     assert "<script>" not in page
     assert "&lt;script&gt;" in page
 
 
 def test_an_unwritable_html_path_is_reported_not_raised(tmp_path):
     console = make_console(200)
-    assert not cli.export_results(console, TARGET, finished_view("x"), None, None,
+    assert not exports.export_results(console, TARGET, finished_view("x"), None, None,
                                   html_path=str(tmp_path))
     assert "could not write" in console.export_text()
 
@@ -672,7 +672,7 @@ def finding(**changed) -> Finding:
 
 def test_the_markdown_report_holds_the_scan_the_audit_and_the_changes(tmp_path):
     path = tmp_path / "report.md"
-    assert cli.export_results(make_console(200), TARGET, finished_view("OpenSSH_9.9"), None, None,
+    assert exports.export_results(make_console(200), TARGET, finished_view("OpenSSH_9.9"), None, None,
                               findings=[finding()], changes={"opened": [1000], "closed": []},
                               audited=True, markdown_path=str(path))
     text = path.read_text(encoding="utf-8")
@@ -687,7 +687,7 @@ def test_the_markdown_report_holds_the_scan_the_audit_and_the_changes(tmp_path):
 @pytest.mark.parametrize("banner", ["![x](http://evil.test/t.png)", "a | b | c", "`` `@everyone` ``",
                                     "<img src=x>", "one\ntwo", "ends with a \\"])
 def test_a_banner_cannot_break_out_of_its_cell(banner):
-    report = cli.markdown_report(TARGET, finished_view(banner), [])
+    report = exports.markdown_report(TARGET, finished_view(banner), [])
     row = next(line for line in report.splitlines() if line.startswith("| 1000 "))
     cells = row.strip("| ").split(" | ")
     assert len(cells) == 6
@@ -695,18 +695,18 @@ def test_a_banner_cannot_break_out_of_its_cell(banner):
 
 
 def test_a_finding_that_quotes_the_target_is_code_too():
-    report = cli.markdown_report(TARGET, finished_view("x"), [finding(detail="Server: 1.1 `@all`")],
+    report = exports.markdown_report(TARGET, finished_view("x"), [finding(detail="Server: 1.1 `@all`")],
                                  audited=True)
     assert "`Server: 1.1 '@all'`" in report.splitlines()
 
 
 def test_the_markdown_audit_matches_what_ran():
-    assert "Findings" not in cli.markdown_report(TARGET, finished_view("x"), [])
-    assert "Nothing here trips a rule." in cli.markdown_report(TARGET, finished_view("x"), [],
+    assert "Findings" not in exports.markdown_report(TARGET, finished_view("x"), [])
+    assert "Nothing here trips a rule." in exports.markdown_report(TARGET, finished_view("x"), [],
                                                                audited=True)
     partial = finished_view("x")
     partial.total = 10
-    text = cli.markdown_report(TARGET, partial, [], audited=True)
+    text = exports.markdown_report(TARGET, partial, [], audited=True)
     assert "cut short" in text and "Findings" not in text
 
 
@@ -716,7 +716,7 @@ def test_the_markdown_tls_table_shows_the_certificate():
                               "issuer": "A|B", "expires": "2030-01-01", "trusted": False,
                               "trust_error": "self-signed certificate"}
     assert ("| 1000 | `TLSv1.3` | `AES` | - | `A¦B` | 2030-01-01 | `self-signed certificate` |"
-            in cli.markdown_report(TARGET, view, [], audited=True))
+            in exports.markdown_report(TARGET, view, [], audited=True))
 
 
 def test_main_writes_the_markdown(monkeypatch, tmp_path):
@@ -732,7 +732,7 @@ def test_main_writes_the_markdown(monkeypatch, tmp_path):
 
 def junit(view, findings, fail_on=None):
     import xml.etree.ElementTree as ET
-    return ET.fromstring(cli.junit_report(TARGET, view, findings, fail_on))
+    return ET.fromstring(exports.junit_report(TARGET, view, findings, fail_on))
 
 
 def issue(rule_id: str, severity: str, port: int, detail: str = "why") -> Finding:
@@ -793,7 +793,7 @@ def test_main_writes_junit(monkeypatch, tmp_path):
 
 def export(tmp_path, name: str, *ports: int, findings=(), ip: str = "10.0.0.5", total: int = 10):
     path = tmp_path / name
-    cli.export_results(make_console(200), Target(raw=ip, ip=ip), scanned(*ports, total=total),
+    exports.export_results(make_console(200), Target(raw=ip, ip=ip), scanned(*ports, total=total),
                        str(path), None, findings=list(findings))
     return str(path)
 
@@ -802,7 +802,7 @@ def test_diff_reports_ports_and_findings_both_ways(tmp_path):
     old = export(tmp_path, "old.json", 22, 23, findings=[issue("exposed-telnet", "high", 23)])
     new = export(tmp_path, "new.json", 22, 3306, findings=[issue("exposed-database", "low", 3306)])
     console = make_console(200)
-    diff = cli.do_diff(console, old, new)
+    diff = compare.do_diff(console, old, new)
     assert (diff["opened"], diff["closed"]) == ([3306], [23])
     assert [f.id for f in diff["new_findings"]] == ["exposed-database"]
     assert diff["resolved_findings"] == [("exposed-telnet", 23)]
@@ -813,7 +813,7 @@ def test_diff_reports_ports_and_findings_both_ways(tmp_path):
 def test_diff_of_identical_exports_is_quiet(tmp_path):
     old = export(tmp_path, "old.json", 22, findings=[issue("exposed-ssh", "info", 22)])
     console = make_console(200)
-    diff = cli.do_diff(console, old, old)
+    diff = compare.do_diff(console, old, old)
     assert diff["opened"] == diff["closed"] == diff["new_findings"] == []
     assert ": none" in console.export_text()
 
@@ -822,7 +822,7 @@ def test_diff_warns_about_other_hosts_and_other_port_lists(tmp_path):
     old = export(tmp_path, "old.json", 22, ip="10.0.0.9", total=10)
     new = export(tmp_path, "new.json", 22, total=20)
     console = make_console(220)
-    cli.do_diff(console, old, new)
+    compare.do_diff(console, old, new)
     out = console.export_text()
     assert "two different hosts" in out and "tried 10 and 20 ports" in out
 
@@ -833,7 +833,7 @@ def test_diff_treats_the_files_as_untrusted(tmp_path):
                                 "open_ports": [{"port": 80, "service": "[bold red]x\x1b[2J"}],
                                 "findings": []}), encoding="utf-8")
     console = make_console(200)
-    cli.do_diff(console, export(tmp_path, "old.json"), str(path))
+    compare.do_diff(console, export(tmp_path, "old.json"), str(path))
     out = console.export_text()
     assert "[bold red]x" in out and "\x1b[2J" not in out       # shown as text, not obeyed
 
@@ -845,7 +845,7 @@ def test_diff_refuses_a_file_with_a_broken_finding(tmp_path, finding):
     path = tmp_path / "bad.json"
     path.write_text(json.dumps({"open_ports": [], "findings": [finding]}), encoding="utf-8")
     console = make_console(200)
-    assert cli.do_diff(console, str(path), str(path)) is None
+    assert compare.do_diff(console, str(path), str(path)) is None
     assert "not a RedScan --json export" in console.export_text()
 
 
@@ -880,10 +880,10 @@ def test_diff_refuses_flags_it_would_ignore(extra, capsys):
 def test_exports_carry_the_risk_score(tmp_path):
     view = scanned(23)
     findings = [issue("exposed-telnet", "critical", 23)]
-    cli.export_results(make_console(200), TARGET, view, str(tmp_path / "a.json"), None,
+    exports.export_results(make_console(200), TARGET, view, str(tmp_path / "a.json"), None,
                        findings=findings, audited=True, markdown_path=str(tmp_path / "a.md"))
     data = json.loads((tmp_path / "a.json").read_text(encoding="utf-8"))
     assert data["risk"] == {"score": 40, "level": "high"}
     assert "**Risk score: 40/100, high.**" in (tmp_path / "a.md").read_text(encoding="utf-8")
-    cli.export_results(make_console(200), TARGET, view, str(tmp_path / "b.json"), None)
+    exports.export_results(make_console(200), TARGET, view, str(tmp_path / "b.json"), None)
     assert "risk" not in json.loads((tmp_path / "b.json").read_text(encoding="utf-8"))

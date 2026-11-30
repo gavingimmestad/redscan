@@ -293,13 +293,15 @@ python -m pytest
 
 ```
 redscan/
-  net.py     resolving, ICMP and TCP ping, the scanner, host discovery, TLS and HTTP probes
-  udp.py     the UDP probes
-  audit.py   the audit rules
-  ui.py      tables and other output
-  cli.py     arguments, the menu, exports
-  nuke.py    the --nuke animation
-  theme.py   output styles
+  net.py      resolving, ICMP and TCP ping, the scanner, host discovery, TLS and HTTP probes
+  udp.py      the UDP probes
+  audit.py    the audit rules
+  ui.py       tables and other output
+  cli.py      arguments, the menu, and running scans, pings and sweeps
+  exports.py  JSON, CSV, SARIF, JUnit, HTML and Markdown
+  compare.py  reading exports back for --baseline and --diff
+  nuke.py     the --nuke animation
+  theme.py    output styles
 tests/
 tools/
   make_icon.py   draws assets/redscan.ico
