@@ -328,6 +328,79 @@ def _banner_findings(port: int, banner: str, public: bool) -> Iterator[Finding]:
             yield BACKDOORED.at(port, public, why)
 
 
+# --- SSH: what the server offers in its key exchange ----------------------------
+
+SSH_WEAK_KEX = Rule(
+    "ssh-weak-kex", "SSH offers SHA-1 key exchange", "low", "medium",
+    "Drop the -sha1 methods from KexAlgorithms; keep curve25519-sha256, "
+    "sntrup761x25519-sha512 or mlkem768x25519-sha256.", "T1557", "CWE-327")
+SSH_WEAK_CIPHER = Rule(
+    "ssh-weak-cipher", "SSH offers weak ciphers", "low", "medium",
+    "Offer only chacha20-poly1305@openssh.com, aes256-gcm@openssh.com, "
+    "aes128-gcm@openssh.com and aes-ctr in Ciphers.", "T1557", "CWE-327")
+SSH_WEAK_MAC = Rule(
+    "ssh-weak-mac", "SSH offers weak MACs", "low", "medium",
+    "Offer only hmac-sha2-256-etm@openssh.com, hmac-sha2-512-etm@openssh.com and "
+    "umac-128-etm@openssh.com in MACs.", "T1557", "CWE-328")
+SSH_WEAK_HOSTKEY = Rule(
+    "ssh-weak-hostkey", "SSH signs with DSA or SHA-1 host keys", "low", "medium",
+    "Remove ssh-dss and ssh-rsa from HostKeyAlgorithms, and serve ssh-ed25519 or "
+    "rsa-sha2-512.", "T1557", "CWE-327")
+SSH_TERRAPIN = Rule(
+    "ssh-terrapin", "SSH open to the Terrapin attack (CVE-2023-48795)",
+    "low", "medium",
+    "Upgrade to a server with strict key exchange (OpenSSH 9.6 or later), or turn off "
+    "chacha20-poly1305 and the -etm MACs that go with CBC ciphers.", "T1557", "CWE-354")
+
+_STRICT_KEX = "kex-strict-s-v00@openssh.com"
+
+
+def _weak_kex(name: str) -> bool:
+    return "sha1" in re.split(r"[-@]", name)       # group1, group14 and gex alike
+
+
+def _weak_cipher_ssh(name: str) -> bool:
+    return (name == "none" or "-cbc" in name
+            or name.startswith(("arcfour", "3des", "blowfish", "cast128", "des")))
+
+
+def _weak_mac(name: str) -> bool:
+    # HMAC-SHA1 and umac-64 are still sound as MACs (a forgery has to be guessed online,
+    # and each miss ends the connection) and stock OpenSSH offers both, so only broken
+    # hashes, truncated tags and MACs that OpenSSH has since removed count.
+    return name == "none" or any(part in name for part in ("md5", "-96", "ripemd"))
+
+
+def _listed(names: list[str]) -> str:
+    more = f" and {len(names) - 5} more" if len(names) > 5 else ""
+    return ", ".join(names[:5]) + more
+
+
+def _ssh_findings(port: int, ssh: dict, public: bool) -> Iterator[Finding]:
+    kex, ciphers, macs = ssh.get("kex", []), ssh.get("ciphers", []), ssh.get("macs", [])
+    for rule, names in (
+        (SSH_WEAK_KEX, [name for name in kex if _weak_kex(name)]),
+        (SSH_WEAK_CIPHER, [name for name in ciphers if _weak_cipher_ssh(name)]),
+        (SSH_WEAK_MAC, [name for name in macs if _weak_mac(name)]),
+        (SSH_WEAK_HOSTKEY, [name for name in ssh.get("hostkey", [])
+                            if name.startswith(("ssh-dss", "ssh-rsa"))]),
+    ):
+        if names:
+            yield rule.at(port, public, f"Offered: {_listed(names)}.")
+    # Terrapin needs chacha20-poly1305, or CBC with an encrypt-then-MAC MAC, and a
+    # server that has not agreed to reset sequence numbers with strict kex.
+    open_modes = [name for name in ciphers if name == "chacha20-poly1305@openssh.com"]
+    cbc = [name for name in ciphers if "-cbc" in name]
+    etm = [name for name in macs if "-etm@" in name]
+    if cbc and etm:
+        open_modes.append(f"{cbc[0]} with {etm[0]}")
+    if open_modes and _STRICT_KEX not in kex:
+        yield SSH_TERRAPIN.at(port, public,
+                              f"It offers {_listed(open_modes)} without strict key exchange, "
+                              "so an attacker in the path can drop the first messages after "
+                              "the handshake unnoticed.")
+
+
 # --- UDP: services that answered a probe ----------------------------------------
 
 UDP_RESOLVER = Rule(
@@ -396,6 +469,8 @@ def analyze(target: Target, results: Iterable[PortResult]) -> list[Finding]:
             findings.append(rule.at(result.port, public))
         if result.banner:
             findings.extend(_banner_findings(result.port, result.banner, public))
+        if result.ssh:
+            findings.extend(_ssh_findings(result.port, result.ssh, public))
         if result.starttls is False:
             findings.append(TLS_NOT_OFFERED.at(result.port, public))
         if result.tls:

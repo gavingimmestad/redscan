@@ -38,10 +38,11 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   `Server` headers (`OpenSSH 9.6p1`, `nginx 1.24.0`), and the title of every web page
   it finds.
 - Probes seven UDP services with `-U`: DNS, NTP, NetBIOS, SNMP, SSDP, mDNS and memcached.
-- Audits every open port against 41 rules. It checks TLS certificates, protocol versions
-  and ciphers, STARTTLS on mail and FTP, HTTP security headers and cookies, and banners
-  from releases with known backdoors or bugs. Each finding has a severity, a fix, and
-  MITRE ATT&CK and CWE ids.
+- Audits every open port against 46 rules. It checks TLS certificates, protocol versions
+  and ciphers, STARTTLS on mail and FTP, HTTP security headers and cookies, the key
+  exchanges, ciphers, MACs and host keys SSH servers offer, and banners from releases
+  with known backdoors or bugs. Each finding has a severity, a fix, and MITRE ATT&CK and
+  CWE ids.
 - Pings over ICMP or TCP, with loss, jitter, a latency chart and a TTL-based OS guess.
 - Scans several hosts in one run, from the command line, a file, or a subnet: it finds
   the live hosts first, then scans each one.
@@ -284,15 +285,22 @@ After a scan, RedScan looks more closely at what answered:
 - **Banners** are checked for SSH protocol 1, OpenSSH releases affected by regreSSHion
   (CVE-2024-6387), and the backdoored vsftpd 2.3.4 and ProFTPD 1.3.3c. Version rules
   can't see distribution backports, so treat a hit as a reason to check the package.
+- **SSH** servers list every algorithm they will use before anyone logs in. RedScan
+  sends its version line, reads that list and hangs up. It flags SHA-1 key exchange,
+  CBC, RC4, 3DES and Blowfish ciphers, MD5 and truncated MACs, DSA and SHA-1 RSA host
+  keys, and servers open to Terrapin (CVE-2023-48795): ones that offer
+  chacha20-poly1305, or CBC with an encrypt-then-MAC MAC, without strict key exchange.
+  HMAC-SHA1 and `umac-64` are not flagged, because stock OpenSSH offers both and
+  neither can be forged in practice. A stock OpenSSH 9.x trips none of these. The
+  offer is saved under `ssh` in `--json`.
 
-The audit talks to ports where TLS, HTTP or STARTTLS is expected, and to open ports that
-sent no banner and that RedScan has no name for. Those get a TLS handshake and then a
-`GET /`, two seconds each at most, and are renamed `https`, `tls` or `http` when one of
-them works. Raw print ports (515 and 9100 to 9107) never get anything, since a printer
-there would print whatever arrived. `--no-audit` turns all of this off. The findings add
-up to a risk score
-from 0 to 100 (critical 40, high 18, medium 7, low 2, info 0), shown with the audit and
-saved in `--json` under `risk`.
+The audit talks to SSH servers, to ports where TLS, HTTP or STARTTLS is expected, and to
+open ports that sent no banner and that RedScan has no name for. Those get a TLS
+handshake and then a `GET /`, two seconds each at most, and are renamed `https`, `tls`
+or `http` when one of them works. Raw print ports (515 and 9100 to 9107) never get
+anything, since a printer there would print whatever arrived. `--no-audit` turns all of
+this off. The findings add up to a risk score from 0 to 100 (critical 40, high 18,
+medium 7, low 2, info 0), shown with the audit and saved in `--json` under `risk`.
 
 ## Building the exe
 

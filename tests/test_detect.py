@@ -85,11 +85,12 @@ def test_tls_that_does_not_speak_http_is_called_tls(request):
     assert result.service == "tls" and result.tls and result.http is None
 
 
-def test_a_silent_service_keeps_its_name_and_costs_a_few_seconds_at_most(request):
+def test_a_silent_service_keeps_its_name_and_costs_two_timeouts_at_most(request, monkeypatch):
+    monkeypatch.setattr(net, "GUESS_TIMEOUT", 0.5)
     result = PortResult(serve(request, silent), "open", "something-from-the-os")
     started = time.perf_counter()
     net.inspect_ports(LAN, [result])
-    assert time.perf_counter() - started < 2 * net.GUESS_TIMEOUT + 1
+    assert time.perf_counter() - started < 2 * 0.5 + 0.8
     assert result.service == "something-from-the-os"
     assert result.tls is None and result.http is None
 

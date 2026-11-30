@@ -25,6 +25,8 @@ from datetime import datetime, timedelta
 from functools import lru_cache
 from typing import Iterable, Iterator
 
+from . import __version__
+
 IS_WINDOWS = platform.system().lower().startswith("win")
 _NO_WINDOW = 0x08000000 if IS_WINDOWS else 0
 
@@ -389,6 +391,7 @@ class PortResult:
     version: str | None = None  # product and version, from the banner or a Server header
     proto: str = "tcp"
     probe: dict | None = None   # what a UDP probe's reply said, for the audit
+    ssh: dict | None = None     # the algorithms an SSH server offers, from inspect_ports
 
     @property
     def is_open(self) -> bool:
@@ -892,22 +895,114 @@ def _note_version(result: PortResult) -> None:
         result.version = server_product(result.http["headers"].get("server"))
 
 
+# --- SSH algorithms -----------------------------------------------------------
+#
+# An SSH server lists every algorithm it will use in its first binary packet, the
+# KEXINIT, before anyone has logged in. Reading it takes our version string and
+# nothing more; the connection closes before a key is exchanged.
+
+SSH_IDENT = f"SSH-2.0-RedScan_{__version__}\r\n".encode("ascii")
+SSH_LISTS = ("kex", "hostkey", "ciphers", "ciphers_s2c", "macs", "macs_s2c",
+             "compression", "compression_s2c")
+_SSH_MAX_PACKET = 65536      # RFC 4253 asks for 35,000; anything near this is not SSH
+_SSH_NAME = re.compile(r"^[\x21-\x7e]{1,64}$")     # printable ASCII, no spaces
+
+
+def speaks_ssh(result: PortResult) -> bool:
+    """An open port with an SSH-2 banner, or on the SSH port without one."""
+    banner = result.banner or ""
+    if banner:
+        return banner.startswith(("SSH-2.", "SSH-1.99"))
+    return result.is_open and result.proto == "tcp" and result.service == "ssh"
+
+
+def parse_kexinit(payload: bytes) -> dict:
+    """The name-lists of an SSH_MSG_KEXINIT payload. Raises ValueError if it is not one.
+
+    Client-to-server and server-to-client lists are folded together, since an
+    algorithm offered in either direction is offered. Names that are not printable
+    ASCII are dropped, and each list stops at 64 names.
+    """
+    if payload[:1] != b"\x14" or len(payload) < 17:
+        raise ValueError("not a KEXINIT")
+    offset, lists = 17, {}
+    for key in SSH_LISTS:
+        if offset + 4 > len(payload):
+            raise ValueError("KEXINIT cut short")
+        (size,) = struct.unpack_from(">I", payload, offset)
+        offset += 4
+        if offset + size > len(payload):
+            raise ValueError("name-list runs past the packet")
+        names = payload[offset:offset + size].decode("ascii", "replace").split(",")
+        lists[key] = [name for name in names if _SSH_NAME.match(name)][:64]
+        offset += size
+    for key in ("ciphers", "macs", "compression"):
+        lists[key] = list(dict.fromkeys(lists[key] + lists.pop(f"{key}_s2c")))
+    return lists
+
+
+def ssh_algorithms(ip: str, port: int, timeout: float = 3.0) -> dict | None:
+    """What the SSH server on a port offers, or None when it never got that far."""
+    deadline = time.monotonic() + timeout
+    buffer = b""
+
+    def more() -> None:
+        nonlocal buffer
+        if time.monotonic() >= deadline or len(buffer) > _SSH_MAX_PACKET + 8192:
+            raise OSError("no KEXINIT in time")
+        sock.settimeout(max(deadline - time.monotonic(), 0.01))
+        chunk = sock.recv(4096)
+        if not chunk:
+            raise OSError("closed before KEXINIT")
+        buffer += chunk
+
+    try:
+        with socket.create_connection((ip, port), timeout=timeout) as sock:
+            sock.sendall(SSH_IDENT)
+            # A server may send other lines before its version string (RFC 4253, 4.2).
+            while True:
+                while b"\n" not in buffer:
+                    more()
+                line, _, buffer = buffer.partition(b"\n")
+                if line.startswith(b"SSH-"):
+                    break
+            while len(buffer) < 5:
+                more()
+            (length,) = struct.unpack_from(">I", buffer)
+            if not 12 <= length <= _SSH_MAX_PACKET:
+                return None
+            while len(buffer) < 4 + length:
+                more()
+            padding = buffer[4]
+            return parse_kexinit(buffer[5:4 + length - padding])
+    except (OSError, ValueError, struct.error, IndexError):
+        return None
+
+
+def inspect_ssh(ip: str, result: PortResult, hostname: str | None = None,
+                timeout: float = 3.0) -> None:
+    """Fill in ``result.ssh`` for one open SSH port."""
+    result.ssh = ssh_algorithms(ip, result.port, timeout)
+
+
 def inspect_ports(target: Target, results: Iterable[PortResult],
                   timeout: float = 3.0) -> None:
     """Inspect, concurrently, every open port we know how to talk to, and the ones
     nothing is known about, in case they speak TLS or HTTP."""
-    speakable = [r for r in results if r.is_open and (
+    results = [r for r in results if r.is_open]
+    jobs = [(inspect_port, r) for r in results if (
         r.port in HTTP_PORTS or r.port in TLS_PORTS or r.service in _STARTTLS
         or (r.banner or "").startswith("HTTP/") or unrecognised(r))]
-    if not speakable:
+    jobs += [(inspect_ssh, r) for r in results if speaks_ssh(r)]
+    if not jobs:
         return
     with contextlib.suppress(ValueError):    # warm the cache here: catch_warnings is not thread-safe
         for kind in ("any", "trust", "name", "legacy"):
             _tls_context(kind)
-    with ThreadPoolExecutor(max_workers=min(16, len(speakable))) as pool:
+    with ThreadPoolExecutor(max_workers=min(16, len(jobs))) as pool:
         try:
-            list(pool.map(lambda r: inspect_port(target.ip, r, target.hostname, timeout),
-                          speakable))
+            list(pool.map(lambda job: job[0](target.ip, job[1], target.hostname, timeout),
+                          jobs))
         finally:
             pool.shutdown(wait=False, cancel_futures=True)
 

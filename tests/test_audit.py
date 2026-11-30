@@ -97,9 +97,11 @@ class AuditTests(unittest.TestCase):
         quiet = [PortResult(9100, "open", "jetdirect"),                 # would print our hello
                  PortResult(22, "open", "ssh", banner="SSH-2.0-OpenSSH_9.6"),
                  PortResult(443, "closed", "https")]
-        with mock.patch.object(net, "inspect_port") as inspect:
+        with mock.patch.object(net, "inspect_port") as inspect, \
+                mock.patch.object(net, "inspect_ssh") as ssh:
             net.inspect_ports(LAN, quiet)
             inspect.assert_not_called()
+            self.assertEqual([call.args[1].port for call in ssh.call_args_list], [22])
             net.inspect_ports(LAN, quiet + [PortResult(8443, "open", "https-alt")])
             self.assertEqual(inspect.call_count, 1)
 
