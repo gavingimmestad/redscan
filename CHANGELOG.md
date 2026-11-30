@@ -1,5 +1,41 @@
 # Changelog
 
+## 2.1.0 - 2026-11-30
+
+The audit looks at more, and RedScan reaches more hosts. Nothing from 2.0.0 changes
+meaning, so scripts and exports keep working.
+
+### Added
+- **IPv6**: addresses work anywhere IPv4 ones do, bracketed or not (`::1`, `[::1]`).
+  A name with both kinds of address is still scanned over IPv4. `-6`/`--ipv6` picks its
+  IPv6 one, and a name with only an IPv6 address uses that. Subnets up to a /116 can be
+  swept, and pings, TCP pings and the UDP probes all work over IPv6. `-q` and the
+  reports write IPv6 endpoints as `[2001:db8::5]:22`.
+- **Service detection on unlisted ports**: an open port that sent no banner, on a
+  number RedScan has no name for, gets a TLS handshake and then a `GET /`, two seconds
+  each at most. It is renamed `https`, `tls` or `http` when one works, and audited like
+  any other web port. Raw print ports (515, 9100-9107) are never sent anything.
+- **SSH algorithm audit**: RedScan reads the list of algorithms an SSH server offers
+  (its KEXINIT) and hangs up before any key is exchanged. Five new rules:
+  `ssh-weak-kex`, `ssh-weak-cipher`, `ssh-weak-mac`, `ssh-weak-hostkey` and
+  `ssh-terrapin` (CVE-2023-48795). A stock OpenSSH 9.x trips none of them. The offer
+  is saved under `ssh` in `--json`.
+- Two HTTP rules: `http-basic-auth-cleartext`, a Basic password prompt served without
+  TLS, and `http-directory-listing`, a page titled `Index of /` or
+  `Directory listing for /`. 48 rules in all.
+- `pyproject.toml`, so `pipx install git+https://github.com/gavingimmestad/redscan.git`
+  puts a `redscan` command on the PATH.
+- `--net-info` shows this machine's IPv6 address.
+
+### Changed
+- Tables no longer end their lines in padding, so copied and piped output has no
+  trailing spaces.
+- `--list-rules` leaves out the ATT&CK and CWE column on terminals narrower than 110
+  columns.
+- `--json` records the `WWW-Authenticate` header among the HTTP headers it keeps.
+- The exporters moved from `cli.py` to `exports.py`, and reading exports back for
+  `--baseline` and `--diff` to `compare.py`.
+
 ## 2.0.0 - 2026-11-29
 
 A new look and several new ways to scan. The output is plain text now, and some flags
