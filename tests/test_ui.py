@@ -1,8 +1,4 @@
-"""Tests for the live dashboards.
-
-These assert on *information*, not on hex codes: whatever the palette is doing,
-a scan that found three open ports has to still say three open ports.
-"""
+"""Tests for the terminal output: what each table and line says."""
 
 from __future__ import annotations
 
@@ -11,26 +7,15 @@ import io
 import pytest
 from rich.console import Console
 
-from redscan import theme, ui
-from redscan.net import PingStats, Pong, PortResult, Target
+from redscan import ui
+from redscan.audit import RULES, Finding
+from redscan.net import Host, PingStats, Pong, PortResult, Target
+from redscan.theme import THEME
 
 
-@pytest.fixture(autouse=True)
-def reset_palette():
-    yield
-    theme.set_palette(theme.DEFAULT_PALETTE)
-
-
-@pytest.fixture(params=["red", "kaleido"])
-def palette(request):
-    """Run a test both still and tripping."""
-    theme.set_palette(request.param)
-    return request.param
-
-
-def make_console(width: int = 100) -> Console:
-    return Console(file=io.StringIO(), theme=theme.THEME, width=width,
-                   force_terminal=True, record=True)
+def make_console(width: int = 100, **kw) -> Console:
+    return Console(file=io.StringIO(), theme=THEME, width=width, force_terminal=True,
+                   record=True, **kw)
 
 
 def render(renderable, width: int = 100) -> str:
@@ -40,78 +25,205 @@ def render(renderable, width: int = 100) -> str:
 
 
 def a_target() -> Target:
-    return Target(raw="scanme.example", ip="203.0.113.7",
+    return Target(raw="scanme.example", ip="93.184.215.14",
                   hostname="scanme.example", reverse="scanme.example")
 
 
 def some_ports() -> list[PortResult]:
     return [
-        PortResult(port=22, state="open", service="ssh", latency_ms=3.2,
-                   banner="OpenSSH_9.6"),
-        PortResult(port=80, state="open", service="http", latency_ms=11.9),
         PortResult(port=443, state="open", service="https", latency_ms=12.4),
+        PortResult(port=22, state="open", service="ssh", latency_ms=3.2,
+                   banner="SSH-2.0-OpenSSH_9.6"),
+        PortResult(port=80, state="open", service="http", latency_ms=11.9),
     ]
 
 
-def some_pings() -> tuple[PingStats, list[Pong]]:
-    stats = PingStats()
-    history = [
-        Pong(seq=1, latency_ms=8.1, ttl=56),
-        Pong(seq=2, latency_ms=12.5, ttl=56),
-        Pong(seq=3, latency_ms=None, error="timed out"),
-        Pong(seq=4, latency_ms=9.9, ttl=56),
-    ]
-    for pong in history:
-        stats.add(pong)
-    return stats, history
+def a_view(done: int = 100, total: int = 100, ports=None) -> ui.ScanView:
+    view = ui.ScanView(target=a_target(), total=total)
+    for result in ports if ports is not None else some_ports():
+        view.record(result)
+    view.done, view.closed = done, done - len(view.open_ports)
+    view.finished_at = view.started + 1.5
+    return view
 
 
-# --- Chrome -------------------------------------------------------------------
-
-def test_live_border_is_the_theme_colour_when_still():
-    theme.set_palette("red")
-    assert ui.live_border() == "rs.border"
+def a_finding(severity: str = "high", port: int = 443, rule: str = "tls-weak-cipher") -> Finding:
+    return Finding(rule, severity, port, "Weak TLS cipher negotiated",
+                   "The handshake settled on DES-CBC3-SHA.", "Offer AES-GCM.", "T1557", "CWE-327")
 
 
-def test_live_border_animates_when_tripping():
-    theme.set_palette("acid")
-    assert ui.live_border().startswith("bold #")
+# --- Ports --------------------------------------------------------------------
+
+def test_port_table_lists_every_port_lowest_first():
+    out = render(ui.port_table(some_ports()))
+    assert out.index("22/tcp") < out.index("80/tcp") < out.index("443/tcp")
+    assert "ssh" in out and "https" in out and "open" in out
 
 
-def test_live_border_offset_staggers_neighbouring_panels(monkeypatch):
-    # Pinned, because half a cycle apart the two pulses coincide each time the wave
-    # crosses its midpoint, so on the real clock this failed now and then.
-    monkeypatch.setattr(theme, "clock", lambda: 1.0)
-    theme.set_palette("acid")
-    assert ui.live_border(0.0) != ui.live_border(0.5)
+def test_port_table_shows_the_banner_column_only_when_something_sent_one():
+    assert "BANNER" in render(ui.port_table(some_ports()))
+    assert "SSH-2.0-OpenSSH_9.6" in render(ui.port_table(some_ports()))
+    quiet = [PortResult(80, "open", "http", 1.0)]
+    assert "BANNER" not in render(ui.port_table(quiet))
+    assert "BANNER" not in render(ui.port_table(some_ports(), show_banner=False))
 
 
-def test_panel_title_wraps_the_label_in_brackets(palette):
-    assert ui.panel_title("PROGRESS").plain == "◤ PROGRESS ◥"
+def test_port_table_renders_a_missing_latency():
+    row = render(ui.port_table([PortResult(80, "open", "http", None)])).splitlines()[1]
+    assert row.startswith("80/tcp") and row.rstrip().endswith("-")
 
 
-def test_panel_title_is_flat_when_still_and_per_character_when_tripping():
-    theme.set_palette("red")
-    still = ui.panel_title("OPEN PORTS")
-    assert still.spans == []          # one Text-level style, no per-char spans
-    assert still.style == "rs.title"
-    theme.set_palette("vapor")
-    assert len(ui.panel_title("OPEN PORTS").spans) == len("◤ OPEN PORTS ◥")
+@pytest.mark.parametrize("value, shown", [(0.42, "0.4 ms"), (9.96, "10.0 ms"), (12.4, "12 ms"),
+                                          (1234.0, "1,234 ms"), (None, "-")])
+def test_latency_formatting(value, shown):
+    assert ui.ms(value) == shown
 
 
-def test_heading_keeps_its_text(palette):
-    assert ui.heading("LIVE SWEEP").plain == "LIVE SWEEP"
+@pytest.mark.parametrize("banner", [
+    "220 [/oops] closing a tag nobody opened",
+    "[bold red]styled by the far end[/bold red]",
+    "[link=http://evil.example]click[/link]",
+    "ftp [/]",
+])
+def test_a_banner_is_shown_literally_and_cannot_crash_the_table(banner):
+    out = render(ui.port_table([PortResult(21, "open", "ftp", 1.0, banner)]), 160)
+    assert banner in out
 
 
-def test_frame_without_a_label_has_no_title(palette):
-    assert ui.frame(ui.kv_table([("a", "b")])).title is None
+def test_scan_view_tallies_results_by_state():
+    view = ui.ScanView(target=a_target(), total=3)
+    for state in ("open", "closed", "filtered"):
+        view.record(PortResult(80, state, "http"))
+    assert (len(view.open_ports), view.closed, view.filtered, view.done) == (1, 1, 1, 3)
+    assert view.complete
 
 
-def test_frame_with_a_label_shows_it(palette):
-    assert "PROGRESS" in render(ui.frame(ui.kv_table([("a", "b")]), "PROGRESS"))
+def test_scan_view_shows_what_answered_above_the_progress_line():
+    progress = ui.make_progress()
+    progress.add_task("scanning 93.184.215.14", total=100)
+    out = render(a_view(done=40).render(progress))
+    assert "22/tcp" in out and "scanning 93.184.215.14" in out
+    assert out.index("22/tcp") < out.index("scanning")
 
 
-# --- latency scope --------------------------------------------------------------
+def test_scan_view_caps_the_live_list_and_says_how_many_it_left_out():
+    ports = [PortResult(p, "open", "x", 1.0) for p in range(1, ui.LIVE_ROWS + 6)]
+    progress = ui.make_progress()
+    out = render(a_view(ports=ports).render(progress))
+    assert f"{ui.LIVE_ROWS}/tcp" in out and f"{ui.LIVE_ROWS + 1}/tcp" not in out
+    assert "and 5 more" in out
+
+
+def test_scan_view_elapsed_stops_when_the_scan_does():
+    view = a_view()
+    assert view.elapsed == pytest.approx(1.5)
+
+
+def test_scan_summary_names_the_target_and_tallies_the_ports():
+    out = render(ui.scan_summary(a_target(), a_view()))
+    assert "Scan report for 93.184.215.14 (scanme.example), public address" in out
+    assert "100 ports in 1.50s: 3 open, 97 closed, 0 filtered." in out
+
+
+def test_scan_summary_with_nothing_open():
+    out = render(ui.scan_summary(a_target(), a_view(ports=[])))
+    assert "No open ports." in out and "PORT" not in out
+
+
+def test_scan_summary_of_an_interrupted_scan_does_not_call_the_host_quiet():
+    out = render(ui.scan_summary(a_target(), a_view(done=40, ports=[])))
+    assert "No open ports so far." in out
+    assert "Stopped after 40 of 100 ports" in out
+
+
+def test_one_port_is_singular():
+    assert ui.plural(1, "port") == "1 port" and ui.plural(2, "port") == "2 ports"
+    assert ui.plural(2, "address", "addresses") == "2 addresses"
+
+
+def test_target_line_says_where_the_target_sits():
+    assert "private address" in ui.target_line(Target("x", "192.168.1.1")).plain
+    assert "public address" in ui.target_line(Target("x", "8.8.8.8")).plain
+
+
+# --- Audit --------------------------------------------------------------------
+
+def test_risk_score_weighs_severity_and_caps_at_100():
+    assert ui.risk_score([]) == 0
+    assert ui.risk_score([a_finding("info")]) == 0
+    assert ui.risk_score([a_finding("critical")]) == 40
+    assert ui.risk_score([a_finding("high"), a_finding("low")]) == 20
+    assert ui.risk_score([a_finding("critical")] * 5) == 100
+
+
+@pytest.mark.parametrize("score, level", [(0, "none"), (1, "low"), (14, "low"), (15, "medium"),
+                                          (40, "high"), (69, "high"), (70, "critical"),
+                                          (100, "critical")])
+def test_risk_levels(score, level):
+    assert ui.risk_level(score) == level
+
+
+def test_one_critical_finding_alone_reads_high():
+    assert ui.risk_level(ui.risk_score([a_finding("critical")])) == "high"
+
+
+def test_audit_headline_counts_by_severity_worst_first():
+    line = ui.audit_headline([a_finding("low"), a_finding("high"), a_finding("low")]).plain
+    assert line == "Audit: 3 findings (1 high, 2 low), risk 22/100 (medium)"
+
+
+def test_audit_headline_with_nothing_found():
+    assert ui.audit_headline([]).plain == "Audit: no findings, risk 0/100 (none)"
+
+
+def test_findings_table_carries_the_why_the_fix_and_the_references():
+    out = render(ui.findings_table([a_finding()]), 140)
+    for piece in ("HIGH", "443/tcp", "Weak TLS cipher negotiated", "tls-weak-cipher",
+                  "DES-CBC3-SHA", "Fix: Offer AES-GCM.", "T1557, CWE-327"):
+        assert piece in out
+
+
+def tls_result(**changes) -> PortResult:
+    tls = {"version": "TLSv1.2", "cipher": "ECDHE-RSA-AES128-GCM-SHA256", "bits": 128,
+           "subject": "[red]example.com[/red]", "issuer": "Example CA", "expires": "2030-01-01",
+           "days_left": 1200, "trusted": True, "trust_error": None, "verify_code": None,
+           "legacy": None} | changes
+    return PortResult(443, "open", "https", 1.0, tls=tls)
+
+
+def test_tls_table_shows_the_certificate_literally():
+    out = render(ui.tls_table([tls_result()]), 160)
+    assert "[red]example.com[/red]" in out and "trusted" in out and "1,200 days" in out
+
+
+def test_tls_table_flags_expiry_legacy_and_trust():
+    out = render(ui.tls_table([tls_result(days_left=-3, legacy="TLSv1", trusted=False,
+                                          trust_error="self-signed certificate")]), 180)
+    assert "expired" in out and "TLSv1.2, TLSv1" in out and "self-signed certificate" in out
+
+
+def test_audit_panel_holds_the_headline_tls_and_findings():
+    out = render(ui.audit_panel([tls_result()], [a_finding()]), 160)
+    assert out.index("Audit:") < out.index("CIPHER") < out.index("Weak TLS cipher")
+
+
+def test_rules_panel_lists_every_rule():
+    out = render(ui.rules_panel(RULES.values()), 160)
+    assert all(rule in out for rule in RULES)
+
+
+def test_changes_panel_with_no_changes():
+    assert render(ui.changes_panel([], [])).strip() == "Changes since the baseline: none"
+
+
+def test_changes_panel_lists_both_directions():
+    out = render(ui.changes_panel([PortResult(8080, "open", "[b]proxy[/b]")], [22],
+                                  "Changes between the scans"))
+    assert "Changes between the scans: 1 opened, 1 closed" in out
+    assert "+  8080/tcp" in out and "[b]proxy[/b]" in out and "-  22/tcp" in out
+
+
+# --- Ping ---------------------------------------------------------------------
 
 def pongs(*latencies):
     return [Pong(i, latency) for i, latency in enumerate(latencies)]
@@ -125,403 +237,139 @@ def dots(char: str) -> int:
     return ord(char) - 0x2800
 
 
-def test_scope_says_so_when_empty(palette):
-    assert ui.latency_scope([]).plain == "no samples yet"
+def test_ping_line_reads_like_ping():
+    assert ui.ping_line("8.8.8.8", Pong(3, 12.4, ttl=117)).plain == \
+        "reply from 8.8.8.8: seq=3 time=12 ms ttl=117"
+    assert ui.ping_line("8.8.8.8:443", Pong(4, None, error="refused")).plain == \
+        "no reply from 8.8.8.8:443: seq=4 (refused)"
 
 
-def test_scope_packs_two_replies_per_character(palette):
+def some_pings(n: int = 4) -> tuple[PingStats, list[Pong]]:
+    stats = PingStats()
+    history = [Pong(i + 1, None if i % 4 == 2 else 8.0 + i, ttl=56) for i in range(n)]
+    for pong in history:
+        stats.add(pong)
+    return stats, history
+
+
+def test_ping_summary_reports_counts_latency_and_ttl():
+    out = render(ui.ping_summary(a_target(), *some_pings()))
+    assert "--- 93.184.215.14 (scanme.example) ping statistics ---" in out
+    assert "4 sent, 3 received, 25% lost" in out
+    assert "min/avg/max 8.0/9.3/11.0 ms" in out and "ttl 56" in out
+
+
+def test_ping_summary_draws_the_trace_only_once_there_is_one():
+    assert "peak" not in render(ui.ping_summary(a_target(), *some_pings(4)))
+    assert "last 12 replies, peak 19 ms" in render(ui.ping_summary(a_target(), *some_pings(12)))
+
+
+def test_ping_summary_when_nothing_answered():
+    stats = PingStats()
+    stats.add(Pong(1, None))
+    out = render(ui.ping_summary(a_target(), stats, [Pong(1, None)]))
+    assert "1 sent, 0 received, 100% lost" in out and "min/avg/max" not in out
+
+
+def test_scope_says_so_when_empty():
+    assert ui.latency_scope([]).plain == "no replies yet"
+
+
+def test_scope_packs_two_replies_per_character():
     rows = scope_rows(pongs(1.0, 2.0, 3.0), height=4)
     assert len(rows) == 4 and {len(row) for row in rows} == {2}
 
 
-def test_scope_respects_its_width_budget(palette):
+def test_scope_respects_its_width_budget():
     rows = scope_rows(pongs(*[float(i) for i in range(500)]), width=30, height=3)
     assert {len(row) for row in rows} == {30}
 
 
-def test_scope_height_tracks_latency(palette):
-    """Colour may wander, but a high dot must always mean a slow reply."""
+def test_scope_height_tracks_latency():
     rows = scope_rows(pongs(1.0, 1.0, 100.0, 100.0), height=4)
     assert dots(rows[-1][0]) and not dots(rows[0][0])       # fast: bottom row only
     assert dots(rows[0][1])                                  # slow: reaches the top
 
 
-def test_scope_joins_a_spike_with_a_stroke(palette):
+def test_scope_joins_a_spike_with_a_stroke():
     rows = scope_rows(pongs(1.0, 100.0), height=4)
-    assert all(dots(row[0]) for row in rows)                 # every row between is lit
+    assert all(dots(row[0]) for row in rows)
 
 
-def test_scope_marks_lost_replies(palette):
+def test_scope_marks_lost_replies():
     rows = scope_rows([Pong(0, 5.0), Pong(1, None), Pong(2, 5.0), Pong(3, 5.0)], height=3)
     assert rows[-1][0] == "×" and rows[-1][1] != "×"
 
 
-def test_scope_handles_all_zero_and_all_lost(palette):
+def test_scope_handles_all_zero_and_all_lost():
     assert len(scope_rows(pongs(0.0, 0.0, 0.0))) == 4
     assert scope_rows([Pong(0, None), Pong(1, None)], height=2)[-1] == "×"
 
 
-def test_scope_respects_an_explicit_ceiling(palette):
+def test_scope_respects_an_explicit_ceiling():
     rows = scope_rows(pongs(5.0, 5.0), height=2, ceiling=1000.0)
     assert not dots(rows[0][0])
 
 
-def test_scope_colours_hold_still_on_a_still_palette():
-    theme.set_palette("red")
-    history = pongs(3.0, 9.0, 4.0, 11.0)
-    assert ([s.style for s in ui.latency_scope(history).spans]
-            == [s.style for s in ui.latency_scope(history).spans])
+def test_scope_leaves_headroom_over_a_steady_line():
+    rows = scope_rows(pongs(*[20.0] * 10), height=4)
+    assert not dots(rows[0][0]) or dots(rows[0][0]) & 0x09 == 0   # not pinned to the top dot
 
 
-# --- coverage_strip -----------------------------------------------------------
+# --- Hosts --------------------------------------------------------------------
 
-@pytest.mark.parametrize("width", [10, 24, 56, 90])
-def test_coverage_strip_is_exactly_its_width_plus_the_tally(palette, width):
-    text = ui.coverage_strip(5, 10, 2, width).plain
-    assert text.startswith("█" * 1) or text.startswith("░") or True
-    assert len(text) == width + len("  2 open")
-
-
-def test_coverage_strip_clamps_absurd_widths(palette):
-    assert len(ui.coverage_strip(1, 2, 0, 1).plain) == 10 + len("  0 open")
-
-
-def test_coverage_strip_fill_tracks_progress(palette):
-    early = ui.coverage_strip(1, 100, 0, 50).plain.count("█")
-    late = ui.coverage_strip(90, 100, 0, 50).plain.count("█")
-    assert early < late
-
-
-def test_coverage_strip_is_empty_at_the_start(palette):
-    assert ui.coverage_strip(0, 100, 0, 40).plain.count("█") == 0
-
-
-def test_coverage_strip_is_full_at_the_end(palette):
-    assert ui.coverage_strip(100, 100, 3, 40).plain.count("█") == 40
-
-
-def test_coverage_strip_survives_a_zero_total(palette):
-    """A scan of an empty port list must not divide by zero."""
-    assert "0 open" in ui.coverage_strip(0, 0, 0, 20).plain
-
-
-def test_coverage_strip_reports_the_open_count(palette):
-    assert "7 open" in ui.coverage_strip(3, 10, 7, 30).plain
-
-
-# --- port_table ---------------------------------------------------------------
-
-def test_port_table_lists_every_port_and_service(palette):
-    out = render(ui.port_table(some_ports()))
-    for expected in ("22", "ssh", "80", "http", "443", "https", "OpenSSH_9.6"):
-        assert expected in out
-
-
-def test_port_table_sorts_by_port(palette):
-    out = render(ui.port_table(list(reversed(some_ports()))))
-    assert out.index("22") < out.index("443")
-
-
-def test_port_table_shows_a_placeholder_when_nothing_is_open(palette):
-    """The placeholder lives in SERVICE; PORT and STATE are too narrow."""
-    assert "waiting" in render(ui.port_table([]))
-
-
-def test_port_table_truncates_and_says_how_many_it_hid(palette):
-    many = [PortResult(port=1000 + i, state="open", service="x") for i in range(30)]
-    assert "+25 more" in render(ui.port_table(many, limit=5))
-
-
-def test_port_table_can_drop_the_banner_column(palette):
-    assert "BANNER" not in render(ui.port_table(some_ports(), show_banner=False))
-
-
-def test_port_table_renders_a_missing_latency(palette):
-    result = [PortResult(port=8080, state="open", service="http-alt")]
-    assert "8080" in render(ui.port_table(result))
-
-
-# --- counters -----------------------------------------------------------------
-
-def test_counters_show_every_tile(palette):
-    out = render(ui.counters(3, 900, 12, 4.0, 915), width=120)
-    for label in ("OPEN", "CLOSED", "FILTERED", "PORTS/SEC", "ELAPSED"):
-        assert label in out
-
-
-def test_counters_survive_zero_elapsed_time(palette):
-    assert "PORTS/SEC" in render(ui.counters(0, 0, 0, 0.0, 0), width=120)
-
-
-# --- ScanView -----------------------------------------------------------------
-
-def test_scan_view_tallies_results_by_state():
-    view = ui.ScanView(target=a_target(), total=4)
-    for result in (*some_ports(),
-                   PortResult(port=1, state="closed", service="tcpmux"),
-                   PortResult(port=2, state="filtered", service="compressnet")):
-        view.record(result)
-    assert len(view.open_ports) == 3
-    assert view.closed == 1
-    assert view.filtered == 1
-    assert view.done == 5
-
-
-def test_scan_view_renders_the_whole_dashboard(palette):
-    view = ui.ScanView(target=a_target(), total=100)
-    for result in some_ports():
-        view.record(result)
-    progress = ui.make_progress()
-    progress.add_task("sweeping ports", total=100)
-    out = render(view.render(progress, 100), width=100)
-    assert "203.0.113.7" in out
-    assert "OPEN PORTS" in out
-    assert "ssh" in out
-
-
-def test_scan_view_advances_its_sweep_phase_each_frame(palette):
-    view = ui.ScanView(target=a_target(), total=10)
-    progress = ui.make_progress()
-    progress.add_task("x", total=10)
-    view.render(progress, 100)
-    first = view.phase
-    view.render(progress, 100)
-    assert view.phase == first + 1
-
-
-@pytest.mark.parametrize("width", [40, 70, 100, 160])
-def test_scan_view_renders_at_any_width(width):
-    theme.set_palette("oil")
-    view = ui.ScanView(target=a_target(), total=10)
-    view.record(some_ports()[0])
-    progress = ui.make_progress()
-    progress.add_task("x", total=10)
-    assert render(view.render(progress, width), width=width) != ""
-
-
-def test_scan_view_elapsed_is_positive(palette):
-    assert ui.ScanView(target=a_target(), total=1).elapsed >= 0.0
-
-
-# --- ping_panel ---------------------------------------------------------------
-
-def test_ping_panel_shows_replies_losses_and_stats(palette):
-    stats, history = some_pings()
-    out = render(ui.ping_panel(a_target(), stats, history, 100))
-    assert "REPLIES" in out
-    assert "LOST" in out
-    assert "STATISTICS" in out
-    assert "203.0.113.7" in out
-
-
-def test_ping_panel_handles_a_fresh_run_with_no_samples(palette):
-    out = render(ui.ping_panel(a_target(), PingStats(), [], 100))
-    assert "no samples yet" in out
-
-
-def test_ping_panel_shows_only_the_last_twelve_replies(palette):
-    stats = PingStats()
-    history = [Pong(seq=i, latency_ms=float(i), ttl=64) for i in range(1, 31)]
-    for pong in history:
-        stats.add(pong)
-    out = render(ui.ping_panel(a_target(), stats, history, 100))
-    assert out.count("✔ REPLY") == 12
-    assert "30" in out          # the newest reply is on screen
-
-
-def test_ping_panel_handles_total_loss(palette):
-    stats = PingStats()
-    history = [Pong(seq=i, latency_ms=None, error="timed out") for i in (1, 2)]
-    for pong in history:
-        stats.add(pong)
-    out = render(ui.ping_panel(a_target(), stats, history, 100))
-    assert "100%" in out
-
-
-# --- Summaries ----------------------------------------------------------------
-
-def test_scan_summary_reports_the_count_and_the_ports(palette):
-    view = ui.ScanView(target=a_target(), total=100)
-    for result in some_ports():
-        view.record(result)
-    out = render(ui.scan_summary(a_target(), view))
-    assert "3 OPEN PORTS FOUND" in out.replace("\n", " ")
-    assert "ssh" in out
-
-
-def test_scan_summary_uses_the_singular_for_one_port(palette):
-    view = ui.ScanView(target=a_target(), total=100)
-    view.record(some_ports()[0])
-    assert "1 OPEN PORT FOUND" in render(ui.scan_summary(a_target(), view)).replace(
-        "\n", " ")
-
-
-def test_scan_summary_says_nothing_found_when_nothing_is(palette):
-    view = ui.ScanView(target=a_target(), total=100)
-    assert "NO OPEN PORTS" in render(ui.scan_summary(a_target(), view))
-
-
-def test_ping_summary_reports_up_and_down(palette):
-    stats, history = some_pings()
-    assert "HOST IS UP" in render(ui.ping_summary(a_target(), stats, history)).replace(
-        "\n", " ")
-    assert "HOST DID NOT ANSWER" in render(
-        ui.ping_summary(a_target(), PingStats(), []))
-
-
-def test_notice_prefixes_with_a_marker(palette):
-    console = make_console()
-    ui.notice(console, "interrupted")
-    assert "▸ interrupted" in console.export_text()
-
-
-# --- Hostile banners ----------------------------------------------------------
-
-@pytest.mark.parametrize("banner", [
-    "220 [/oops] closing a tag nobody opened",
-    "[bold red]styled by the far end[/bold red]",
-    "[link=http://evil.example]click[/link]",
-    "ftp [/]",
-])
-def test_a_banner_is_shown_literally_and_cannot_crash_the_table(banner):
-    console = Console(file=io.StringIO(), width=140, record=True, theme=theme.THEME)
-    console.print(ui.port_table([PortResult(21, "open", "ftp", 1.0, banner)]))
-    assert banner in console.export_text()
-
-
-# --- Host discovery -----------------------------------------------------------
-
-def sweep_host(ip: str, latency: float = 2.0, name: str | None = None):
-    from redscan.net import Host
+def sweep_host(ip: str, latency: float = 2.0, name: str | None = None) -> Host:
     return Host(ip, Pong(0, latency, ttl=128), name)
 
 
-def test_hosts_table_sorts_by_address_not_text(palette):
-    out = render(ui.hosts_table([sweep_host("10.0.0.10"), sweep_host("10.0.0.9")]), 120)
-    assert out.index("10.0.0.9") < out.index("10.0.0.10")
-    assert "Windows" in out
+def test_hosts_table_sorts_by_address_not_text():
+    out = render(ui.hosts_table([sweep_host("10.0.0.10"), sweep_host("10.0.0.9")]))
+    assert out.index("10.0.0.9 ") < out.index("10.0.0.10")
 
 
-def test_hosts_table_says_how_many_it_left_out(palette):
-    hosts = [sweep_host(f"10.0.0.{i}") for i in range(1, 31)]
-    assert "+12 more" in render(ui.hosts_table(hosts), 120)
+def test_hosts_table_does_not_read_a_ptr_name_as_markup():
+    assert "[bold]pwn[/bold]" in render(ui.hosts_table([sweep_host("10.0.0.1",
+                                                                   name="[bold]pwn[/bold]")]))
 
 
-def test_hosts_table_does_not_read_a_ptr_name_as_markup(palette):
-    assert "[/x]" in render(ui.hosts_table([sweep_host("10.0.0.1", name="[/x]")]), 120)
+def test_discovery_view_caps_its_list():
+    hosts = [sweep_host(f"10.0.0.{i}") for i in range(1, ui.LIVE_ROWS + 4)]
+    out = render(ui.discovery_view("10.0.0.0/24", ui.make_progress(), hosts))
+    assert "and 3 more" in out
 
 
-def test_discovery_summary_counts(palette):
-    out = render(ui.discovery_summary("10.0.0.0/29", [sweep_host("10.0.0.3")], 6, 6), 120)
-    assert "1 HOST UP" in out
-    assert "6 of 6" in out
-    assert "DISCOVERY COMPLETE" in out
+def test_discovery_summary_counts():
+    out = render(ui.discovery_summary("10.0.0.0/30", [sweep_host("10.0.0.1")], 2, 2))
+    assert "Hosts on 10.0.0.0/30" in out and "2 addresses pinged: 1 up." in out
 
 
-def test_discovery_summary_when_nobody_answers(palette):
-    out = render(ui.discovery_summary("10.0.0.0/29", [], 3, 6), 120)
-    assert "NO HOSTS ANSWERED" in out
-    assert "DISCOVERY INTERRUPTED" in out
+def test_discovery_summary_when_nobody_answers():
+    out = render(ui.discovery_summary("10.0.0.0/30", [], 2, 2))
+    assert "none answered" in out and "ADDRESS" not in out
 
 
-# --- Radar ----------------------------------------------------------------------
-
-def radar_lines(hosts, sweep=1.0, radius=ui.RADAR_RADIUS):
-    return ui.radar_scope(hosts, sweep, radius).plain.split("\n")
-
-
-def test_radar_is_a_fixed_grid_whatever_it_shows(palette):
-    for hosts in ([], [sweep_host("10.0.0.3")], [sweep_host(f"10.0.0.{n}") for n in range(1, 60)]):
-        lines = radar_lines(hosts)
-        assert len(lines) == 2 * ui.RADAR_RADIUS + 1
-        assert {len(line) for line in lines} == {4 * ui.RADAR_RADIUS + 1}
+def test_discovery_summary_of_an_interrupted_sweep():
+    assert "Stopped after 1 of 2 addresses" in render(
+        ui.discovery_summary("10.0.0.0/30", [], 1, 2))
 
 
-def test_radar_puts_a_blip_and_a_label_on_every_host(palette):
-    hosts = [sweep_host("10.0.0.3"), sweep_host("10.0.0.130")]
-    plain = "\n".join(radar_lines(hosts, sweep=None))
-    assert plain.count("◉") == 2 and "3" in plain and "130" in plain
-    assert "◆" in plain                                      # this machine, in the middle
+# --- Messages -----------------------------------------------------------------
+
+def test_notice_prints_the_message():
+    console = make_console()
+    ui.notice(console, "interrupted")
+    assert console.export_text().strip() == "interrupted"
 
 
-def test_radar_stacks_hosts_that_land_on_one_spot(palette):
-    plain = "\n".join(radar_lines([sweep_host("10.0.0.7"), sweep_host("10.0.1.7")], None))
-    assert "✸" in plain and "×2" in plain and "◉" not in plain
+def test_a_quiet_console_still_reports_problems_on_stderr(capsys):
+    console = make_console(quiet=True)
+    ui.notice(console, "could not write x.json", "rs.bad")
+    ui.notice(console, "json written to x.json", "rs.good")
+    captured = capsys.readouterr()
+    assert "could not write x.json" in captured.err
+    assert "written" not in captured.err and captured.out == ""
 
 
-def test_radar_faster_hosts_sit_nearer_the_middle(palette):
-    def distance(latency):
-        host = ui.Host("10.0.0.64", Pong(0, latency, 64))             # bearing: straight down
-        lines = radar_lines([host, ui.Host("10.0.0.192", Pong(0, 200.0, 64))], None)
-        return next(row for row, line in enumerate(lines) if "◉" in line and "64" in line)
-    assert distance(0.5) < distance(150.0)
-
-
-def test_radar_beam_turns(palette):
-    assert radar_lines([], 0.0) != radar_lines([], 2.0)
-    assert not any(c in "".join(radar_lines([], None)) for c in "░▒▓")   # no beam, no wake
-
-
-def test_discovery_view_carries_the_radar(palette):
-    progress = ui.make_progress()
-    progress.add_task("pinging", total=8)
-    out = render(ui.discovery_view("10.0.0.0/29", progress, [sweep_host("10.0.0.3")]), 120)
-    assert "RADAR" in out and "LIVE HOSTS" in out and "◉" in out
-
-
-# --- Threat gauge ---------------------------------------------------------------
-
-def finding_of(severity: str):
-    from redscan.audit import Finding
-    return Finding("x", severity, 1, "t", "d", "f")
-
-
-def test_threat_score_weighs_severity_and_caps_at_100():
-    assert ui.threat_score([]) == 0
-    assert ui.threat_score([finding_of("info")] * 50) == 0
-    assert ui.threat_score([finding_of("critical")]) == 40
-    assert ui.threat_score([finding_of("critical")] * 9) == 100
-
-
-@pytest.mark.parametrize("score,label", [(0, "ALL QUIET"), (1, "GUARDED"), (15, "ELEVATED"),
-                                         (40, "HIGH"), (69, "HIGH"), (70, "SEVERE"), (100, "SEVERE")])
-def test_threat_levels(score, label):
-    assert ui.threat_level(score)[0] == label
-
-
-def test_threat_gauge_needle_sits_over_the_score(palette):
-    for score in (0, 37, 100):
-        needle, track, label = ui.threat_gauge(score).plain.split("\n")
-        assert len(needle) == len(track) == ui.GAUGE_WIDTH
-        assert needle.index("▼") == round(score / 100 * (ui.GAUGE_WIDTH - 1))
-        assert track.count("▰") == needle.index("▼") + 1
-        assert f"{score:>3}/100" in label
-
-
-def test_the_needle_overshoots_then_settles_on_the_score():
-    swing = ui.needle_swing(50)
-    assert max(swing) > 50 and swing[-1] == pytest.approx(50)
-    assert all(0 <= x <= 100 for x in ui.needle_swing(100))       # never off the dial
-
-
-def test_audit_panel_leads_with_the_gauge(palette):
-    out = render(ui.audit_panel([], [finding_of("high")]), 120)
-    assert "THREAT  18/100" in out and "ELEVATED" in out
-
-
-def test_radar_spreads_a_small_subnet_around_the_dial(palette):
-    hosts = [sweep_host(f"10.0.0.{n}", latency=1.0) for n in range(1, 7)]
-    spread = ui.radar_scope(hosts, None, subnet="10.0.0.0/29").plain
-    assert spread.count("◉") == 6                           # six blips, not one pile
-    assert "✸" in ui.radar_scope(hosts, None).plain          # by last octet alone, they pile up
-
-
-def test_radar_range_is_absolute_so_equal_hosts_are_not_all_on_the_rim(palette):
-    lines = radar_lines([sweep_host("10.0.0.64", latency=1.0)], None)
-    row = next(r for r, line in enumerate(lines) if "◉" in line)
-    assert row < len(lines) - 2                              # well inside, not on the edge
-
-
-def test_scope_leaves_headroom_over_a_steady_line(palette):
-    rows = scope_rows(pongs(4.0, 4.0, 4.0, 4.0), height=4)
-    assert not any(dots(char) & 0x09 for char in rows[0])    # the topmost dots stay dark
+def test_say_writes_a_plain_line(capsys):
+    ui.say("10.0.0.5:22")
+    assert capsys.readouterr().out == "10.0.0.5:22\n"

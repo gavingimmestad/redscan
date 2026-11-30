@@ -1,351 +1,206 @@
-<p align="center">
-  <img src="assets/redscan.png" alt="RedScan" width="128" height="128">
-</p>
+# RedScan
 
-<h1 align="center">RedScan</h1>
-
-<p align="center">
-  <strong>An unreasonably good looking port scanner and IP pinger for the terminal.</strong><br>
-  Live radar sweep, plasma-lit banner, banner grabbing, a braille latency oscilloscope —
-  in angry red, or in five palettes that will not sit still.<br>
-  And when a host goes offline, a warhead falls out of the sky.<br>
-  Then it audits what it found, mapped to MITRE ATT&CK and CWE.
-</p>
-
-<p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-1.7.0-E8102B?style=for-the-badge&labelColor=2B0509">
-  <img alt="python" src="https://img.shields.io/badge/python-3.10%2B-C81E3A?style=for-the-badge&labelColor=2B0509">
-  <img alt="platform" src="https://img.shields.io/badge/windows%20%7C%20linux%20%7C%20macos-FF3B2E?style=for-the-badge&labelColor=2B0509">
-  <img alt="license" src="https://img.shields.io/badge/license-MIT-8B0000?style=for-the-badge&labelColor=2B0509">
-</p>
-
-<p align="center">
-  <a href="https://github.com/gavingimmestad/redscan/releases/latest/download/redscan.exe"><strong>⬇ Download redscan.exe for Windows</strong></a>
-  &nbsp;·&nbsp; <a href="https://github.com/gavingimmestad/redscan/releases/latest">all releases</a>
-</p>
-
-<p align="center">
-  <img src="assets/screenshot.png" alt="RedScan sweeping all 65,535 ports with the live dashboard" width="760">
-</p>
-
-<p align="center">
-  <img src="assets/nuke.gif" alt="An ASCII warhead drops out of a cloud deck onto a host, then a shockwave and a mushroom cloud, ending on the word OFFLINE" width="760"><br>
-  <em>What the ping monitor does when a target stops answering. Every glyph is ASCII.</em>
-</p>
+A TCP port scanner and pinger for the terminal that also audits what it finds.
+Pure Python on top of [Rich](https://github.com/Textualize/rich). It uses no raw
+sockets, so it runs without admin rights on Windows, Linux and macOS.
 
 ```
-██████╗ ███████╗██████╗ ███████╗ ██████╗ █████╗ ███╗   ██╗
-██╔══██╗██╔════╝██╔══██╗██╔════╝██╔════╝██╔══██╗████╗  ██║
-██████╔╝█████╗  ██║  ██║███████╗██║     ███████║██╔██╗ ██║
-██╔══██╗██╔══╝  ██║  ██║╚════██║██║     ██╔══██║██║╚██╗██║
-██║  ██║███████╗██████╔╝███████║╚██████╗██║  ██║██║ ╚████║
-╚═╝  ╚═╝╚══════╝╚═════╝ ╚══════╝ ╚═════╝╚═╝  ╚═╝╚═╝  ╚═══╝
-         PORT SCANNER  ::  IP PINGER  ::  RECON
+$ redscan 192.168.1.20
+Scan report for 192.168.1.20 (nas.lan), private address
+
+PORT      STATE  SERVICE  LATENCY  BANNER
+22/tcp    open   ssh       0.9 ms  SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.5
+80/tcp    open   http      1.2 ms  HTTP/1.1 200 OK
+445/tcp   open   smb       0.8 ms
+6379/tcp  open   redis     0.7 ms
+
+88 ports in 1.43s: 4 open, 84 closed, 0 filtered.
+
+Audit: 4 findings (1 medium, 2 low, 1 info), risk 11/100 (low)
+
+MEDIUM  6379/tcp  Data service that often runs without authentication  unauthenticated-datastore
+                  Redis, MongoDB, Elasticsearch, Memcached and their kin are routinely
+                  deployed with no login at all.
+                  Fix: Bind to a private interface, then turn on authentication and TLS.
+                  T1190, CWE-306
+...
 ```
 
----
-
-## Why
-
-Because `nmap` output is grey, and a tool you look at for ten minutes at a time
-should be worth looking at. RedScan does the same honest work — TCP connect
-scanning, ICMP latency, service fingerprints — behind a dashboard that updates
-live in a single shade of angry red. Or, if you would rather it did not, in a
-palette whose hues rotate while you watch.
-
-## Features
-
-| | |
-|---|---|
-| **Live scan dashboard** | Radar sweep header, ember-gradient progress bar, a coverage strip that fills as the port list burns down, and open ports that appear the instant they answer |
-| **88 curated ports** | The ports that actually tell you something, named — `ssh`, `smb`, `redis`, `mongodb`, `plex`, `rabbitmq-ui` and friends |
-| **Full 65,535 sweep** | 400 concurrent socket workers by default, thousands of ports per second on a LAN |
-| **Banner grabbing** | Service fingerprints pulled straight off the socket, with a real `HEAD` request on HTTP-ish ports. Services that introduce themselves (SSH, FTP, SMTP, POP3, IMAP, VNC) are named by what they say, so SSH on 2222 shows as `ssh` |
-| **Security audit** | A threat needle swings up its gauge, overshoots and settles on a 0-100 score. Every open port is checked against 35 rules; each finding carries a severity, a MITRE ATT&CK technique, a CWE and a fix. Severity depends on scope: SMB on a LAN is `low`, SMB on the internet is `critical` |
-| **TLS inspection** | Protocol and cipher, certificate subject, issuer and expiry, chain trust, hostname match, and whether the server still accepts TLS 1.0/1.1. SMTP, IMAP, POP3 and FTP are asked to upgrade with STARTTLS and judged the same way |
-| **HTTP header audit** | Cookies without `Secure` or `HttpOnly`, missing HSTS, CSP, `X-Content-Type-Options` and clickjacking protection, cleartext HTTP with no redirect, version-leaking `Server` headers |
-| **CI gate** | `--fail-on high` exits 1 when a finding is that severe; `--sarif` writes SARIF 2.1.0 for code-scanning dashboards, and `--junit` a JUnit XML report that Jenkins, GitLab and Azure DevOps show as test results |
-| **Ping monitor** | Live ICMP latency with per-reply heat bars, a braille oscilloscope trace (two replies per character, four levels per row, spikes drawn as strokes, lost replies as red crosses), loss, jitter and a TTL-based OS guess |
-| **Host discovery** | Give it a subnet instead of a host and it pings every address in it at once, on a live radar scope: a beam turns, and every host that answers lands as a blip at its own bearing, nearer the middle the faster it replied. Then it lists who answered with reverse DNS and an OS guess. Up to a /20 per sweep |
-| **TCP ping** | Latency to a single port, for the many networks where ICMP is dropped on the floor |
-| **No admin needed** | No raw sockets anywhere — ICMP goes through the system `ping`, everything else is a plain TCP connect |
-| **Baselines** | `--baseline` compares a scan with an earlier `--json` export and shows every port that has opened or closed since |
-| **Exports** | `--json` and `--csv` for when the pretty version has to become a ticket, `--markdown` for the ticket itself, and `--html` for a self-contained report page in the same palette as the terminal |
-| **Interactive menu** | Double-click the `.exe` and it asks what you want instead of printing usage and vanishing |
-| **Offline alarm** | When a host that was answering stops, a warhead drops out of the clouds: one white-out, a shockwave that flattens the skyline, a mushroom cloud, fallout. Computed fresh in pure ASCII, scaled to your terminal and painted in your palette |
-| **Six palettes** | Red by default. `--trip` picks one of five psychedelic ones, where the banner is lit by a moving plasma field, the radar grows three comet heads, borders breathe and every hue rotates in real time |
+- Scans the 88 ports worth checking by default, or any list, range, group, or all 65,535.
+- Grabs banners and names services by what they say, so SSH on 2222 shows up as `ssh`.
+- Audits every open port against 35 rules. It checks TLS certificates, protocol versions
+  and ciphers, STARTTLS on mail and FTP, HTTP security headers and cookies, and banners
+  from releases with known backdoors or bugs. Each finding has a severity, a fix, and
+  MITRE ATT&CK and CWE ids.
+- Pings over ICMP or TCP, with loss, jitter, a latency chart and a TTL-based OS guess.
+- Finds the live hosts on a subnet.
+- Compares a scan with an earlier one, or two saved scans with each other.
+- Writes JSON, CSV, Markdown, HTML, SARIF and JUnit, and sets exit codes for CI.
 
 ## Install
 
-### Grab the executable
+Windows: download `redscan.exe` from the
+[latest release](https://github.com/gavingimmestad/redscan/releases/latest). It is one
+self-contained file. Double-click it for a menu, or run it from a terminal. It is not
+code-signed, so SmartScreen may ask first (*More info*, then *Run anyway*).
 
-Download [`redscan.exe`](https://github.com/gavingimmestad/redscan/releases/latest/download/redscan.exe)
-from the [latest release](https://github.com/gavingimmestad/redscan/releases/latest)
-and run it. It is a single self-contained file: no Python, no dependencies,
-nothing to install.
-
-- **Double-click it** for the interactive menu.
-- **Or run it from a terminal** in the download folder:
-  `.\redscan.exe 192.168.1.1` (every command under [Usage](#usage) works the same way).
-
-The exe is not code-signed, so the first launch may show a Windows SmartScreen
-prompt: choose *More info* → *Run anyway*.
-
-### Run from source
+From source, with Python 3.10 or newer:
 
 ```bash
 git clone https://github.com/gavingimmestad/redscan.git
 cd redscan
 pip install -r requirements.txt
-python -m redscan
+python -m redscan --help
 ```
 
 ## Usage
 
-The examples call it `redscan`; with the downloaded exe that is `.\redscan.exe`,
-and from source it is `python -m redscan`.
-
 ```bash
-redscan                             # interactive menu
-redscan 192.168.1.1                 # scan the 88 curated ports
-redscan example.com -p 1-1024       # scan a range
-redscan 10.0.0.5 -p full            # all 65,535 ports
-redscan 10.0.0.5 -p web,mail        # groups: web, mail, db, remote, files
-redscan 10.0.0.5 -p full -x 9100,515   # everything but the printers
-redscan 10.0.0.5 -p 1-1024 --rate 50  # gently: fifty ports a second
-redscan 8.8.8.8 --ping-only -c 0    # continuous ping monitor, Ctrl+C to stop
-redscan 8.8.8.8 --ping-only -c 60 --csv pings.csv   # a minute of latency, kept
-redscan router.lan -P -p top        # ping first, then scan
-redscan 10.0.0.5 --tcp-ping 443     # latency to one port, no ICMP
-redscan 192.168.1.0/24              # find the hosts on a subnet
-redscan 192.168.1.0/24 --csv hosts.csv   # ...and keep the list
-redscan scanme.nmap.org --json out.json --csv ports.csv
-redscan 10.0.0.5 --baseline out.json  # what opened and closed since then
-redscan --diff monday.json friday.json # the same, between two saved scans, no network
-redscan 10.0.0.5 --html report.html   # the results as a page you can send someone
-redscan 10.0.0.5 --markdown report.md   # ...or as Markdown, ready for a ticket
-redscan --net-info                  # this machine's addresses
-redscan --trip 192.168.1.1          # same scan, considerably less red
-redscan --nuke                      # preview what happens when a target goes offline
-redscan --palette vapor             # pick a specific palette
-redscan --list-palettes             # see them all first
+redscan                               # interactive menu
+redscan 192.168.1.1                   # the 88 common ports
+redscan example.com -p 1-1024         # a range
+redscan 10.0.0.5 -p full              # all 65,535 ports
+redscan 10.0.0.5 -p web,mail          # groups: web, mail, db, remote, files
+redscan 10.0.0.5 -p full -x 9100,515  # everything except the printer ports
+redscan 10.0.0.5 -p 1-1024 --rate 50  # at most 50 new connections a second
+redscan 10.0.0.5 -q                   # just host:port lines, for scripts
+
+redscan 8.8.8.8 --ping-only -c 0      # ping until Ctrl+C
+redscan 10.0.0.5 --tcp-ping 443       # latency to one port, for when ICMP is dropped
+redscan router.lan -P                 # ping first, then scan
+redscan 192.168.1.0/24                # find the hosts on a subnet
+
+redscan 10.0.0.5 --json scan.json     # save a scan
+redscan 10.0.0.5 --baseline scan.json # what opened and closed since then
+redscan --diff old.json new.json      # compare two saved scans, no network
+redscan 10.0.0.5 --html report.html   # a report page to send someone
 redscan 10.0.0.5 --fail-on high --sarif findings.sarif   # gate a pipeline
-redscan 10.0.0.5 --fail-on high --junit audit.xml        # ...and show it as test results
-redscan 10.0.0.5 --ignore exposed-ssh,tls-self-signed    # leave out accepted risks
-redscan --list-rules                # every audit rule, with its id
+redscan --list-rules                  # every audit rule and its id
 ```
+
+Port states:
+
+| State | Meaning |
+|---|---|
+| `open` | The TCP handshake completed |
+| `closed` | The host refused the connection: it is up, nothing listens on that port |
+| `filtered` | No answer before the timeout, usually a firewall dropping the packet |
 
 ### Finding hosts
 
-Give a subnet in CIDR form and RedScan sweeps it instead of scanning ports:
-every address is pinged, 64 at a time, and the ones that answer are listed with
-their reverse DNS name and a TTL-based OS guess. While it runs, a radar scope
-turns beside the list: each host is a blip whose bearing is its last octet and
-whose range is its round-trip time, so the closest machines crowd the middle and
-the slow ones sit out on the rim. Host bits are fine
-(`192.168.1.77/24` sweeps `192.168.1.0/24`), and a sweep stops at 4,096 addresses
-so a mistyped `/8` cannot start sixteen million pings. Menu entry `9` offers this
-machine's own /24. Hosts that drop ICMP, which includes Windows on a public
-network profile, will not show up.
+Give a subnet in CIDR form and RedScan pings every address in it, 64 at a time, then
+lists the hosts that answered with their reverse DNS name and an OS guess from the TTL.
+Host bits are fine (`192.168.1.77/24` sweeps `192.168.1.0/24`). A sweep stops at 4,096
+addresses (a /20), so a mistyped `/8` cannot start sixteen million pings. Hosts that drop
+ICMP won't show up, and that includes Windows machines on a public network profile.
 
-`--json` and `--csv` work here too, writing one row per host that answered.
+### Ping
 
-### When a target goes offline
+Replies print one per line, as with the system `ping`, followed by loss, min/avg/max
+latency, jitter, the TTL, and a braille chart of latency over time once there are ten
+or more replies. If a host that was answering misses three pings in a row, RedScan logs
+that it went offline, and logs again when it comes back. One lost packet does not count,
+and neither does a host that never answered, which is more often a firewall than an outage.
 
-The ping monitor drops a warhead on any target that goes dark, and logs a line
-saying when, and another when it comes back. It tries not to cry wolf:
+`--nuke` adds an ASCII detonation over the terminal when that happens. `redscan --nuke`
+on its own previews it without touching the network.
 
-- It takes **three unanswered pings in a row**. One lost packet is weather.
-- The target must have **answered at least once**. A host that never replied has
-  not gone anywhere; more often than not that is a firewall eating ICMP.
-- Each outage gets **one detonation**, and the alarm re-arms when the host returns.
+### Baselines and diffs
 
-It plays on the alternate screen, so your scrollback is untouched and the dashboard
-comes straight back, and the flash fades out once rather than strobing. `--no-anim`
-keeps the log lines and skips the show, as does piping the output somewhere. To see
-it without taking anything down, run `redscan --nuke`, with `--trip` if you want it
-in colours no explosion has ever been.
-
-### Watching for change
-
-Save a scan with `--json`, and later runs with `--baseline` say what moved:
-ports that are newly open, and ports that were open and no longer are. Only
-ports scanned both times count, so a baseline of a full sweep compared against
-a top-ports scan will not report thousands of ports as closed. A scan cut short
-is not compared at all. With `--json` as well, the new export records the
-changes under `changes_since_baseline`. The baseline file is read before the
-scan starts, so a wrong path fails in a second rather than after a full sweep.
-
-Add `--fail-on-change` and the exit code says it too, which turns a scheduled
-scan into an alarm:
+Save a scan with `--json`, and later runs with `--baseline` report the ports that are
+newly open and the ones that were open and no longer are. Only ports scanned both times
+count, so a full-sweep baseline compared with a top-ports scan won't report thousands of
+closed ports. A scan cut short is not compared. With `--json` as well, the changes are
+recorded under `changes_since_baseline`. `--fail-on-change` exits 1 if anything moved:
 
 ```bash
 redscan 10.0.0.5 -p full --baseline known-good.json --fail-on-change || notify-me
 ```
 
-`--diff OLD NEW` does the same between two exports you already have, without
-sending a packet, and compares their findings too: what is new and what has been
-fixed. With `--fail-on`, only *new* findings count, so a pipeline can live with a
-known `exposed-ssh` and still fail the day Redis turns up. Exports record how many
-ports were scanned but not which, so compare scans of the same port list; RedScan
-warns when the counts differ, when either scan was cut short, and when the two
-files are about different hosts. The files are treated as untrusted: names and
-details from them are shown as plain text.
-
-```bash
-redscan --diff last-week.json today.json --fail-on high   # only new trouble fails
-```
-
-### Palettes
-
-```
-  acid *  ██████████████████████  purple into magenta into molten yellow
-kaleido *  ██████████████████████  the full spectrum, spinning hard
-    oil *  ██████████████████████  iridescent oil slick on wet asphalt
-      red  ██████████████████████  the original: ash, blood, crimson, ember, flare
-  ultra *  ██████████████████████  blacklight: UV violet and electric mint
-  vapor *  ██████████████████████  vaporwave: indigo, hot pink, pool-water cyan
-```
-
-`*` marks the palettes that move. Their hues rotate continuously, so the same
-colour asked for a second apart comes back different — which is what drives the
-plasma-lit logo, the scrolling gradients, the breathing borders and the
-rippling coverage strip. `red` is still the default and still perfectly still.
-
-Press `8` in the interactive menu to repaint mid-session, or answer `random`
-there to be surprised. Nothing about the *data* changes with the palette: glyph
-heights, counts and progress mean exactly the same thing in every one of them.
+`--diff OLD NEW` compares two exports you already have, ports and findings both, without
+sending a packet. With `--fail-on`, only findings that are new in `NEW` count, so a
+pipeline can accept a known `exposed-ssh` and still fail the day Redis turns up. Export
+files are treated as untrusted input.
 
 ### Options
 
 | Flag | Meaning |
 |---|---|
-| `-p, --ports` | `22,80,443`, `1-1024`, a group (`top`, `full`, `web`, `mail`, `db`, `remote`, `files`), or any mix |
-| `-x, --exclude` | Ports to leave out, same syntax as `--ports` |
-| `-P, --ping` | Ping the target before scanning |
+| `-p, --ports` | `22,80,443`, `1-1024`, a group (`top`, `full`, `web`, `mail`, `db`, `remote`, `files`), or a mix |
+| `-x, --exclude` | Ports to leave out, same syntax |
+| `-P, --ping` | Ping before scanning |
 | `--ping-only` | Ping and skip the scan |
-| `-c, --count` | Ping count, `0` for continuous (default `4`) |
+| `-c, --count` | Pings to send, `0` for no limit (default `4`) |
 | `-i, --interval` | Seconds between pings (default `1.0`) |
-| `--tcp-ping PORT` | Measure latency to a TCP port instead of ICMP |
-| `-w, --workers` | Concurrent socket workers (default `400`) |
-| `-t, --timeout` | Per-port connect timeout in seconds (default `0.6`) |
-| `--rate N` | At most N new connections per second, for links or IDSes that object to bursts (default: no limit) |
+| `--tcp-ping PORT` | Ping a TCP port instead of using ICMP |
+| `-w, --workers` | Concurrent connections (default `400`) |
+| `-t, --timeout` | Connect timeout per port, in seconds (default `0.6`) |
+| `--rate N` | At most N new connections a second (default: no limit) |
 | `--timeout-ms` | Ping timeout in milliseconds (default `1200`) |
-| `--no-banner` | Skip banner grabbing (faster, quieter) |
-| `--no-anim` | Skip the startup and detonation animations |
-| `--nuke` | Preview the offline alarm and exit; touches no network |
-| `--palette NAME` | `red`, `acid`, `vapor`, `oil`, `ultra` or `kaleido` |
-| `--trip` | Pick a random psychedelic palette |
-| `--list-palettes` | Show every palette and exit |
-| `--no-audit` | Skip the security audit (no TLS/HTTP probing of open ports) |
-| `--fail-on SEVERITY` | Exit `1` if any finding is `critical`, `high`, `medium`, `low` or `info` or worse |
-| `--ignore RULES` | Audit rules to leave out everywhere: panel, exports, SARIF and `--fail-on`. What was ignored is still named in one line |
-| `--list-rules` | Show every audit rule, its id and its severities, and exit |
-| `--json`, `--csv` | Write results to disk (JSON includes TLS details and findings). With `--ping-only`, every reply and the run's statistics; with a subnet, the hosts that answered |
+| `--no-banner` | Don't grab banners |
+| `--no-audit` | Don't audit the open ports |
+| `--ignore RULES` | Audit rules to leave out of the output, the exports and `--fail-on` |
+| `--list-rules` | List the audit rules and exit |
+| `--fail-on SEVERITY` | Exit 1 if a finding is at least `critical`, `high`, `medium`, `low` or `info` |
+| `--json`, `--csv` | Write the results. With `--ping-only`, every reply; with a subnet, the live hosts |
 | `--sarif` | Write findings as SARIF 2.1.0 |
-| `--junit` | Write the audit as JUnit XML: every open port is a test case, and findings at `--fail-on` or worse (all of them without it) are failures. A scan cut short is an error, never a pass |
-| `--html` | Write the scan, audit and baseline changes as one self-contained web page |
-| `--markdown` | Write the same as Markdown, with everything the target sent kept inside code spans |
-| `--baseline FILE` | Compare with an earlier `--json` export; the changes go into the new JSON too |
-| `--fail-on-change` | With `--baseline` or `--diff`, exit `1` if any port opened or closed |
-| `--diff OLD NEW` | Compare two `--json` exports, ports and findings, without scanning. `--fail-on` then fails only on new findings |
-| `--net-info` | Show local addresses and exit |
+| `--junit` | Write the audit as JUnit XML: one test case per open port, failures at `--fail-on` or worse |
+| `--html` | Write a self-contained report page |
+| `--markdown` | Write the report as Markdown, with everything the target sent inside code spans |
+| `--baseline FILE` | Compare with an earlier `--json` export |
+| `--fail-on-change` | With `--baseline` or `--diff`, exit 1 if any port opened or closed |
+| `--diff OLD NEW` | Compare two `--json` exports without scanning |
+| `-q, --quiet` | Print results only: `host:port` per open port, an address per live host, one summary line for pings. Errors still go to stderr |
+| `--color WHEN` | `auto` (default, honours `NO_COLOR`), `always` or `never` |
+| `--nuke` | Play the detonation when a pinged host goes offline; on its own, preview it |
+| `--net-info` | Show this machine's addresses and exit |
 
-### Reading the results
+Exit codes: `0` success, `1` a `--fail-on` or `--fail-on-change` gate tripped or an
+export failed, `2` bad input (unresolvable host, bad port list, unreadable baseline),
+`130` interrupted.
 
-| State | Meaning |
-|---|---|
-| `OPEN` | The TCP handshake completed |
-| `closed` | The host actively refused — something is listening on that address, just not on that port |
-| `filtered` | Silence until timeout, which usually means a firewall dropped the packet |
+## The audit
 
-## Security audit
+After a scan, RedScan looks more closely at what answered:
 
-<p align="center">
-  <img src="assets/audit.png" alt="RedScan audit of a deliberately misconfigured lab host" width="760">
-</p>
-
-<p align="center"><em>A deliberately misconfigured lab host on 127.0.0.1.</em></p>
-
-After the scan, RedScan inspects what answered and rules on it, then sums it up as a
-**threat score** from 0 to 100: each critical finding weighs 40, high 18, medium 7,
-low 2 and info nothing, so one critical alone reads `HIGH`. The levels are
-`ALL QUIET`, `GUARDED`, `ELEVATED`, `HIGH` and `SEVERE`. In a terminal the needle
-swings up to it first (`--no-anim` skips that), and the score goes into the `--json`
-export under `threat` and at the top of the `--markdown` findings.
-
-
-- **Exposure rules** flag services that should not be reachable - Telnet, SMB, RDP,
-  databases, unauthenticated data stores, the Docker API and more.
-- **TLS** is checked with a verifying handshake against this machine's trust store,
-  then a second one capped at TLS 1.1 to catch deprecated protocols. A handshake that
-  settles on RC4, DES, 3DES, a NULL, EXPORT or anonymous suite, or keys under 128 bits, is flagged.
-- **STARTTLS** is asked of SMTP, submission, IMAP, POP3 and FTP services, on any port
-  their banner gave them away on. A service that says no is flagged; one that never
+- **Exposure rules** go by the service that normally lives on a port: Telnet, SMB, RDP,
+  databases, data stores that often run without a login, the Docker API and so on. They
+  report exposure, not a confirmed vulnerability. Severity depends on where the target
+  is: SMB on a LAN is `low`, SMB on the internet is `critical`.
+- **TLS** is checked with a verifying handshake against this machine's trust store, then
+  again capped at TLS 1.1 to catch deprecated protocols. RC4, DES, 3DES, NULL, EXPORT and
+  anonymous suites, and keys under 128 bits, are flagged.
+- **STARTTLS** is requested from SMTP, submission, IMAP, POP3 and FTP services, on any
+  port their banner showed up on. A service that says no is flagged. One that never
   answers is not, since silence proves nothing.
-- **HTTP** gets one `HEAD /` and its response headers are judged, cookies included:
-  a cookie with no `HttpOnly`, or with no `Secure` on an HTTPS service, is flagged by name.
-- **Banners** are read for what they admit to: SSH protocol 1, OpenSSH releases hit
-  by regreSSHion (CVE-2024-6387), and the backdoored vsftpd 2.3.4 and ProFTPD 1.3.3c.
-  These cost nothing extra, since the banner was grabbed during the scan, and run on
-  any port, so SSH on 2222 is judged the same as SSH on 22.
+- **HTTP** gets one request, and the response headers and cookies are checked: missing
+  HSTS, CSP, `X-Content-Type-Options` and frame protection, cleartext with no redirect,
+  `Server` headers that give away a version, cookies without `Secure` or `HttpOnly`.
+- **Banners** are checked for SSH protocol 1, OpenSSH releases affected by regreSSHion
+  (CVE-2024-6387), and the backdoored vsftpd 2.3.4 and ProFTPD 1.3.3c. Version rules
+  can't see distribution backports, so treat a hit as a reason to check the package.
 
-It only talks to ports where TLS, HTTP or STARTTLS is expected (web ports, implicit-TLS
-ports, mail and FTP services, anything that already answered in HTTP), so it never sends a handshake to something
-like a raw print server. Port rules go by the service that normally lives on a port:
-they report exposure, not confirmed vulnerabilities. Version rules
-cannot see distribution backports, so treat them as a reason to check the package.
+The audit only talks to ports where TLS, HTTP or STARTTLS is expected, so it never sends
+a handshake to something like a raw print server. The findings add up to a risk score
+from 0 to 100 (critical 40, high 18, medium 7, low 2, info 0), shown with the audit and
+saved in `--json` under `risk`.
 
-## Build the executable yourself
+## Building the exe
 
 ```powershell
 pip install -r requirements-dev.txt
-python tools/make_icon.py      # regenerate the radar icon (optional)
 ./build.ps1
 ```
 
-The one-file binary lands in `dist/redscan.exe`, with the radar icon and a
-Windows version resource read from `redscan/__init__.py`. `build.ps1` runs under
-both Windows PowerShell 5.1 and PowerShell 7. On Linux or macOS:
+The binary lands in `dist/redscan.exe`, with the icon and a version resource read from
+`redscan/__init__.py`. On Linux or macOS:
 
 ```bash
-pip install -r requirements-dev.txt
 pyinstaller --onefile --name redscan --console --collect-all rich run_redscan.py
 ```
 
-### Releases
-
-GitHub Actions builds and smoke-tests the exe on every push. Pushing a version
-tag publishes it:
-
-```bash
-git tag v1.0.1 && git push origin v1.0.1
-```
-
-The workflow builds `redscan.exe` on Windows, runs it against `127.0.0.1`, and
-attaches it to a GitHub release for that tag.
-
-## Layout
-
-```
-redscan/
-├── redscan/
-│   ├── theme.py     palettes, hue spin, gradients, plasma, Rich theme
-│   ├── banner.py    the oversized logo, the radar sweep, the ripple rule
-│   ├── nuke.py      the offline alarm: warhead, shockwave, mushroom cloud
-│   ├── net.py       resolution, ICMP/TCP ping, threaded scanning, host discovery,
-│   │                TLS/HTTP inspection
-│   ├── audit.py     exposure, TLS and HTTP rules mapped to ATT&CK and CWE
-│   ├── ui.py        every panel, table, scope, gauge and radar
-│   └── cli.py       arguments, palette selection, interactive menu, exports
-├── tests/           584 tests, including real sockets on loopback
-├── tools/
-│   ├── make_icon.py renders assets/redscan.ico with no image libraries
-│   └── make_demo.py renders the detonation to assets/nuke.gif, no terminal needed
-├── run_redscan.py   PyInstaller entry point
-├── build.ps1        one-file Windows build
-└── .github/workflows/build.yml   CI build, v* tags publish a release
-```
+GitHub Actions runs the tests and builds the exe on every push. Pushing a `v*` tag
+attaches the exe to a release.
 
 ## Tests
 
@@ -354,17 +209,30 @@ pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-Most of the UI suite runs twice, once on a still palette and once on a moving
-one, asserting on the information rather than the colours: a high dot on the
-oscilloscope has to mean a slow reply no matter what hue it happens to be.
+388 tests. Some of them open real sockets on loopback.
 
-## Scan only what you are allowed to scan
+## Layout
 
-Port scanning hosts you do not own or have written permission to test is, in a
-lot of places, illegal, and in most of the rest it is a quick way to get your
-address blocked. Point RedScan at your own machines, your own network, or a host
-that explicitly invites it such as `scanme.nmap.org`.
+```
+redscan/
+  net.py     resolving, ICMP and TCP ping, the scanner, host discovery, TLS and HTTP probes
+  audit.py   the audit rules
+  ui.py      tables and other output
+  cli.py     arguments, the menu, exports
+  nuke.py    the --nuke animation
+  theme.py   output styles
+tests/
+tools/
+  make_icon.py   draws assets/redscan.ico
+  make_demo.py   renders the --nuke animation to a GIF
+```
+
+## Only scan what you're allowed to
+
+Scanning hosts you don't own or have permission to test is illegal in many places, and
+gets your address blocked in most of the rest. Use RedScan on your own machines and
+networks, or on hosts that invite it, such as `scanme.nmap.org`.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE).

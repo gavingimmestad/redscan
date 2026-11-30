@@ -9,19 +9,14 @@ import time
 import pytest
 from rich.console import Console
 
-from redscan import cli, nuke, theme
+from redscan import cli, nuke
+from redscan.theme import THEME
 from redscan.net import OFFLINE_AFTER, OutageWatch, PingStats, Pong, Target
 from redscan.nuke import DROP, DURATION, FLASH, IMPACT, Detonation
 
 UP = Pong(1, 12.0, ttl=64)
 DOWN = Pong(1, None, error="no reply")
 PRINTABLE = set(string.printable) - set("\t\r\x0b\x0c")
-
-
-@pytest.fixture(autouse=True)
-def reset_palette():
-    yield
-    theme.set_palette(theme.DEFAULT_PALETTE)
 
 
 @pytest.fixture
@@ -34,7 +29,7 @@ def fake_clock(monkeypatch):
 
 
 def make_console(width: int = 100, height: int = 34, terminal: bool = True) -> Console:
-    return Console(file=io.StringIO(), theme=theme.THEME, width=width, height=height,
+    return Console(file=io.StringIO(), theme=THEME, width=width, height=height,
                    force_terminal=terminal, color_system="truecolor", _environ={},
                    legacy_windows=False)
 
@@ -98,9 +93,7 @@ def test_every_frame_is_exactly_the_right_shape(width, height):
         assert {len(line) for line in lines} == {width}
 
 
-@pytest.mark.parametrize("palette", sorted(theme.PALETTES))
-def test_it_really_is_ascii_under_every_palette(palette):
-    theme.set_palette(palette)
+def test_it_really_is_ascii():
     scene = Detonation(80, 24, "192.168.1.50")
     for t in MOMENTS:
         assert set(scene.render(t).plain) <= PRINTABLE
@@ -217,14 +210,6 @@ def test_without_colour_depth_the_sky_stays_out_of_it():
         assert all(" on " not in str(span.style) for span in scene.render(t).spans)
 
 
-def test_the_cloud_is_painted_from_the_active_palette():
-    def colours(palette: str) -> set[str]:
-        theme.set_palette(palette)
-        return {str(span.style) for span in Detonation(80, 24, "x").render(IMPACT + 2.0).spans}
-
-    assert colours("red") != colours("vapor")
-
-
 # --- Whether it can play ------------------------------------------------------
 
 def test_can_play_needs_a_real_terminal_of_a_decent_size():
@@ -295,7 +280,7 @@ def spy_detonate(monkeypatch) -> list[str]:
 def test_ping_monitor_detonates_when_a_live_host_goes_dark(monkeypatch):
     calls = spy_detonate(monkeypatch)
     script_pings(monkeypatch, UP, DOWN, DOWN, DOWN)
-    stats, history = cli.do_ping(make_console(), TARGET, 4, 0.0, 100)
+    stats, history = cli.do_ping(make_console(), TARGET, 4, 0.0, 100, nuke=True)
     assert calls == ["10.0.0.5"]
     assert stats.sent == 4 and len(history) == 4
 
@@ -303,14 +288,14 @@ def test_ping_monitor_detonates_when_a_live_host_goes_dark(monkeypatch):
 def test_ping_monitor_stays_calm_when_the_host_never_answered(monkeypatch):
     calls = spy_detonate(monkeypatch)
     script_pings(monkeypatch, DOWN, DOWN, DOWN, DOWN, DOWN)
-    cli.do_ping(make_console(), TARGET, 5, 0.0, 100)
+    cli.do_ping(make_console(), TARGET, 5, 0.0, 100, nuke=True)
     assert calls == []
 
 
 def test_ping_monitor_stays_calm_over_ordinary_packet_loss(monkeypatch):
     calls = spy_detonate(monkeypatch)
     script_pings(monkeypatch, UP, DOWN, DOWN, UP, DOWN, UP)
-    cli.do_ping(make_console(), TARGET, 6, 0.0, 100)
+    cli.do_ping(make_console(), TARGET, 6, 0.0, 100, nuke=True)
     assert calls == []
 
 
@@ -318,16 +303,16 @@ def test_a_flapping_host_gets_one_detonation_per_outage(monkeypatch):
     calls = spy_detonate(monkeypatch)
     script_pings(monkeypatch, UP, DOWN, DOWN, DOWN, DOWN, UP, DOWN, DOWN, DOWN)
     console = make_console(width=120)
-    cli.do_ping(console, TARGET, 9, 0.0, 100)
+    cli.do_ping(console, TARGET, 9, 0.0, 100, nuke=True)
     assert len(calls) == 2
     assert "is back after" in console.file.getvalue()
 
 
-def test_no_anim_logs_the_outage_without_the_show(monkeypatch):
+def test_without_nuke_the_outage_is_only_logged(monkeypatch):
     calls = spy_detonate(monkeypatch)
     script_pings(monkeypatch, UP, DOWN, DOWN, DOWN)
     console = make_console(width=120)
-    cli.do_ping(console, TARGET, 4, 0.0, 100, animate=False)
+    cli.do_ping(console, TARGET, 4, 0.0, 100)
     assert calls == []
     assert "10.0.0.5 went offline" in console.file.getvalue()
 
@@ -336,7 +321,7 @@ def test_a_piped_run_logs_the_outage_without_the_show(monkeypatch):
     calls = spy_detonate(monkeypatch)
     script_pings(monkeypatch, UP, DOWN, DOWN, DOWN)
     console = make_console(width=120, terminal=False)
-    cli.do_ping(console, TARGET, 4, 0.0, 100)
+    cli.do_ping(console, TARGET, 4, 0.0, 100, nuke=True)
     assert calls == []
     assert "went offline" in console.file.getvalue()
 
@@ -345,19 +330,19 @@ def test_tcp_ping_names_the_port_it_lost(monkeypatch):
     calls = spy_detonate(monkeypatch)
     queue = iter([UP, DOWN, DOWN, DOWN])
     monkeypatch.setattr(cli, "tcp_ping", lambda ip, port, seq, timeout: next(queue))
-    cli.do_ping(make_console(), TARGET, 4, 0.0, 100, port=443)
+    cli.do_ping(make_console(), TARGET, 4, 0.0, 100, port=443, nuke=True)
     assert calls == ["10.0.0.5:443"]
 
 
-def test_the_dashboard_comes_back_after_the_show(monkeypatch, fake_clock):
-    """The real detonation, nested inside the real dashboard."""
+def test_the_replies_carry_on_after_the_show(monkeypatch, fake_clock):
+    """The real detonation, in the middle of a real ping run."""
     script_pings(monkeypatch, UP, DOWN, DOWN, DOWN, UP)
     console = make_console(120, 50)
-    stats, _ = cli.do_ping(console, TARGET, 5, 0.0, 100)
+    stats, _ = cli.do_ping(console, TARGET, 5, 0.0, 100, nuke=True)
     output = console.file.getvalue()
     assert stats.sent == 5
     assert output.count("\x1b[?1049h") == 1
-    assert "REPLIES" in output[output.rindex("\x1b[?1049l"):]
+    assert "reply from" in output[output.rindex("\x1b[?1049l"):]
     assert not console.is_alt_screen
 
 
@@ -368,50 +353,47 @@ def test_ctrl_c_during_the_show_still_reports_the_run(monkeypatch):
     monkeypatch.setattr(cli, "detonate", interrupted)
     script_pings(monkeypatch, UP, DOWN, DOWN, DOWN)
     console = make_console(width=120, height=60)
-    stats, _ = cli.do_ping(console, TARGET, 4, 0.0, 100)
+    stats, _ = cli.do_ping(console, TARGET, 4, 0.0, 100, nuke=True)
     assert stats.sent == 4
-    assert "interrupted" in console.file.getvalue()
+    assert "ping statistics" in console.file.getvalue()
 
 
-def test_main_passes_no_anim_through_to_the_monitor(monkeypatch):
+def test_main_arms_the_alarm_only_when_asked(monkeypatch):
     seen = {}
 
-    def fake_ping(console, target, count, interval, timeout_ms, port=None, animate=True):
-        seen["animate"] = animate
+    def fake_ping(console, target, count, interval, timeout_ms, port=None, nuke=False):
+        seen["nuke"] = nuke
         return PingStats(), []
 
-    monkeypatch.setattr(cli, "build_console", lambda palette="red": make_console(120))
-    monkeypatch.setattr(cli, "boot", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "build_console", lambda *a, **k: make_console(120))
     monkeypatch.setattr(cli, "resolve_or_report", lambda console, host: TARGET)
     monkeypatch.setattr(cli, "do_ping", fake_ping)
-    assert cli.main(["10.0.0.5", "--ping-only", "--no-anim"]) == 0
-    assert seen["animate"] is False
-    assert cli.main(["10.0.0.5", "--ping-only"]) == 0
-    assert seen["animate"] is True
+    assert cli.main(["10.0.0.5", "--ping-only", "--nuke"]) == 0
+    assert seen["nuke"] is True
+    assert cli.main(["10.0.0.5", "--ping-only", "--no-anim"]) == 0    # 1.x flag, still accepted
+    assert seen["nuke"] is False
 
 
 # --- The --nuke preview -------------------------------------------------------
 
-def test_preview_touches_no_network_and_skips_the_boot(monkeypatch):
+def test_preview_touches_no_network(monkeypatch):
     calls = spy_detonate(monkeypatch)
-    monkeypatch.setattr(cli, "build_console", lambda palette="red": make_console(120))
-    monkeypatch.setattr(cli, "boot", lambda *a, **k: pytest.fail("boot ran"))
+    monkeypatch.setattr(cli, "build_console", lambda *a, **k: make_console(120))
     monkeypatch.setattr(cli, "resolve", lambda host: pytest.fail("resolved a host"))
     assert cli.main(["--nuke"]) == 0
     assert calls == [cli.DEMO_TARGET]
 
 
-def test_preview_uses_the_target_it_is_given(monkeypatch):
-    calls = spy_detonate(monkeypatch)
-    monkeypatch.setattr(cli, "build_console", lambda palette="red": make_console(120))
-    assert cli.main(["--nuke", "printer.lan"]) == 0
-    assert calls == ["printer.lan"]
+def test_nuke_with_a_target_needs_a_ping_run(capsys):
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--nuke", "printer.lan"])
+    assert exc.value.code == 2 and "pinged host" in capsys.readouterr().err
 
 
 def test_preview_says_so_when_it_cannot_play(monkeypatch):
     calls = spy_detonate(monkeypatch)
     console = make_console(120, terminal=False)
-    monkeypatch.setattr(cli, "build_console", lambda palette="red": console)
+    monkeypatch.setattr(cli, "build_console", lambda *a, **k: console)
     assert cli.main(["--nuke"]) == 1
     assert calls == []
     assert "too small or not interactive" in console.file.getvalue()

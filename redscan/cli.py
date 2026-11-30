@@ -7,7 +7,6 @@ import csv
 import io
 import ipaddress
 import json
-import random
 import socket
 import sys
 import time
@@ -16,18 +15,13 @@ from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 
-from rich import box
-from rich.align import Align
-from rich.console import Console, RenderableType
+from rich.console import Console
 from rich.live import Live
-from rich.rule import Rule
-from rich.table import Table
 from rich.terminal_theme import MONOKAI
 from rich.text import Text
 
 from . import __version__
 from .audit import RULES, SEVERITIES, Finding, analyze
-from .banner import hero, logo_text
 from .net import (
     PORT_GROUPS,
     SWEEP_WORKERS,
@@ -49,20 +43,7 @@ from .net import (
     tcp_ping,
 )
 from .nuke import can_play, detonate
-from .theme import (
-    DEFAULT_PALETTE,
-    PALETTES,
-    Palette,
-    active_palette,
-    build_theme,
-    flowing_text,
-    heat_stops,
-    is_tripping,
-    phase,
-    ramp_color,
-    role,
-    set_palette,
-)
+from .theme import THEME
 from .ui import (
     ScanView,
     audit_panel,
@@ -70,38 +51,33 @@ from .ui import (
     discovery_summary,
     discovery_view,
     findings_table,
-    frame,
-    heading,
+    kv_table,
     make_progress,
-    needle_swing,
     notice,
-    ping_panel,
+    ping_line,
     ping_summary,
+    risk_level,
+    risk_score,
     rules_panel,
+    say,
     scan_summary,
-    target_panel,
-    threat_gauge,
-    threat_level,
-    threat_score,
+    target_line,
 )
-
-PSYCHEDELIC = sorted(name for name, p in PALETTES.items() if p.psychedelic)
 
 # What `--nuke` drops the warhead on when not given a target. A documentation
 # address (RFC 5737), so a preview can never look like a statement about a real host.
 DEMO_TARGET = "203.0.113.7"
 
 MENU = [
-    ("1", "Quick scan", "the 88 ports that matter, banners and a security audit"),
-    ("2", "Custom port scan", "pick your own ports or ranges"),
-    ("3", "Full sweep", "all 65,535 TCP ports - bring a coffee"),
-    ("4", "Ping monitor", "live ICMP latency, loss and jitter"),
-    ("5", "TCP ping", "latency to one port when ICMP is blocked"),
-    ("6", "Recon combo", "ping, then scan the top ports in one pass"),
-    ("7", "My network", "this machine's addresses"),
-    ("8", "Repaint", "switch palette: " + ", ".join(sorted(PALETTES))),
-    ("9", "Find hosts", "ping a whole subnet and list who answers"),
-    ("q", "Quit", "close the console"),
+    ("1", "Quick scan", "the 88 common ports, with banners and an audit"),
+    ("2", "Custom scan", "your own ports, ranges or groups"),
+    ("3", "Full scan", "all 65,535 TCP ports"),
+    ("4", "Ping", "ICMP latency, loss and jitter until Ctrl+C"),
+    ("5", "TCP ping", "latency to one port, for when ICMP is blocked"),
+    ("6", "Ping and scan", "four pings, then the common ports"),
+    ("7", "Network info", "this machine's addresses"),
+    ("8", "Find hosts", "ping every address in a subnet"),
+    ("q", "Quit", ""),
 ]
 
 
@@ -148,65 +124,12 @@ def rule_ids(text: str) -> list[str]:
     return ids
 
 
-# --- Palette plumbing ---------------------------------------------------------
+def build_console(color: str = "auto", quiet: bool = False) -> Console:
+    """A console that renders UTF-8 and colour on every Windows terminal.
 
-_theme_depth = 0
-
-
-def apply_palette(console: Console, name: str) -> Palette:
-    """Switch palette and repaint the console's theme to match.
-
-    Rich resolves a theme once per push, so switching means swapping the whole
-    theme rather than mutating it. Any theme pushed earlier is popped first so
-    the stack cannot grow every time somebody presses 8.
+    ``color`` is auto, always or never; Rich already honours NO_COLOR under auto.
+    ``quiet`` silences it entirely, for -q, where only plain lines reach stdout.
     """
-    global _theme_depth
-    palette = set_palette(name)
-    while _theme_depth:
-        console.pop_theme()
-        _theme_depth -= 1
-    console.push_theme(build_theme(palette))
-    _theme_depth += 1
-    return palette
-
-
-def resolve_palette(args: argparse.Namespace) -> str:
-    """Work out which palette the flags asked for.
-
-    ``--palette`` wins outright. ``--trip`` with no palette picks a random
-    psychedelic one, so consecutive runs do not look the same.
-    """
-    if args.palette:
-        return args.palette
-    if args.trip:
-        return random.choice(PSYCHEDELIC)
-    return DEFAULT_PALETTE
-
-
-def swatch(palette: Palette, width: int = 22) -> Text:
-    """A little gradient chip showing what a palette actually looks like."""
-    stops = heat_stops(palette)
-    text = Text()
-    for i in range(width):
-        text.append("█", style=ramp_color(i / max(width - 1, 1), stops))
-    return text
-
-
-def palette_gallery() -> RenderableType:
-    """The `--list-palettes` output: every palette, drawn rather than described."""
-    table = Table.grid(padding=(0, 2))
-    table.add_column(style="rs.key", justify="right", no_wrap=True)
-    table.add_column(no_wrap=True)
-    table.add_column(style="rs.muted")
-    for name in sorted(PALETTES):
-        palette = PALETTES[name]
-        label = f"{name}{' *' if palette.psychedelic else ''}"
-        table.add_row(label, swatch(palette), palette.blurb)
-    return frame(table, "PALETTES", padding=(1, 2))
-
-
-def build_console(palette: str = DEFAULT_PALETTE) -> Console:
-    """A console that knows how to render colour on every Windows terminal."""
     if sys.platform == "win32":  # make box drawing survive legacy code pages
         try:
             import ctypes
@@ -226,110 +149,60 @@ def build_console(palette: str = DEFAULT_PALETTE) -> Console:
                 stream.reconfigure(encoding="utf-8", errors="replace")
             except Exception:  # pragma: no cover - cosmetic only
                 pass
-    console = Console(theme=build_theme(set_palette(palette)), highlight=False,
-                      soft_wrap=False)
-    return console
-
-
-# --- Animated intro -----------------------------------------------------------
-
-BOOT_STEPS = [
-    "warming up the sockets",
-    "loading 88 service fingerprints",
-    "arming the thread pool",
-    "calibrating the radar",
-]
-
-TRIP_BOOT_STEPS = [
-    "dilating the sockets",
-    "loading 88 service fingerprints",
-    "arming the thread pool",
-    "calibrating the kaleidoscope",
-]
-
-
-def boot(console: Console, animate: bool = True) -> None:
-    """The gratuitous startup animation. Worth every millisecond."""
-    console.print()
-    if not animate:
-        console.print(hero(console, phase=0, version=__version__))
-        return
-
-    tripping = is_tripping()
-    lines = logo_text(console).plain.splitlines()
-    with Live(console=console, refresh_per_second=30, transient=True) as live:
-        for rows in range(1, len(lines) + 1):  # logo wipes in line by line
-            live.update(Align.center(logo_text(console, rows=rows)))
-            time.sleep(0.055)
-        # The radar spins up. When tripping, run it longer and smoother so the
-        # plasma field has time to visibly move across the art.
-        steps = range(0, 60) if tripping else range(0, 26, 2)
-        for step in steps:
-            live.update(hero(console, phase=step, version=__version__))
-            time.sleep(0.03 if tripping else 0.035)
-    console.print(hero(console, phase=18, version=__version__))
-
-    steps_text = TRIP_BOOT_STEPS if tripping else BOOT_STEPS
-    with Live(console=console, refresh_per_second=24, transient=True) as live:
-        for i, step in enumerate(steps_text, start=1):
-            dots = Text("".join("·" for _ in range(i * 3)), style="rs.dim")
-            label = (flowing_text(f"  {step} ", offset=phase(0.7)) if tripping
-                     else Text(f"  {step} ", style=f"bold {role('bright')}"))
-            live.update(Align.center(Text.assemble(
-                label, dots, ("  ok", f"bold {role('hot')}"))))
-            time.sleep(0.12)
-    console.print()
+    return Console(theme=THEME, highlight=False, soft_wrap=False, quiet=quiet,
+                   force_terminal=True if color == "always" else None,
+                   no_color=color == "never")
 
 
 # --- Actions ------------------------------------------------------------------
 
 def do_scan(console: Console, target: Target, ports: list[int], workers: int,
             timeout: float, grab: bool, rate: float | None = None) -> ScanView:
-    """Run a port scan behind the live dashboard."""
+    """Scan behind a progress line, then print the report."""
     view = ScanView(target=target, total=len(ports), grab=grab)
     progress = make_progress()
-    task = progress.add_task("sweeping ports", total=len(ports))
+    task = progress.add_task(f"scanning {target.ip}", total=len(ports))
     last_draw = 0.0
-    # A moving palette has to be redrawn to move, so a quiet scan still needs
-    # frames. A still one only redraws when something actually changed.
-    idle_redraw = 0.05 if is_tripping() else 0.07
 
     results = scan_ports(target.ip, ports, workers=workers, timeout=timeout, grab=grab,
                          rate=rate)
     try:
         with Live(view.render(progress, console.width), console=console,
-                  refresh_per_second=15, transient=True) as live:
+                  refresh_per_second=10, transient=True) as live:
             for result in results:
                 view.record(result)
                 progress.advance(task)
+                if result.is_open:
+                    if console.quiet:
+                        say(f"{target.ip}:{result.port}")
+                    progress.update(task, description=f"scanning {target.ip}, "
+                                                      f"{len(view.open_ports):,} open")
                 now = time.perf_counter()
                 # Redrawing on every one of 65k results would out-run the terminal.
-                if result.is_open or now - last_draw > idle_redraw:
+                if result.is_open or now - last_draw > 0.1:
                     live.update(view.render(progress, console.width))
                     last_draw = now
-            live.update(view.render(progress, console.width))
     except KeyboardInterrupt:
         notice(console, "interrupted", "rs.warn")
     finally:
         results.close()
+        view.finished_at = time.perf_counter()
 
     console.print(scan_summary(target, view))
     return view
 
 
 def do_audit(console: Console, target: Target, view: ScanView,
-             ignore: list[str] | tuple = (), animate: bool = False) -> list[Finding]:
+             ignore: list[str] | tuple = ()) -> list[Finding]:
     """Inspect whatever answered, then rule on it, leaving out the ``ignore`` rules."""
     if not view.open_ports or view.done < view.total:   # nothing found, or Ctrl+C
         return []
-    with console.status(Text("auditing open ports: TLS, HTTP headers, exposure rules",
-                             style="rs.hot"),
-                        spinner="dots12", spinner_style="rs.spinner"):
+    with console.status(f"auditing {len(view.open_ports):,} open "
+                        f"port{'' if len(view.open_ports) == 1 else 's'}"):
         inspect_ports(target, view.open_ports)
     everything = analyze(target, view.open_ports)
     findings = [finding for finding in everything if finding.id not in ignore]
-    if animate and console.is_terminal:
-        swing_needle(console, threat_score(findings))
+    console.print()
     console.print(audit_panel(view.open_ports, findings))
     count = len(everything) - len(findings)
     if count:        # silence here would read as a clean bill of health
@@ -342,19 +215,6 @@ def do_audit(console: Console, target: Target, view: ScanView,
 def _remote(value: object, limit: int = 1000) -> str:
     """Text from an export file: whoever wrote the file could have put anything in it."""
     return clean(value, limit) if isinstance(value, str) else ""
-
-
-def swing_needle(console: Console, score: int) -> None:
-    """The threat needle swings up past the score and settles, before the verdict lands."""
-    try:
-        with Live(console=console, refresh_per_second=40, transient=True) as live:
-            for needle in needle_swing(score):
-                live.update(frame(Align.center(threat_gauge(score, needle)),
-                                  "THREAT ASSESSMENT", padding=(1, 2)))
-                time.sleep(0.025)
-            time.sleep(0.25)
-    except KeyboardInterrupt:       # skip the show, keep the verdict
-        pass
 
 
 def load_export(console: Console, path: str, what: str = "") -> dict | None:
@@ -423,7 +283,8 @@ def do_diff(console: Console, old_path: str, new_path: str) -> dict | None:
                         "port missing from one may not have been scanned", "rs.warn")
     opened = sorted(set(new["ports"]) - set(old["ports"]))
     closed = sorted(set(old["ports"]) - set(new["ports"]))
-    console.print(changes_panel([new["ports"][port] for port in opened], closed))
+    console.print(changes_panel([new["ports"][port] for port in opened], closed,
+                                "Changes between the scans"))
 
     def key(finding: Finding) -> tuple[str, int]:
         return finding.id, finding.port
@@ -433,8 +294,9 @@ def do_diff(console: Console, old_path: str, new_path: str) -> dict | None:
     appeared = [finding for finding in new["findings"] if key(finding) not in before]
     resolved = sorted(before - after, key=lambda pair: (pair[1], pair[0]))
     if appeared:
-        console.print(frame(findings_table(appeared), "NEW FINDINGS", box_style=box.DOUBLE,
-                            padding=(1, 2)))
+        console.print()
+        console.print(Text(f"New findings: {len(appeared):,}", style="rs.head"))
+        console.print(findings_table(appeared))
     if resolved:
         notice(console, "no longer found: " + ", ".join(f"{rule} on {port}"
                                                        for rule, port in resolved), "rs.good")
@@ -456,85 +318,54 @@ def do_compare(console: Console, target: Target, view: ScanView, ports: list[int
     now = {result.port: result for result in view.open_ports}
     changes = {"opened": sorted(set(now) - before),
                "closed": sorted((before & set(ports)) - set(now))}
+    console.print()
     console.print(changes_panel([now[port] for port in changes["opened"]], changes["closed"]))
     return changes
 
 
 def do_ping(console: Console, target: Target, count: int, interval: float,
             timeout_ms: int, port: int | None = None,
-            animate: bool = True) -> tuple[PingStats, list[Pong]]:
-    """Ping in a loop behind the live monitor. ``count <= 0`` runs forever."""
+            nuke: bool = False) -> tuple[PingStats, list[Pong]]:
+    """Ping in a loop, a line per reply. ``count <= 0`` runs until Ctrl+C.
+
+    A host that answered and then misses three in a row is reported offline, and
+    with ``nuke`` the detonation plays over it.
+    """
     stats = PingStats()
     history: list[Pong] = []
     watch = OutageWatch()
     label = f"{target.ip}:{port}" if port else target.ip
     endless = count <= 0
-    if endless:
-        notice(console, "continuous mode - press Ctrl+C to stop", "rs.warn")
-
+    console.print(Text.assemble("PING ", target_line(target),
+                                (f", tcp port {port}" if port else "", "rs.muted"),
+                                (" (Ctrl+C to stop)" if endless else "", "rs.muted")))
     try:
-        with Live(ping_panel(target, stats, history, console.width), console=console,
-                  refresh_per_second=12, transient=True) as live:
-            seq = 0
-            while endless or seq < count:
-                seq += 1
-                pong = (tcp_ping(target.ip, port, seq, timeout_ms / 1000)
-                        if port else icmp_ping(target.ip, seq, timeout_ms))
-                stats.add(pong)
-                history.append(pong)
-                live.update(ping_panel(target, stats, history, console.width))
-                event = watch.observe(pong)
-                if event == "offline":
-                    notice(console, f"{label} went offline: "
-                                    f"{watch.misses} pings in a row unanswered", "rs.bad")
-                    if animate and can_play(console):
-                        _detonate_behind(live, console, label)
-                        live.update(ping_panel(target, stats, history, console.width))
-                elif event == "online":
-                    notice(console, f"{label} is back after {watch.downtime:.0f}s", "rs.good")
-                if endless or seq < count:
-                    _wait(live, target, stats, history, console, interval)
+        seq = 0
+        while endless or seq < count:
+            seq += 1
+            pong = (tcp_ping(target.ip, port, seq, timeout_ms / 1000)
+                    if port else icmp_ping(target.ip, seq, timeout_ms))
+            stats.add(pong)
+            history.append(pong)
+            console.print(ping_line(label, pong))
+            event = watch.observe(pong)
+            if event == "offline":
+                notice(console, f"{label} went offline: "
+                                f"{watch.misses} pings in a row unanswered", "rs.bad")
+                if nuke and can_play(console):
+                    detonate(console, label)
+            elif event == "online":
+                notice(console, f"{label} is back after {watch.downtime:.0f}s", "rs.good")
+            if endless or seq < count:
+                time.sleep(interval)
     except KeyboardInterrupt:
-        notice(console, "interrupted", "rs.warn")
-
+        pass
     console.print(ping_summary(target, stats, history))
+    if console.quiet:
+        avg = "-" if stats.avg is None else f"{stats.avg:.1f}ms"
+        say(f"{label} sent={stats.sent} received={stats.received} "
+            f"loss={stats.loss_pct:.0f}% avg={avg}")
     return stats, history
-
-
-def _detonate_behind(live: Live, console: Console, label: str) -> None:
-    """Hand the terminal to the detonation, then put the dashboard back.
-
-    Rich only allows one display at a time, so the dashboard has to stop first.
-    ``stop()`` redraws once more and remembers how tall that was, and ``start()``
-    then erases that many lines, so the display is blanked beforehand or the
-    panels above it would be eaten on the way back.
-    """
-    live.update(Text(""))
-    live.stop()
-    try:
-        detonate(console, label)
-    finally:
-        live.vertical_overflow = "ellipsis"  # stop() leaves it on "visible"
-        live.start()
-
-
-def _wait(live: Live, target: Target, stats: PingStats, history: list[Pong],
-          console: Console, interval: float) -> None:
-    """Sleep between pings, animating through the gap when the palette moves.
-
-    A one-second interval used to mean one second of a frozen dashboard; a
-    psychedelic palette needs frames to be psychedelic.
-    """
-    if not is_tripping():
-        time.sleep(interval)
-        return
-    deadline = time.perf_counter() + interval
-    while True:
-        remaining = deadline - time.perf_counter()
-        if remaining <= 0:
-            return
-        time.sleep(min(remaining, 1 / 12))
-        live.update(ping_panel(target, stats, history, console.width))
 
 
 def do_discover(console: Console, spec: str, timeout_ms: int,
@@ -554,17 +385,19 @@ def do_discover(console: Console, spec: str, timeout_ms: int,
     found: list[Host] = []
     done = 0
     progress = make_progress()
-    task = progress.add_task("pinging", total=len(ips))
+    task = progress.add_task(f"sweeping {label}", total=len(ips))
     results = discover_hosts(ips, timeout_ms, workers)
     try:
-        # A callable, not a renderable, so the radar beam keeps turning between replies.
-        with Live(console=console, refresh_per_second=15, transient=True,
+        with Live(console=console, refresh_per_second=10, transient=True,
                   get_renderable=lambda: discovery_view(label, progress, found)):
             for host in results:
                 done += 1
                 progress.advance(task)
                 if host.pong.alive:
                     found.append(host)
+                    progress.update(task, description=f"sweeping {label}, {len(found):,} up")
+                    if console.quiet:
+                        say(host.ip)
     except KeyboardInterrupt:
         notice(console, "interrupted", "rs.warn")
     finally:
@@ -587,12 +420,8 @@ def do_network_info(console: Console) -> None:
     except OSError:
         pass
 
-    table = Table.grid(padding=(0, 2))
-    table.add_column(justify="right", style="rs.label")
-    table.add_column(style="rs.value")
-    for label, value in rows:
-        table.add_row(label, Text(str(value), style=f"bold {role('glow')}"))
-    console.print(frame(table, "THIS MACHINE", padding=(1, 2)))
+    console.print(Text("This machine", style="rs.head"))
+    console.print(kv_table([(label, Text(str(value))) for label, value in rows]))
 
 
 # --- Export -------------------------------------------------------------------
@@ -732,8 +561,8 @@ def export_results(console: Console, target: Target, view: ScanView,
             "findings": [asdict(f) for f in findings],
         }
         if audited and view.done >= view.total:
-            payload["threat"] = {"score": threat_score(findings),
-                                 "level": threat_level(threat_score(findings))[0]}
+            payload["risk"] = {"score": risk_score(findings),
+                               "level": risk_level(risk_score(findings))}
         if changes is not None:
             payload["changes_since_baseline"] = changes
         ok &= _save(console, "json", json_path, _text(json.dumps(payload, indent=2)))
@@ -849,19 +678,20 @@ pre {{{{ margin: 0 auto; width: max-content; max-width: 100%; overflow-x: auto; 
 
 def html_report(target: Target, view: ScanView, findings: list[Finding],
                 changes: dict | None = None, audited: bool = False) -> str:
-    """The after-action panels as one self-contained page, in the current palette."""
+    """The report as one self-contained page: the same text the terminal shows."""
     report = Console(record=True, file=io.StringIO(), width=110, force_terminal=True,
-                     color_system="truecolor", theme=build_theme(active_palette()),
-                     highlight=False)
+                     color_system="truecolor", theme=THEME, highlight=False)
     # Not %Z: on Windows that is a long, localised zone name rather than an offset.
     stamp = datetime.now().astimezone().isoformat(" ", "minutes")
-    report.print(Align.center(Text(f"RedScan {__version__}  ·  {stamp}", style="rs.muted")))
-    report.print(target_panel(target))
+    report.print(Text(f"RedScan {__version__}, {stamp}", style="rs.muted"))
+    report.print()
     report.print(scan_summary(target, view))
     if audited and view.open_ports and view.done >= view.total:   # what do_audit printed
+        report.print()
         report.print(audit_panel(view.open_ports, findings))
     if changes is not None:
         now = {result.port: result for result in view.open_ports}
+        report.print()
         report.print(changes_panel([now[port] for port in changes["opened"]],
                                    changes["closed"]))
     # target.ip came out of the resolver, so it is a bare address: nothing to escape.
@@ -912,8 +742,8 @@ def markdown_report(target: Target, view: ScanView, findings: list[Finding],
                   _code(tls["issuer"] or ""), tls["expires"] or "—",
                   "trusted" if tls["trusted"] else _code(tls["trust_error"])]
                  for port, tls in with_tls])]
-        label, _ = threat_level(threat_score(findings))
-        lines += ["## Findings", "", f"**Threat score: {threat_score(findings)}/100, {label}.**", ""]
+        score = risk_score(findings)
+        lines += ["## Findings", "", f"**Risk score: {score}/100, {risk_level(score)}.**", ""]
         for finding in findings:
             refs = [f"`{finding.id}`", *filter(None, (finding.attack, finding.cwe))]
             lines += [f"### {finding.severity.upper()}: {finding.title} (port {finding.port})", "",
@@ -927,45 +757,26 @@ def markdown_report(target: Target, view: ScanView, findings: list[Finding],
 # --- Interactive menu ---------------------------------------------------------
 
 def show_menu(console: Console) -> None:
-    table = Table.grid(padding=(0, 2))
-    table.add_column(justify="right", style="rs.key", width=3)
-    table.add_column(style=f"bold {role('glow')}", width=18)
-    table.add_column(style="rs.muted")
+    console.print(Text(f"RedScan {__version__}", style="rs.accent"))
+    console.print()
     for key, label, blurb in MENU:
-        table.add_row(f"[{key}]", label, blurb)
-    console.print(frame(table, "CHOOSE YOUR WEAPON", padding=(1, 2)))
+        console.print(Text.assemble(f"  {key}  ", (f"{label:<15}", "rs.key"), (blurb, "rs.muted")))
+    console.print()
 
 
 def ask(console: Console, prompt: str, default: str = "") -> str:
-    """Prompt with the active theme; empty input falls back to ``default``."""
-    suffix = f" [rs.muted]({default})[/]" if default else ""
+    """Prompt for one line; empty input falls back to ``default``."""
+    suffix = f" [{default}]" if default else ""
     try:
-        answer = console.input(f"[rs.key]▸[/] [rs.label]{prompt}[/]{suffix} [rs.hot]»[/] ")
+        answer = console.input(Text(f"{prompt}{suffix}: "))
     except (EOFError, KeyboardInterrupt):
         return ""
     return answer.strip() or default
 
 
-def choose_palette(console: Console) -> None:
-    """Menu action 8: show the gallery and repaint to whatever is picked."""
-    console.print(palette_gallery())
-    name = ask(console, "palette", "kaleido").lower()
-    if not name:
-        return
-    if name == "random":
-        name = random.choice(PSYCHEDELIC)
-    if name not in PALETTES:
-        notice(console, f"unknown palette {name!r}", "rs.bad")
-        return
-    palette = apply_palette(console, name)
-    notice(console, f"repainted: {palette.name} - {palette.blurb}", "rs.good")
-    console.print(hero(console, phase=18, version=__version__))
-
-
 def resolve_or_report(console: Console, host: str) -> Target | None:
     try:
-        with console.status(Text(f"resolving {host}", style="rs.hot"),
-                            spinner="dots12", spinner_style="rs.spinner"):
+        with console.status(f"resolving {host}"):
             return resolve(host)
     except ValueError as exc:
         notice(console, str(exc), "rs.bad")
@@ -976,54 +787,44 @@ def interactive(console: Console, args: argparse.Namespace) -> int:
     """Menu loop for when RedScan is launched without arguments."""
     while True:
         show_menu(console)
-        choice = ask(console, "selection", "1").lower()
+        choice = ask(console, "Choice", "1").lower()
         console.print()
 
         # Enter picks the default, so nothing back means Ctrl+C or the end of input.
         # Treating that as a bad selection re-asked forever, flat out, on a closed stdin.
         if not choice or choice in {"q", "quit", "exit"}:
-            console.print(Align.center(heading("stay curious. stay authorised.")))
-            console.print()
             return 0
 
         if choice == "7":
             do_network_info(console)
-            console.print(Rule(style="rs.rule"))
+            console.print()
             continue
 
         if choice == "8":
-            choose_palette(console)
-            console.print(Rule(style="rs.rule"))
-            continue
-
-        if choice == "9":
-            subnet = ask(console, "subnet", f"{local_ip()}/24")
+            subnet = ask(console, "Subnet", f"{local_ip()}/24")
             swept = do_discover(console, subnet, args.timeout_ms,
                                 min(args.workers, SWEEP_WORKERS)) if subnet else None
             if swept:
                 export_hosts(console, *swept, args.json, args.csv)
-            console.print(Rule(style="rs.rule"))
+            console.print()
             continue
 
         if choice not in {"1", "2", "3", "4", "5", "6"}:
             notice(console, f"unknown selection {choice!r}", "rs.bad")
             continue
 
-        host = ask(console, "target host or ip", "127.0.0.1")
+        host = ask(console, "Host or IP", "127.0.0.1")
         if not host:
             continue
         target = resolve_or_report(console, host)
         if target is None:
             continue
-        console.print(target_panel(target))
 
         spec = {"1": "top", "6": "top", "3": "full"}.get(choice, "")
         if choice == "2":
-            spec = ask(console, "ports (e.g. 22,80,443, 1-1024 or web)", "1-1024")
+            spec = ask(console, "Ports (22,80,443 or 1-1024 or web)", "1-1024")
             if not spec:
                 continue
-        elif choice == "3":
-            notice(console, "full sweep: 65,535 ports - this takes a while", "rs.warn")
         try:
             ports = port_list(spec, args.exclude) if spec else []
         except ValueError as exc:
@@ -1033,11 +834,11 @@ def interactive(console: Console, args: argparse.Namespace) -> int:
         if choice in {"4", "6"}:
             count = 0 if choice == "4" else 4
             pings = do_ping(console, target, count, args.interval, args.timeout_ms,
-                            animate=not args.no_anim)
+                            nuke=args.nuke)
             if choice == "4":   # the recon combo exports its scan instead
                 export_pings(console, target, *pings, args.json, args.csv)
         if choice == "5":
-            port_text = ask(console, "tcp port to ping", "443")
+            port_text = ask(console, "TCP port", "443")
             if not port_text:
                 continue
             try:
@@ -1046,20 +847,19 @@ def interactive(console: Console, args: argparse.Namespace) -> int:
                 notice(console, f"not a port: {port_text!r}", "rs.bad")
                 continue
             pings = do_ping(console, target, args.count or 4, args.interval,
-                            args.timeout_ms, port=tcp_port, animate=not args.no_anim)
+                            args.timeout_ms, port=tcp_port, nuke=args.nuke)
             export_pings(console, target, *pings, args.json, args.csv, tcp_port)
 
         if ports:
             view = do_scan(console, target, ports, args.workers,
                            args.timeout, not args.no_banner, args.rate)
-            findings = [] if args.no_audit else do_audit(
-                console, target, view, args.ignore, animate=not args.no_anim)
+            findings = [] if args.no_audit else do_audit(console, target, view, args.ignore)
             export_results(console, target, view, args.json, args.csv,
                            args.sarif, findings, html_path=args.html,
                            audited=not args.no_audit, markdown_path=args.markdown,
                            junit_path=args.junit, fail_on=args.fail_on)
 
-        console.print(Rule(style="rs.rule"))
+        console.print()
 
 
 # --- Argument parsing ---------------------------------------------------------
@@ -1067,7 +867,7 @@ def interactive(console: Console, args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="redscan",
-        description="RedScan - an unreasonably good looking port scanner and IP pinger.",
+        description="TCP port scanner, pinger and exposure audit.",
         epilog="Run with no arguments for the interactive menu.",
     )
     parser.add_argument("target", nargs="?",
@@ -1103,18 +903,16 @@ def build_parser() -> argparse.ArgumentParser:
                         help="ping timeout in milliseconds (default: 1200)")
     parser.add_argument("--no-banner", action="store_true",
                         help="skip service banner grabbing")
-    parser.add_argument("--no-anim", action="store_true",
-                        help="skip the startup and detonation animations")
+    # Accepted and ignored: 1.x scripts and CI jobs pass it, and there is nothing left to skip.
+    parser.add_argument("--no-anim", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--nuke", action="store_true",
-                        help="preview what happens when a target goes offline, then exit")
-
-    colour = parser.add_argument_group("colour")
-    colour.add_argument("--palette", choices=sorted(PALETTES), metavar="NAME",
-                        help="colour palette: " + ", ".join(sorted(PALETTES)))
-    colour.add_argument("--trip", action="store_true",
-                        help="pick a random psychedelic palette")
-    colour.add_argument("--list-palettes", action="store_true",
-                        help="show every palette and exit")
+                        help="when a pinged host goes offline, play an ASCII detonation over "
+                             "it; on its own, preview the detonation and exit")
+    parser.add_argument("--color", choices=("auto", "always", "never"), default="auto",
+                        help="colour output (default: auto, which honours NO_COLOR)")
+    parser.add_argument("-q", "--quiet", action="store_true",
+                        help="print only results, one per line: host:port for open ports, "
+                             "an address per live host, a summary for pings")
 
     parser.add_argument("--no-audit", action="store_true",
                         help="skip the security audit of open ports")
@@ -1170,23 +968,25 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--baseline compares port scans: give it one host to scan")
     if args.fail_on_change and not (args.baseline or args.diff):
         parser.error("--fail-on-change needs a --baseline or --diff to compare with")
-    console = build_console(resolve_palette(args))
+    if args.nuke and args.target and not (args.ping or args.ping_only or args.tcp_ping):
+        parser.error("--nuke goes off when a pinged host goes offline: add -P, --ping-only "
+                     "or --tcp-ping, or give no target to preview it")
+    if args.quiet and not (args.target or args.diff):
+        parser.error("-q needs a target: the menu has nothing to be quiet about")
+    console = build_console(args.color, args.quiet)
     launched_bare = not argv
 
-    if args.list_palettes or args.list_rules:
-        console.print()
-        console.print(palette_gallery() if args.list_palettes else rules_panel(RULES.values()))
+    if args.list_rules:
+        console.print(rules_panel(RULES.values()))
         return 0
 
     try:
-        if args.nuke:
+        if args.nuke and not args.target:
             if not can_play(console):
                 notice(console, "this terminal is too small or not interactive", "rs.warn")
                 return 1
-            detonate(console, args.target or DEMO_TARGET)
+            detonate(console, DEMO_TARGET)
             return 0
-
-        boot(console, animate=not args.no_anim)
 
         if args.net_info:
             do_network_info(console)
@@ -1219,14 +1019,15 @@ def main(argv: list[str] | None = None) -> int:
         target = resolve_or_report(console, args.target)
         if target is None:
             return 2
-        console.print(target_panel(target))
 
         if args.ping or args.ping_only or args.tcp_ping:
             pings = do_ping(console, target, args.count, args.interval, args.timeout_ms,
-                            port=args.tcp_ping, animate=not args.no_anim)
+                            port=args.tcp_ping, nuke=args.nuke)
         if args.ping_only:
             return 0 if export_pings(console, target, *pings, args.json, args.csv,
                                      args.tcp_ping) else 1
+        if args.ping or args.tcp_ping:
+            console.print()
 
         try:
             ports = port_list(args.ports, args.exclude)
@@ -1239,8 +1040,7 @@ def main(argv: list[str] | None = None) -> int:
 
         view = do_scan(console, target, ports, args.workers, args.timeout,
                        not args.no_banner, args.rate)
-        findings = [] if args.no_audit else do_audit(
-            console, target, view, args.ignore, animate=not args.no_anim)
+        findings = [] if args.no_audit else do_audit(console, target, view, args.ignore)
         changes = do_compare(console, target, view, ports, baseline) if baseline else None
         exported = export_results(console, target, view, args.json, args.csv,
                                   args.sarif, findings, changes, html_path=args.html,
@@ -1262,7 +1062,7 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         if launched_bare and sys.stdin and sys.stdin.isatty():
             try:
-                console.input("\n[rs.muted]press enter to close[/] ")
+                console.input("\nPress Enter to close. ")
             except (EOFError, KeyboardInterrupt):
                 pass
 

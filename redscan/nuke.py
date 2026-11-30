@@ -1,15 +1,13 @@
 """The offline alarm: when a host stops answering, it gets a proper send-off.
 
-The ping monitor calls :func:`detonate` the moment a target that *was* replying
-goes dark. What follows is a warhead, one white-out, a shockwave that flattens
+With ``--nuke``, the ping monitor calls :func:`detonate` the moment a target
+that *was* replying goes dark. What follows is a warhead, one white-out, a shockwave that flattens
 the skyline, a mushroom cloud that climbs and rolls, and then fallout.
 
 None of it is canned. Every frame is computed from density fields, which lets it
 keep the promises the rest of RedScan keeps:
 
 * every glyph is printable ASCII, so it draws on any terminal and any code page
-* every colour comes from the active palette, so it burns red by default and
-  does something considerably stranger under ``--trip``
 * a frame is a pure function of time, so the sequence scales to whatever
   terminal it lands in, can be tested without one, and drops frames rather than
   running long on a slow console
@@ -27,7 +25,27 @@ from rich.console import Console, RenderableType
 from rich.live import Live
 from rich.text import Text
 
-from .theme import blend, heat_stops, ramp_color, role
+
+# The fire, darkest to brightest. The rest of RedScan sticks to named ANSI colours;
+# this is the one place that needs a real gradient.
+SKY = "#2B0509"
+CORE = "#E8102B"
+FIRE = ("#4A0E0E", "#8B0000", "#C81E3A", "#E8102B", "#FF3B2E", "#FF6B4A", "#FFB3A0")
+
+
+def blend(start: str, end: str, t: float) -> str:
+    """Linear interpolation between two hex colours."""
+    a = [int(start[i:i + 2], 16) for i in (1, 3, 5)]
+    b = [int(end[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#{:02X}{:02X}{:02X}".format(*(round(x + (y - x) * t) for x, y in zip(a, b)))
+
+
+def ramp_color(t: float, stops: list[str]) -> str:
+    """Sample a multi-stop gradient at ``t`` in [0, 1]."""
+    t = min(max(t, 0.0), 1.0)
+    span = 1.0 / (len(stops) - 1)
+    idx = min(int(t / span), len(stops) - 2)
+    return blend(stops[idx], stops[idx + 1], (t - idx * span) / span)
 
 # Terminal cells are about twice as tall as they are wide. The cloud is worked
 # out in "row units" and multiplied back up so that it comes out round.
@@ -622,7 +640,7 @@ class Detonation:
 
     def backdrop(self, t: float) -> str:
         """The sky colour outside the scene, so the flash can fill the terminal."""
-        return blend(blend(_BLACK, role("void"), 0.22), _WHITE, self.flash(t))
+        return blend(blend(_BLACK, SKY, 0.22), _WHITE, self.flash(t))
 
     def render(self, t: float) -> Text:
         """The whole scene at ``t`` seconds in, exactly ``width`` by ``height``."""
@@ -648,10 +666,10 @@ class Detonation:
     def _compose(self, canvas: _Canvas, t: float, tau: float) -> Text:
         """Flatten the canvas to text, one styled run per stretch of alike cells."""
         flash = self.flash(t)
-        stops = [*heat_stops(), _WHITE]
+        stops = [*FIRE, _WHITE]
         foreground = [ramp_color(i / (_LEVELS - 1), stops) for i in range(_LEVELS)]
-        sky = blend(_BLACK, role("void"), 0.22)
-        fire = role("core")
+        sky = blend(_BLACK, SKY, 0.22)
+        fire = CORE
         background = [
             blend(sky, fire, 0.46 * (i / (_GLOW_LEVELS - 1)) ** 1.9)
             for i in range(_GLOW_LEVELS)

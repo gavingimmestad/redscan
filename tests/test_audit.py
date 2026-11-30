@@ -376,7 +376,6 @@ class RuleListTests(unittest.TestCase):
         for result in results:
             view.record(result)
         with mock.patch.object(cli, "build_console", return_value=console), \
-                mock.patch.object(cli, "boot"), \
                 mock.patch.object(cli, "do_scan", return_value=view), \
                 mock.patch.object(cli, "inspect_ports"):
             return cli.main(list(argv)), console.export_text()

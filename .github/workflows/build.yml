@@ -26,7 +26,7 @@ jobs:
         run: python -m pytest -q
 
       - name: Smoke test (source)
-        run: python run_redscan.py 127.0.0.1 -p 135,445 --no-anim
+        run: python run_redscan.py 127.0.0.1 -p 135,445
 
       - name: Build executable
         run: ./build.ps1
@@ -35,8 +35,8 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true  # fail on any non-zero exit, not just the last
           ./dist/redscan.exe --version
-          ./dist/redscan.exe 127.0.0.1 -p 135,445 --no-anim
-          ./dist/redscan.exe 127.0.0.1 --ping-only -c 2 -i 0.2 --no-anim
+          ./dist/redscan.exe 127.0.0.1 -p 135,445
+          ./dist/redscan.exe 127.0.0.1 --ping-only -c 2 -i 0.2
 
       - uses: actions/upload-artifact@v7
         with:

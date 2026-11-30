@@ -14,14 +14,15 @@ import sys
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
-from rich.console import Console, RenderableType
+from rich.console import Console, Group, RenderableType
+from rich.text import Text
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from redscan.net import PingStats, Pong, Target  # noqa: E402
 from redscan.nuke import DURATION, FLASH, IMPACT, Detonation  # noqa: E402
-from redscan.theme import build_theme, set_palette  # noqa: E402
-from redscan.ui import ping_panel  # noqa: E402
+from redscan.theme import THEME  # noqa: E402
+from redscan.ui import ping_line, target_line  # noqa: E402
 
 FONTS = ("consola.ttf", "CascadiaMono.ttf", "DejaVuSansMono.ttf", "Menlo.ttc")
 BOLD_FONTS = ("consolab.ttf", "CascadiaMono.ttf", "DejaVuSansMono-Bold.ttf", "Menlo.ttc")
@@ -55,7 +56,7 @@ class Painter:
         self.cell_h = ascent + descent + 1
         self.console = Console(file=io.StringIO(), width=width, height=height,
                                force_terminal=True, color_system="truecolor",
-                               legacy_windows=False, theme=build_theme())
+                               legacy_windows=False, theme=THEME)
 
     def paint_renderable(self, renderable: RenderableType, backdrop: str) -> Image.Image:
         size = (self.width * self.cell_w, self.height * self.cell_h)
@@ -100,7 +101,8 @@ def ping_story(painter: Painter, label: str) -> list[tuple[Image.Image, float]]:
                 else Pong(seq, None, error="no reply"))
         stats.add(pong)
         history.append(pong)
-        panel = ping_panel(target, stats, history, painter.width)
+        panel = Group(Text.assemble("PING ", target_line(target)),
+                      *(ping_line(target.ip, reply) for reply in history))
         story.append((painter.paint_renderable(panel, backdrop), PING_STEP))
     return story
 
@@ -149,7 +151,6 @@ def main() -> None:
     parser.add_argument("--width", type=int, default=100)
     parser.add_argument("--height", type=int, default=34)
     parser.add_argument("--label", default="192.168.1.50")
-    parser.add_argument("--palette", default="red")
     parser.add_argument("--font-size", type=int, default=14)
     parser.add_argument("--fps", type=int, default=12)
     parser.add_argument("--columns", type=int, default=3)
@@ -158,7 +159,6 @@ def main() -> None:
     parser.add_argument("--gif", type=Path)
     args = parser.parse_args()
 
-    set_palette(args.palette)
     scene = Detonation(args.width, args.height, args.label)
     painter = Painter(args.width, args.height, args.font_size)
     if args.sheet:

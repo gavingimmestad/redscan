@@ -1,4 +1,4 @@
-"""Tests for argument parsing, palette selection and the menu wiring."""
+"""Tests for argument parsing, the menu, exports and the flows main runs."""
 
 from __future__ import annotations
 
@@ -9,124 +9,22 @@ import json
 import pytest
 from rich.console import Console
 
-from redscan import cli, theme
+from redscan import cli
 from redscan.audit import Finding
 from redscan.net import Pong, PortResult, Target
+from redscan.theme import THEME
 from redscan.ui import ScanView
 
 TARGET = Target(raw="10.0.0.5", ip="10.0.0.5")
 
 
-@pytest.fixture(autouse=True)
-def reset_palette():
-    cli._theme_depth = 0
-    yield
-    theme.set_palette(theme.DEFAULT_PALETTE)
-    cli._theme_depth = 0
-
-
 def make_console(width: int = 100) -> Console:
-    return Console(file=io.StringIO(), theme=theme.THEME, width=width,
+    return Console(file=io.StringIO(), theme=THEME, width=width,
                    force_terminal=True, record=True)
 
 
 def parse(*argv: str):
     return cli.build_parser().parse_args(list(argv))
-
-
-# --- Palette flags ------------------------------------------------------------
-
-def test_no_flags_means_red():
-    assert cli.resolve_palette(parse()) == "red"
-
-
-def test_palette_flag_is_honoured():
-    assert cli.resolve_palette(parse("--palette", "vapor")) == "vapor"
-
-
-def test_trip_picks_something_psychedelic():
-    assert cli.resolve_palette(parse("--trip")) in cli.PSYCHEDELIC
-
-
-def test_trip_never_picks_red():
-    """--trip has one job."""
-    for _ in range(40):
-        assert cli.resolve_palette(parse("--trip")) != "red"
-
-
-def test_explicit_palette_beats_trip():
-    assert cli.resolve_palette(parse("--trip", "--palette", "oil")) == "oil"
-
-
-def test_palette_flag_rejects_nonsense():
-    with pytest.raises(SystemExit):
-        parse("--palette", "beige")
-
-
-def test_psychedelic_list_matches_the_palettes_marked_as_such():
-    assert cli.PSYCHEDELIC == sorted(
-        name for name, p in theme.PALETTES.items() if p.psychedelic
-    )
-    assert "red" not in cli.PSYCHEDELIC
-
-
-# --- apply_palette ------------------------------------------------------------
-
-def test_apply_palette_switches_the_active_palette():
-    console = make_console()
-    assert cli.apply_palette(console, "ultra").name == "ultra"
-    assert theme.active_palette().name == "ultra"
-
-
-def test_apply_palette_repaints_the_console_theme():
-    console = make_console()
-    before = console.get_style("rs.border")
-    cli.apply_palette(console, "oil")
-    assert console.get_style("rs.border") != before
-
-
-def test_apply_palette_does_not_stack_themes_forever():
-    """Pressing 8 repeatedly must not grow the console's theme stack."""
-    console = make_console()
-    for name in ("acid", "vapor", "oil", "ultra", "kaleido", "red"):
-        cli.apply_palette(console, name)
-    assert cli._theme_depth == 1
-
-
-def test_apply_palette_can_return_to_red():
-    console = make_console()
-    cli.apply_palette(console, "kaleido")
-    assert cli.apply_palette(console, "red").name == "red"
-    assert not theme.is_tripping()
-
-
-# --- Swatches and the gallery -------------------------------------------------
-
-@pytest.mark.parametrize("width", [1, 8, 22, 60])
-def test_swatch_is_exactly_its_width(width):
-    assert len(cli.swatch(theme.PALETTES["acid"], width).plain) == width
-
-
-def test_swatch_colours_every_cell():
-    chip = cli.swatch(theme.PALETTES["kaleido"], 22)
-    assert len(chip.spans) == 22
-    assert len({str(s.style) for s in chip.spans}) > 5
-
-
-def test_gallery_lists_every_palette_with_its_blurb():
-    console = make_console(120)
-    console.print(cli.palette_gallery())
-    out = console.export_text().replace("\n", " ")
-    for name, palette in theme.PALETTES.items():
-        assert name in out
-        assert palette.blurb.split(":")[0][:20] in out
-
-
-def test_gallery_marks_the_psychedelic_ones():
-    console = make_console(120)
-    console.print(cli.palette_gallery())
-    out = console.export_text()
-    assert out.count("*") >= len(cli.PSYCHEDELIC)
 
 
 # --- Parser -------------------------------------------------------------------
@@ -140,7 +38,7 @@ def test_defaults_are_unchanged_from_1_0():
     assert args.timeout == 0.6
     assert args.timeout_ms == 1200
     assert args.target is None
-    assert not args.no_anim
+    assert args.color == "auto" and not args.quiet and not args.nuke
 
 
 def test_existing_flags_still_parse():
@@ -157,10 +55,6 @@ def test_existing_flags_still_parse():
     assert args.csv == "out.csv"
 
 
-def test_list_palettes_is_a_flag():
-    assert parse("--list-palettes").list_palettes
-
-
 def test_version_exits_cleanly():
     with pytest.raises(SystemExit) as exc:
         parse("--version")
@@ -169,56 +63,20 @@ def test_version_exits_cleanly():
 
 # --- main ---------------------------------------------------------------------
 
-def test_list_palettes_prints_and_exits_zero(monkeypatch, capsys):
-    monkeypatch.setattr(cli, "build_console", lambda palette="red": make_console(120))
-    assert cli.main(["--list-palettes"]) == 0
-
-
-def test_list_palettes_skips_the_boot_animation(monkeypatch):
-    """Listing colours should be instant, not sit through the intro."""
-    monkeypatch.setattr(cli, "build_console", lambda palette="red": make_console(120))
-    monkeypatch.setattr(cli, "boot", lambda *a, **k: pytest.fail("boot ran"))
-    assert cli.main(["--list-palettes"]) == 0
-
-
-def test_main_applies_the_requested_palette(monkeypatch):
-    monkeypatch.setattr(cli, "build_console",
-                        lambda palette="red": (theme.set_palette(palette),
-                                               make_console(120))[1])
-    monkeypatch.setattr(cli, "boot", lambda *a, **k: None)
-    monkeypatch.setattr(cli, "do_network_info", lambda console: None)
-    assert cli.main(["--palette", "vapor", "--net-info"]) == 0
-    assert theme.active_palette().name == "vapor"
-
-
 def test_bad_port_spec_is_reported_not_raised(monkeypatch):
-    monkeypatch.setattr(cli, "build_console", lambda palette="red": make_console(120))
-    monkeypatch.setattr(cli, "boot", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "build_console", lambda *a, **k: make_console(120))
     monkeypatch.setattr(cli, "resolve_or_report",
                         lambda console, host: cli.Target(raw=host, ip="127.0.0.1"))
     assert cli.main(["127.0.0.1", "-p", "not-ports"]) == 2
 
 
 def test_unresolvable_target_returns_two(monkeypatch):
-    monkeypatch.setattr(cli, "build_console", lambda palette="red": make_console(120))
-    monkeypatch.setattr(cli, "boot", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "build_console", lambda *a, **k: make_console(120))
     monkeypatch.setattr(cli, "resolve_or_report", lambda console, host: None)
     assert cli.main(["nope.invalid"]) == 2
 
 
 # --- Menu ---------------------------------------------------------------------
-
-def test_menu_has_a_repaint_entry():
-    keys = {key for key, _, _ in cli.MENU}
-    assert "8" in keys
-    assert "q" in keys
-
-
-def test_menu_repaint_blurb_lists_the_palettes():
-    blurb = next(b for key, _, b in cli.MENU if key == "8")
-    for name in theme.PALETTES:
-        assert name in blurb
-
 
 def test_show_menu_renders_every_entry():
     console = make_console(120)
@@ -227,60 +85,6 @@ def test_show_menu_renders_every_entry():
     for _, label, _ in cli.MENU:
         assert label in out
 
-
-def test_choose_palette_repaints_from_input(monkeypatch):
-    console = make_console(120)
-    monkeypatch.setattr(cli, "ask", lambda *a, **k: "acid")
-    cli.choose_palette(console)
-    assert theme.active_palette().name == "acid"
-
-
-def test_choose_palette_accepts_random(monkeypatch):
-    console = make_console(120)
-    monkeypatch.setattr(cli, "ask", lambda *a, **k: "random")
-    cli.choose_palette(console)
-    assert theme.active_palette().name in cli.PSYCHEDELIC
-
-
-def test_choose_palette_rejects_an_unknown_name(monkeypatch):
-    console = make_console(120)
-    monkeypatch.setattr(cli, "ask", lambda *a, **k: "beige")
-    cli.choose_palette(console)
-    assert theme.active_palette().name == "red"
-    assert "unknown palette" in console.export_text()
-
-
-def test_choose_palette_on_empty_input_changes_nothing(monkeypatch):
-    console = make_console(120)
-    monkeypatch.setattr(cli, "ask", lambda *a, **k: "")
-    cli.choose_palette(console)
-    assert theme.active_palette().name == "red"
-
-
-# --- Boot ---------------------------------------------------------------------
-
-def test_boot_without_animation_prints_one_banner(monkeypatch):
-    console = make_console(100)
-    cli.boot(console, animate=False)
-    assert "RedScan" in console.export_text()
-
-
-def test_boot_step_lists_are_the_same_length():
-    """The two lists are swapped in place, so they have to line up."""
-    assert len(cli.BOOT_STEPS) == len(cli.TRIP_BOOT_STEPS)
-
-
-def test_boot_animation_runs_and_is_bounded(monkeypatch):
-    """Guard the frame budget: the intro should not become a feature film."""
-    slept: list[float] = []
-    monkeypatch.setattr(cli.time, "sleep", lambda seconds: slept.append(seconds))
-    theme.set_palette("kaleido")
-    cli.boot(make_console(100), animate=True)
-    assert slept
-    assert sum(slept) < 4.0
-
-
-# --- Ctrl+C -------------------------------------------------------------------
 
 def interrupted_scan(ip, ports, workers=0, timeout=0.0, grab=True, rate=None):
     yield PortResult(22, "open", "ssh", 1.0, "SSH-2.0-x")
@@ -294,7 +98,7 @@ def test_ctrl_c_during_a_scan_keeps_what_it_found(monkeypatch):
     text = console.export_text()
     assert (view.done, view.total) == (1, 3)
     assert "interrupted" in text
-    assert "SCAN INTERRUPTED" in text and "SSH-2.0-x" in text and "1 of 3" in text
+    assert "Stopped after 1 of 3 ports" in text and "SSH-2.0-x" in text
 
 
 def test_ctrl_c_with_nothing_found_does_not_claim_the_host_is_quiet(monkeypatch):
@@ -306,7 +110,7 @@ def test_ctrl_c_with_nothing_found_does_not_claim_the_host_is_quiet(monkeypatch)
     console = make_console(120)
     cli.do_scan(console, TARGET, [80, 81], 10, 0.1, True)
     text = console.export_text()
-    assert "cut short" in text and "quiet or shielded" not in text
+    assert "No open ports so far." in text and "No open ports." not in text
 
 
 def test_a_finished_scan_is_still_called_complete(monkeypatch):
@@ -316,26 +120,26 @@ def test_a_finished_scan_is_still_called_complete(monkeypatch):
     monkeypatch.setattr(cli, "scan_ports", complete)
     console = make_console(120)
     cli.do_scan(console, TARGET, [80], 10, 0.1, True)
-    assert "SCAN COMPLETE" in console.export_text()
+    assert "1 port in" in console.export_text()
 
 
 def test_an_interrupted_scan_says_so_in_its_exit_code(monkeypatch):
     partial = ScanView(target=TARGET, total=3)
     partial.record(PortResult(22, "open", "ssh", 1.0))
-    monkeypatch.setattr(cli, "build_console", lambda palette="red": make_console(120))
-    monkeypatch.setattr(cli, "boot", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "build_console", lambda *a, **k: make_console(120))
     monkeypatch.setattr(cli, "resolve_or_report", lambda console, host: TARGET)
     monkeypatch.setattr(cli, "do_scan", lambda *a, **k: partial)
     assert cli.main(["10.0.0.5", "-p", "22,80,443"]) == 130
 
 
-@pytest.mark.parametrize("hook,argv", [("boot", ["--net-info"]), ("detonate", ["--nuke"])])
+@pytest.mark.parametrize("hook,argv", [("do_network_info", ["--net-info"]),
+                                       ("detonate", ["--nuke"])])
 def test_ctrl_c_in_an_animation_exits_cleanly_with_no_traceback(monkeypatch, hook, argv):
     def interrupt(*args, **kwargs):
         raise KeyboardInterrupt
 
     console = make_console(120)
-    monkeypatch.setattr(cli, "build_console", lambda palette="red": console)
+    monkeypatch.setattr(cli, "build_console", lambda *a, **k: console)
     monkeypatch.setattr(cli, "can_play", lambda console: True)
     monkeypatch.setattr(cli, hook, interrupt)
     assert cli.main(argv) == 130
@@ -486,8 +290,7 @@ def test_one_bad_export_does_not_stop_the_other(tmp_path):
 
 def test_a_failed_export_shows_in_the_exit_code(monkeypatch, tmp_path):
     complete = finished_view("x")
-    monkeypatch.setattr(cli, "build_console", lambda palette="red": make_console(200))
-    monkeypatch.setattr(cli, "boot", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "build_console", lambda *a, **k: make_console(200))
     monkeypatch.setattr(cli, "resolve_or_report", lambda console, host: TARGET)
     monkeypatch.setattr(cli, "do_scan", lambda *a, **k: complete)
     assert cli.main(["10.0.0.5", "-p", "22", "--csv", str(tmp_path)]) == 1
@@ -517,8 +320,7 @@ def test_excluding_everything_is_an_error_not_an_empty_scan(exclude):
 
 def test_main_scans_without_the_excluded_ports(monkeypatch):
     seen = []
-    monkeypatch.setattr(cli, "build_console", lambda palette="red": make_console(200))
-    monkeypatch.setattr(cli, "boot", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "build_console", lambda *a, **k: make_console(200))
     monkeypatch.setattr(cli, "resolve_or_report", lambda console, host: TARGET)
     monkeypatch.setattr(cli, "do_scan", lambda c, t, ports, *a: seen.append(ports)
                         or finished_view())
@@ -527,8 +329,7 @@ def test_main_scans_without_the_excluded_ports(monkeypatch):
 
 
 def test_a_bad_exclude_spec_is_reported_not_raised(monkeypatch):
-    monkeypatch.setattr(cli, "build_console", lambda palette="red": make_console(120))
-    monkeypatch.setattr(cli, "boot", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "build_console", lambda *a, **k: make_console(120))
     monkeypatch.setattr(cli, "resolve_or_report", lambda console, host: TARGET)
     assert cli.main(["10.0.0.5", "-x", "nope"]) == 2
 
@@ -556,18 +357,16 @@ def fake_sweep(monkeypatch, alive=("10.0.0.2",)):
 def test_a_subnet_target_sweeps_instead_of_resolving(monkeypatch):
     console = make_console(140)
     fake_sweep(monkeypatch)
-    monkeypatch.setattr(cli, "build_console", lambda palette="red": console)
-    monkeypatch.setattr(cli, "boot", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "build_console", lambda *a, **k: console)
     monkeypatch.setattr(cli, "resolve_or_report", lambda *a: pytest.fail("resolved"))
     monkeypatch.setattr(cli, "do_scan", lambda *a, **k: pytest.fail("port scanned"))
     assert cli.main(["10.0.0.0/29"]) == 0
     out = console.export_text()
-    assert "10.0.0.2" in out and "6 of 6" in out
+    assert "10.0.0.2" in out and "6 addresses pinged: 1 up." in out
 
 
 def test_a_bad_subnet_returns_two(monkeypatch):
-    monkeypatch.setattr(cli, "build_console", lambda palette="red": make_console(140))
-    monkeypatch.setattr(cli, "boot", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "build_console", lambda *a, **k: make_console(140))
     assert cli.main(["10.0.0.0/8"]) == 2
 
 
@@ -580,7 +379,7 @@ def test_a_sweep_refuses_flags_it_cannot_honour(flag, capsys):
 
 def test_the_menu_sweeps_the_local_subnet_by_default(monkeypatch):
     console = make_console(140)
-    feed(console, monkeypatch, "9", "")
+    feed(console, monkeypatch, "8", "")
     seen = []
     monkeypatch.setattr(cli, "local_ip", lambda: "192.168.7.42")
     monkeypatch.setattr(cli, "do_discover", lambda c, spec, *a: seen.append(spec))
@@ -635,14 +434,14 @@ def test_compare_only_counts_ports_scanned_both_times():
                              ("10.0.0.5", {22, 80, 8080}))
     assert changes == {"opened": [443], "closed": [80]}
     out = console.export_text()
-    assert "1 NEWLY OPEN" in out and "1 NO LONGER OPEN" in out
+    assert "1 opened, 1 closed" in out
 
 
 def test_compare_with_no_changes_says_so():
     console = make_console(160)
     assert cli.do_compare(console, TARGET, scanned(22), [22], (None, {22})) == {
         "opened": [], "closed": []}
-    assert "NO CHANGES" in console.export_text()
+    assert ": none" in console.export_text()
 
 
 def test_compare_warns_when_the_baseline_was_another_host():
@@ -660,8 +459,7 @@ def test_an_interrupted_scan_is_not_compared():
 def test_main_compares_and_records_the_changes(monkeypatch, tmp_path):
     before = write_baseline(tmp_path, 22)
     after = tmp_path / "after.json"
-    monkeypatch.setattr(cli, "build_console", lambda palette="red": make_console(200))
-    monkeypatch.setattr(cli, "boot", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "build_console", lambda *a, **k: make_console(200))
     monkeypatch.setattr(cli, "resolve_or_report", lambda console, host: TARGET)
     monkeypatch.setattr(cli, "do_scan", lambda *a, **k: scanned(3306))
     assert cli.main(["10.0.0.5", "-p", "22,3306", "--no-audit", "--baseline", before,
@@ -671,8 +469,7 @@ def test_main_compares_and_records_the_changes(monkeypatch, tmp_path):
 
 
 def test_main_stops_before_scanning_on_a_bad_baseline(monkeypatch, tmp_path):
-    monkeypatch.setattr(cli, "build_console", lambda palette="red": make_console(200))
-    monkeypatch.setattr(cli, "boot", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "build_console", lambda *a, **k: make_console(200))
     monkeypatch.setattr(cli, "resolve_or_report", lambda console, host: TARGET)
     monkeypatch.setattr(cli, "do_scan", lambda *a, **k: pytest.fail("scanned"))
     assert cli.main(["10.0.0.5", "--baseline", str(tmp_path / "nope.json")]) == 2
@@ -696,7 +493,7 @@ def test_the_html_report_is_a_page_with_the_scan_on_it(tmp_path):
     page = path.read_text(encoding="utf-8")
     assert page.startswith("<!DOCTYPE html>")
     assert "<title>RedScan report: 10.0.0.5</title>" in page
-    assert "1000" in page and "SCAN COMPLETE" in page
+    assert "1000" in page and "Scan report for" in page
     assert "SECURITY AUDIT" not in page        # the audit did not run
 
 
@@ -705,8 +502,8 @@ def test_the_html_report_carries_the_audit_and_the_changes():
     finding = Finding("exposed-telnet", "high", 1000, "Telnet exposed", "why", "fix it")
     page = cli.html_report(TARGET, finished_view("x"), [finding],
                            {"opened": [1000], "closed": [22]}, audited=True)
-    assert "SECURITY AUDIT" in page and "Telnet exposed" in page
-    assert "CHANGES SINCE BASELINE" in page and "newly open" in page
+    assert "Audit:" in page and "Telnet exposed" in page
+    assert "Changes since the baseline" in page and "now open" in page
 
 
 def test_a_banner_cannot_write_html_into_the_report():
@@ -750,8 +547,7 @@ def test_the_rate_reaches_the_scanner(monkeypatch):
 
 def run_against_baseline(monkeypatch, tmp_path, baseline_ports, now_open, *flags):
     before = write_baseline(tmp_path, *baseline_ports)
-    monkeypatch.setattr(cli, "build_console", lambda palette="red": make_console(200))
-    monkeypatch.setattr(cli, "boot", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "build_console", lambda *a, **k: make_console(200))
     monkeypatch.setattr(cli, "resolve_or_report", lambda console, host: TARGET)
     monkeypatch.setattr(cli, "do_scan", lambda *a, **k: scanned(*now_open))
     return cli.main(["10.0.0.5", "-p", "22,80", "--no-audit", "--baseline", before, *flags])
@@ -783,8 +579,7 @@ def test_a_sweep_exports_its_hosts(monkeypatch, tmp_path):
     fake_sweep(monkeypatch, alive=("10.0.0.6", "10.0.0.2"))
     from redscan import net
     monkeypatch.setattr(net, "_reverse_dns", lambda ip: "=cmd()" if ip == "10.0.0.6" else None)
-    monkeypatch.setattr(cli, "build_console", lambda palette="red": make_console(200))
-    monkeypatch.setattr(cli, "boot", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "build_console", lambda *a, **k: make_console(200))
     assert cli.main(["10.0.0.0/29", "--json", str(json_path), "--csv", str(csv_path)]) == 0
     data = json.loads(json_path.read_text(encoding="utf-8"))
     assert (data["subnet"], data["complete"]) == ("10.0.0.0/29", True)
@@ -796,15 +591,14 @@ def test_a_sweep_exports_its_hosts(monkeypatch, tmp_path):
 
 def test_a_failed_sweep_export_shows_in_the_exit_code(monkeypatch, tmp_path):
     fake_sweep(monkeypatch)
-    monkeypatch.setattr(cli, "build_console", lambda palette="red": make_console(200))
-    monkeypatch.setattr(cli, "boot", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "build_console", lambda *a, **k: make_console(200))
     assert cli.main(["10.0.0.0/29", "--json", str(tmp_path)]) == 1
 
 
 def test_the_menu_sweep_exports_too(monkeypatch, tmp_path):
     json_path = tmp_path / "hosts.json"
     console = make_console(140)
-    feed(console, monkeypatch, "9", "10.0.0.0/30")
+    feed(console, monkeypatch, "8", "10.0.0.0/30")
     fake_sweep(monkeypatch, alive=("10.0.0.1",))
     assert cli.interactive(console, parse("--json", str(json_path))) == 0
     assert json.loads(json_path.read_text(encoding="utf-8"))["hosts"][0]["ip"] == "10.0.0.1"
@@ -820,8 +614,7 @@ def fake_pings(monkeypatch, *latencies):
         return Pong(0, latency, 64) if latency is not None else Pong(0, None, error="no reply")
     monkeypatch.setattr(cli, "icmp_ping", ping)
     monkeypatch.setattr(cli, "tcp_ping", ping)
-    monkeypatch.setattr(cli, "build_console", lambda palette="red": make_console(140))
-    monkeypatch.setattr(cli, "boot", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "build_console", lambda *a, **k: make_console(140))
     monkeypatch.setattr(cli, "resolve_or_report", lambda console, host: TARGET)
 
 
@@ -928,8 +721,7 @@ def test_the_markdown_tls_table_shows_the_certificate():
 
 def test_main_writes_the_markdown(monkeypatch, tmp_path):
     path = tmp_path / "report.md"
-    monkeypatch.setattr(cli, "build_console", lambda palette="red": make_console(200))
-    monkeypatch.setattr(cli, "boot", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "build_console", lambda *a, **k: make_console(200))
     monkeypatch.setattr(cli, "resolve_or_report", lambda console, host: TARGET)
     monkeypatch.setattr(cli, "do_scan", lambda *a, **k: finished_view("x"))
     assert cli.main(["10.0.0.5", "-p", "22", "--no-audit", "--markdown", str(path)]) == 0
@@ -989,8 +781,7 @@ def test_junit_needs_the_audit_and_a_port_scan(capsys):
 
 def test_main_writes_junit(monkeypatch, tmp_path):
     out = tmp_path / "audit.xml"
-    monkeypatch.setattr(cli, "build_console", lambda palette="red": make_console(200))
-    monkeypatch.setattr(cli, "boot", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "build_console", lambda *a, **k: make_console(200))
     monkeypatch.setattr(cli, "resolve_or_report", lambda console, host: TARGET)
     monkeypatch.setattr(cli, "do_scan", lambda *a, **k: scanned(23))
     monkeypatch.setattr(cli, "do_audit", lambda *a, **k: [issue("exposed-telnet", "high", 23)])
@@ -1016,7 +807,7 @@ def test_diff_reports_ports_and_findings_both_ways(tmp_path):
     assert [f.id for f in diff["new_findings"]] == ["exposed-database"]
     assert diff["resolved_findings"] == [("exposed-telnet", 23)]
     out = console.export_text()
-    assert "NEW FINDINGS" in out and "no longer found: exposed-telnet on 23" in out
+    assert "New findings: 1" in out and "no longer found: exposed-telnet on 23" in out
 
 
 def test_diff_of_identical_exports_is_quiet(tmp_path):
@@ -1024,7 +815,7 @@ def test_diff_of_identical_exports_is_quiet(tmp_path):
     console = make_console(200)
     diff = cli.do_diff(console, old, old)
     assert diff["opened"] == diff["closed"] == diff["new_findings"] == []
-    assert "NO CHANGES" in console.export_text()
+    assert ": none" in console.export_text()
 
 
 def test_diff_warns_about_other_hosts_and_other_port_lists(tmp_path):
@@ -1059,8 +850,7 @@ def test_diff_refuses_a_file_with_a_broken_finding(tmp_path, finding):
 
 
 def run_diff(monkeypatch, *argv: str) -> int:
-    monkeypatch.setattr(cli, "build_console", lambda palette="red": make_console(200))
-    monkeypatch.setattr(cli, "boot", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "build_console", lambda *a, **k: make_console(200))
     monkeypatch.setattr(cli, "do_scan", lambda *a, **k: pytest.fail("scanned"))
     return cli.main(list(argv))
 
@@ -1087,13 +877,13 @@ def test_diff_refuses_flags_it_would_ignore(extra, capsys):
     assert "--diff" in capsys.readouterr().err
 
 
-def test_exports_carry_the_threat_score(tmp_path):
+def test_exports_carry_the_risk_score(tmp_path):
     view = scanned(23)
     findings = [issue("exposed-telnet", "critical", 23)]
     cli.export_results(make_console(200), TARGET, view, str(tmp_path / "a.json"), None,
                        findings=findings, audited=True, markdown_path=str(tmp_path / "a.md"))
     data = json.loads((tmp_path / "a.json").read_text(encoding="utf-8"))
-    assert data["threat"] == {"score": 40, "level": "HIGH"}
-    assert "**Threat score: 40/100, HIGH.**" in (tmp_path / "a.md").read_text(encoding="utf-8")
+    assert data["risk"] == {"score": 40, "level": "high"}
+    assert "**Risk score: 40/100, high.**" in (tmp_path / "a.md").read_text(encoding="utf-8")
     cli.export_results(make_console(200), TARGET, view, str(tmp_path / "b.json"), None)
-    assert "threat" not in json.loads((tmp_path / "b.json").read_text(encoding="utf-8"))
+    assert "risk" not in json.loads((tmp_path / "b.json").read_text(encoding="utf-8"))
