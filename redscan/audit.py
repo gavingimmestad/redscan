@@ -232,6 +232,15 @@ HTTP_HEADERS = Rule(
 HTTP_VERSION = Rule(
     "http-version-disclosure", "Web server discloses its version", "info", "low",
     "Strip version details from response headers.", "T1592.002", "CWE-200")
+HTTP_BASIC_CLEARTEXT = Rule(
+    "http-basic-auth-cleartext", "Password prompt over plain HTTP", "medium", "high",
+    "Serve the login over HTTPS only and redirect plain HTTP to it.", "T1040", "CWE-319",
+    "Basic authentication sends the username and password with every request, only "
+    "base64-encoded, so anyone on the path can read them.")
+HTTP_DIRECTORY_LISTING = Rule(
+    "http-directory-listing", "Web server lists a directory's files", "low", "medium",
+    "Turn off automatic indexes (Options -Indexes in Apache, autoindex off in nginx) or "
+    "put an index page there.", "T1083", "CWE-548")
 COOKIE_NOT_SECURE = Rule(
     "http-cookie-not-secure", "Cookie on an HTTPS service lacks the Secure flag", "low", "medium",
     "Add Secure, so browsers never send the cookie over plain HTTP.", "T1539", "CWE-614")
@@ -259,10 +268,22 @@ def _cookie_findings(port: int, cookies: list[str], over_tls: bool,
             yield rule.at(port, public, f"Set without it: {', '.join(names[:5])}{more}.")
 
 
+# Apache and nginx say "Index of /", Python's http.server and Tomcat "Directory listing for /".
+_LISTING_TITLE = re.compile(r"^(index of|directory listing for) /", re.IGNORECASE)
+_BASIC = re.compile(r"(^|,)\s*basic\b", re.IGNORECASE)
+
+
 def _http_findings(port: int, http: dict, over_tls: bool, public: bool) -> Iterator[Finding]:
     status, headers = http["status"], http["headers"]
     if status == 400:        # it rejected our request outright; its headers say nothing
         return
+    if not over_tls and status == 401 and _BASIC.search(headers.get("www-authenticate", "")):
+        yield HTTP_BASIC_CLEARTEXT.at(port, public)
+    title = http.get("title") or ""
+    if status == 200 and _LISTING_TITLE.match(title):
+        yield HTTP_DIRECTORY_LISTING.at(port, public,
+                                        f"The page at / is titled \"{clean(title, 80)}\": "
+                                        "anyone can browse the files under it.")
     yield from _cookie_findings(port, http.get("cookies", []), over_tls, public)
     redirect = 300 <= status < 400
     if not over_tls and not (redirect and

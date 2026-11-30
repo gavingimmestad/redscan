@@ -755,7 +755,8 @@ def _tls_facts(tls: ssl.SSLSocket) -> dict:
 
 
 _HTTP_KEPT = ("server", "x-powered-by", "location", "strict-transport-security",
-              "content-security-policy", "x-content-type-options", "x-frame-options")
+              "content-security-policy", "x-content-type-options", "x-frame-options",
+              "www-authenticate")
 
 
 HTTP_READ_LIMIT = 65536     # bytes of a page read looking for its <title>

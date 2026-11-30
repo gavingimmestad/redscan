@@ -38,7 +38,7 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   `Server` headers (`OpenSSH 9.6p1`, `nginx 1.24.0`), and the title of every web page
   it finds.
 - Probes seven UDP services with `-U`: DNS, NTP, NetBIOS, SNMP, SSDP, mDNS and memcached.
-- Audits every open port against 46 rules. It checks TLS certificates, protocol versions
+- Audits every open port against 48 rules. It checks TLS certificates, protocol versions
   and ciphers, STARTTLS on mail and FTP, HTTP security headers and cookies, the key
   exchanges, ciphers, MACs and host keys SSH servers offer, and banners from releases
   with known backdoors or bugs. Each finding has a severity, a fix, and MITRE ATT&CK and
@@ -279,9 +279,11 @@ After a scan, RedScan looks more closely at what answered:
   port their banner showed up on. A service that says no is flagged. One that never
   answers is not, since silence proves nothing.
 - **HTTP** gets one `GET /`, read as far as the page title and never past 64 KB. The
-  response headers and cookies are checked: missing
-  HSTS, CSP, `X-Content-Type-Options` and frame protection, cleartext with no redirect,
-  `Server` headers that give away a version, cookies without `Secure` or `HttpOnly`.
+  response headers and cookies are checked: missing HSTS, CSP, `X-Content-Type-Options`
+  and frame protection, cleartext with no redirect, `Server` headers that give away a
+  version, cookies without `Secure` or `HttpOnly`, and a Basic password prompt over
+  plain HTTP. A page titled `Index of /` or `Directory listing for /` is flagged as a
+  directory listing.
 - **Banners** are checked for SSH protocol 1, OpenSSH releases affected by regreSSHion
   (CVE-2024-6387), and the backdoored vsftpd 2.3.4 and ProFTPD 1.3.3c. Version rules
   can't see distribution backports, so treat a hit as a reason to check the package.
