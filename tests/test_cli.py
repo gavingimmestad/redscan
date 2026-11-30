@@ -66,13 +66,13 @@ def test_version_exits_cleanly():
 def test_bad_port_spec_is_reported_not_raised(monkeypatch):
     monkeypatch.setattr(cli, "build_console", lambda *a, **k: make_console(120))
     monkeypatch.setattr(cli, "resolve_or_report",
-                        lambda console, host: cli.Target(raw=host, ip="127.0.0.1"))
+                        lambda console, host, ipv6=False: cli.Target(raw=host, ip="127.0.0.1"))
     assert cli.main(["127.0.0.1", "-p", "not-ports"]) == 2
 
 
 def test_unresolvable_target_returns_two(monkeypatch):
     monkeypatch.setattr(cli, "build_console", lambda *a, **k: make_console(120))
-    monkeypatch.setattr(cli, "resolve_or_report", lambda console, host: None)
+    monkeypatch.setattr(cli, "resolve_or_report", lambda console, host, ipv6=False: None)
     assert cli.main(["nope.invalid"]) == 2
 
 
@@ -127,7 +127,7 @@ def test_an_interrupted_scan_says_so_in_its_exit_code(monkeypatch):
     partial = ScanView(target=TARGET, total=3)
     partial.record(PortResult(22, "open", "ssh", 1.0))
     monkeypatch.setattr(cli, "build_console", lambda *a, **k: make_console(120))
-    monkeypatch.setattr(cli, "resolve_or_report", lambda console, host: TARGET)
+    monkeypatch.setattr(cli, "resolve_or_report", lambda console, host, ipv6=False: TARGET)
     monkeypatch.setattr(cli, "do_scan", lambda *a, **k: partial)
     assert cli.main(["10.0.0.5", "-p", "22,80,443"]) == 130
 
@@ -181,7 +181,7 @@ def test_enter_at_the_menu_still_means_the_default(monkeypatch):
     console = make_console(120)
     feed(console, monkeypatch, "", "")  # quick scan, then the host prompt ends input
     seen = []
-    monkeypatch.setattr(cli, "resolve_or_report", lambda c, h: seen.append(h) or None)
+    monkeypatch.setattr(cli, "resolve_or_report", lambda c, h, ipv6=False: seen.append(h) or None)
     assert cli.interactive(console, parse()) == 0
     assert seen == ["127.0.0.1"]
 
@@ -190,7 +190,7 @@ def test_input_ending_at_the_ports_prompt_does_not_start_a_scan(monkeypatch):
     """An empty answer parses as 'top', so this used to launch the wrong scan."""
     console = make_console(120)
     feed(console, monkeypatch, "2", "127.0.0.1")
-    monkeypatch.setattr(cli, "resolve_or_report", lambda c, h: TARGET)
+    monkeypatch.setattr(cli, "resolve_or_report", lambda c, h, ipv6=False: TARGET)
     monkeypatch.setattr(cli, "do_scan", lambda *a, **k: pytest.fail("scanned"))
     assert cli.interactive(console, parse()) == 0
 
@@ -199,7 +199,7 @@ def test_input_ending_at_the_ports_prompt_does_not_start_a_scan(monkeypatch):
 def test_the_menu_refuses_an_impossible_tcp_port(monkeypatch, answer):
     console = make_console(120)
     feed(console, monkeypatch, "5", "127.0.0.1", answer)
-    monkeypatch.setattr(cli, "resolve_or_report", lambda c, h: TARGET)
+    monkeypatch.setattr(cli, "resolve_or_report", lambda c, h, ipv6=False: TARGET)
     monkeypatch.setattr(cli, "do_ping", lambda *a, **k: pytest.fail("pinged"))
     assert cli.interactive(console, parse()) == 0
     assert "not a port" in console.export_text()
@@ -291,7 +291,7 @@ def test_one_bad_export_does_not_stop_the_other(tmp_path):
 def test_a_failed_export_shows_in_the_exit_code(monkeypatch, tmp_path):
     complete = finished_view("x")
     monkeypatch.setattr(cli, "build_console", lambda *a, **k: make_console(200))
-    monkeypatch.setattr(cli, "resolve_or_report", lambda console, host: TARGET)
+    monkeypatch.setattr(cli, "resolve_or_report", lambda console, host, ipv6=False: TARGET)
     monkeypatch.setattr(cli, "do_scan", lambda *a, **k: complete)
     assert cli.main(["10.0.0.5", "-p", "22", "--csv", str(tmp_path)]) == 1
     assert cli.main(["10.0.0.5", "-p", "22", "--csv", str(tmp_path / "ok.csv")]) == 0
@@ -321,7 +321,7 @@ def test_excluding_everything_is_an_error_not_an_empty_scan(exclude):
 def test_main_scans_without_the_excluded_ports(monkeypatch):
     seen = []
     monkeypatch.setattr(cli, "build_console", lambda *a, **k: make_console(200))
-    monkeypatch.setattr(cli, "resolve_or_report", lambda console, host: TARGET)
+    monkeypatch.setattr(cli, "resolve_or_report", lambda console, host, ipv6=False: TARGET)
     monkeypatch.setattr(cli, "do_scan", lambda c, t, ports, *a, **k: seen.append(ports)
                         or finished_view())
     assert cli.main(["10.0.0.5", "-p", "9100-9102", "-x", "9101", "--no-audit"]) == 0
@@ -330,7 +330,7 @@ def test_main_scans_without_the_excluded_ports(monkeypatch):
 
 def test_a_bad_exclude_spec_is_reported_not_raised(monkeypatch):
     monkeypatch.setattr(cli, "build_console", lambda *a, **k: make_console(120))
-    monkeypatch.setattr(cli, "resolve_or_report", lambda console, host: TARGET)
+    monkeypatch.setattr(cli, "resolve_or_report", lambda console, host, ipv6=False: TARGET)
     assert cli.main(["10.0.0.5", "-x", "nope"]) == 2
 
 
@@ -338,7 +338,7 @@ def test_the_menu_applies_exclude_too(monkeypatch):
     console = make_console(120)
     feed(console, monkeypatch, "2", "127.0.0.1", "80-82")
     seen = []
-    monkeypatch.setattr(cli, "resolve_or_report", lambda c, h: TARGET)
+    monkeypatch.setattr(cli, "resolve_or_report", lambda c, h, ipv6=False: TARGET)
     monkeypatch.setattr(cli, "do_scan", lambda c, t, ports, *a, **k: seen.append(ports)
                         or finished_view())
     assert cli.interactive(console, parse("-x", "81", "--no-audit")) == 0
@@ -460,7 +460,7 @@ def test_main_compares_and_records_the_changes(monkeypatch, tmp_path):
     before = write_baseline(tmp_path, 22)
     after = tmp_path / "after.json"
     monkeypatch.setattr(cli, "build_console", lambda *a, **k: make_console(200))
-    monkeypatch.setattr(cli, "resolve_or_report", lambda console, host: TARGET)
+    monkeypatch.setattr(cli, "resolve_or_report", lambda console, host, ipv6=False: TARGET)
     monkeypatch.setattr(cli, "do_scan", lambda *a, **k: scanned(3306))
     assert cli.main(["10.0.0.5", "-p", "22,3306", "--no-audit", "--baseline", before,
                      "--json", str(after)]) == 0
@@ -470,7 +470,7 @@ def test_main_compares_and_records_the_changes(monkeypatch, tmp_path):
 
 def test_main_stops_before_scanning_on_a_bad_baseline(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "build_console", lambda *a, **k: make_console(200))
-    monkeypatch.setattr(cli, "resolve_or_report", lambda console, host: TARGET)
+    monkeypatch.setattr(cli, "resolve_or_report", lambda console, host, ipv6=False: TARGET)
     monkeypatch.setattr(cli, "do_scan", lambda *a, **k: pytest.fail("scanned"))
     assert cli.main(["10.0.0.5", "--baseline", str(tmp_path / "nope.json")]) == 2
 
@@ -548,7 +548,7 @@ def test_the_rate_reaches_the_scanner(monkeypatch):
 def run_against_baseline(monkeypatch, tmp_path, baseline_ports, now_open, *flags):
     before = write_baseline(tmp_path, *baseline_ports)
     monkeypatch.setattr(cli, "build_console", lambda *a, **k: make_console(200))
-    monkeypatch.setattr(cli, "resolve_or_report", lambda console, host: TARGET)
+    monkeypatch.setattr(cli, "resolve_or_report", lambda console, host, ipv6=False: TARGET)
     monkeypatch.setattr(cli, "do_scan", lambda *a, **k: scanned(*now_open))
     return cli.main(["10.0.0.5", "-p", "22,80", "--no-audit", "--baseline", before, *flags])
 
@@ -615,7 +615,7 @@ def fake_pings(monkeypatch, *latencies):
     monkeypatch.setattr(cli, "icmp_ping", ping)
     monkeypatch.setattr(cli, "tcp_ping", ping)
     monkeypatch.setattr(cli, "build_console", lambda *a, **k: make_console(140))
-    monkeypatch.setattr(cli, "resolve_or_report", lambda console, host: TARGET)
+    monkeypatch.setattr(cli, "resolve_or_report", lambda console, host, ipv6=False: TARGET)
 
 
 def test_a_ping_run_exports_its_replies(monkeypatch, tmp_path):
@@ -722,7 +722,7 @@ def test_the_markdown_tls_table_shows_the_certificate():
 def test_main_writes_the_markdown(monkeypatch, tmp_path):
     path = tmp_path / "report.md"
     monkeypatch.setattr(cli, "build_console", lambda *a, **k: make_console(200))
-    monkeypatch.setattr(cli, "resolve_or_report", lambda console, host: TARGET)
+    monkeypatch.setattr(cli, "resolve_or_report", lambda console, host, ipv6=False: TARGET)
     monkeypatch.setattr(cli, "do_scan", lambda *a, **k: finished_view("x"))
     assert cli.main(["10.0.0.5", "-p", "22", "--no-audit", "--markdown", str(path)]) == 0
     assert path.read_text(encoding="utf-8").startswith("# RedScan report")
@@ -782,7 +782,7 @@ def test_junit_needs_the_audit_and_a_port_scan(capsys):
 def test_main_writes_junit(monkeypatch, tmp_path):
     out = tmp_path / "audit.xml"
     monkeypatch.setattr(cli, "build_console", lambda *a, **k: make_console(200))
-    monkeypatch.setattr(cli, "resolve_or_report", lambda console, host: TARGET)
+    monkeypatch.setattr(cli, "resolve_or_report", lambda console, host, ipv6=False: TARGET)
     monkeypatch.setattr(cli, "do_scan", lambda *a, **k: scanned(23))
     monkeypatch.setattr(cli, "do_audit", lambda *a, **k: [issue("exposed-telnet", "high", 23)])
     assert cli.main(["10.0.0.5", "--junit", str(out), "--fail-on", "critical"]) == 0

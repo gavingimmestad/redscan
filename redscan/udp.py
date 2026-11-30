@@ -20,7 +20,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Callable, Iterable, Iterator
 
-from .net import PortResult, clean
+from .net import PortResult, clean, family
 
 UDP_TIMEOUT = 1.5     # seconds per port, across both tries
 
@@ -184,7 +184,7 @@ def probe_udp(ip: str, port: int, timeout: float = UDP_TIMEOUT, tries: int = 2) 
     """
     service, ask, understand = UDP_PROBES[port]
     txid = random.randrange(1, 0x7FFF)
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock = socket.socket(family(ip), socket.SOCK_DGRAM)
     try:
         sock.connect((ip, port))
         for _ in range(tries):

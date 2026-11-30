@@ -366,7 +366,7 @@ def test_main_arms_the_alarm_only_when_asked(monkeypatch):
         return PingStats(), []
 
     monkeypatch.setattr(cli, "build_console", lambda *a, **k: make_console(120))
-    monkeypatch.setattr(cli, "resolve_or_report", lambda console, host: TARGET)
+    monkeypatch.setattr(cli, "resolve_or_report", lambda console, host, ipv6=False: TARGET)
     monkeypatch.setattr(cli, "do_ping", fake_ping)
     assert cli.main(["10.0.0.5", "--ping-only", "--nuke"]) == 0
     assert seen["nuke"] is True

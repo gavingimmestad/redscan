@@ -10,7 +10,7 @@ from rich.console import Console
 from rich.text import Text
 
 from .audit import SEVERITIES, Finding
-from .net import PortResult, Target, clean
+from .net import PortResult, Target, address_order, clean
 from .ui import ScanView, changes_panel, findings_table, notice
 
 
@@ -93,10 +93,6 @@ def baseline_for(console: Console, target: Target, baselines: list[tuple[str | N
     return target.ip, set()
 
 
-def _ip_order(ip: str | None) -> tuple:
-    return (ip is None, ipaddress.ip_address(ip) if ip else 0)
-
-
 def do_diff(console: Console, old_path: str, new_path: str) -> dict | None:
     """Compare two ``--json`` exports without touching the network.
 
@@ -115,7 +111,7 @@ def do_diff(console: Console, old_path: str, new_path: str) -> dict | None:
         after = {entry["ip"]: entry for entry in new}
         nothing = {"ports": {}, "findings": [], "complete": True, "queued": None}
         pairs = [(before.get(ip, nothing | {"ip": ip}), after.get(ip, nothing | {"ip": ip}))
-                 for ip in sorted(set(before) | set(after), key=_ip_order)]
+                 for ip in sorted(set(before) | set(after), key=address_order)]
     total: dict = {"opened": [], "closed": [], "new_findings": [], "resolved_findings": []}
     for then, now in pairs:
         if len(pairs) > 1:

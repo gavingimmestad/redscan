@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import io
-import ipaddress
 import socket
 import sys
 import time
@@ -26,7 +25,9 @@ from .net import (
     PingStats,
     Pong,
     Target,
+    address_order,
     discover_hosts,
+    endpoint,
     icmp_ping,
     inspect_ports,
     local_ip,
@@ -176,7 +177,7 @@ def do_scan(console: Console, target: Target, ports: list[int], workers: int,
                 progress.advance(task)
                 if result.is_open:
                     if console.quiet:
-                        say(f"{target.ip}:{result.port}")
+                        say(endpoint(target.ip, result.port))
                     progress.update(task, description=f"scanning {target.ip}, "
                                                       f"{len(view.open_ports):,} open")
                 now = time.perf_counter()
@@ -195,7 +196,7 @@ def do_scan(console: Console, target: Target, ports: list[int], workers: int,
             view.udp = sorted(scan_udp(target.ip), key=lambda r: r.port)
         if console.quiet:
             for result in view.udp_open:
-                say(f"{target.ip}:{result.port}/udp")
+                say(f"{endpoint(target.ip, result.port)}/udp")
     if inspect and view.open_ports and view.complete:
         with console.status(f"inspecting {len(view.open_ports):,} open "
                             f"port{'' if len(view.open_ports) == 1 else 's'}"):
@@ -236,7 +237,7 @@ def do_ping(console: Console, target: Target, count: int, interval: float,
     stats = PingStats()
     history: list[Pong] = []
     watch = OutageWatch()
-    label = f"{target.ip}:{port}" if port else target.ip
+    label = endpoint(target.ip, port) if port else target.ip
     endless = count <= 0
     console.print(Text.assemble("PING ", target_line(target),
                                 (f", tcp port {port}" if port else "", "rs.muted"),
@@ -346,9 +347,9 @@ def gather_targets(console: Console, specs: list[str],
                 if not finished:
                     return targets, failed, True
                 found = [Target(host.ip, host.ip, reverse=host.name)
-                         for host in sorted(hosts, key=lambda h: ipaddress.ip_address(h.ip))]
+                         for host in sorted(hosts, key=lambda h: address_order(h.ip))]
         else:
-            target = resolve_or_report(console, spec)
+            target = resolve_or_report(console, spec, args.ipv6)
             if target is None:
                 failed += 1
                 continue
@@ -412,9 +413,9 @@ def report_pass(console: Console, number: int, scans: list[HostScan]) -> None:
                                     scan.changes["closed"], f"{stamp}  {scan.target.label}"))
         if console.quiet:
             for port in scan.changes["opened"]:
-                say(f"+{scan.target.ip}:{port}")
+                say(f"+{endpoint(scan.target.ip, port)}")
             for port in scan.changes["closed"]:
-                say(f"-{scan.target.ip}:{port}")
+                say(f"-{endpoint(scan.target.ip, port)}")
 
 
 def do_watch(console: Console, targets: list[Target], ports: list[int],
@@ -474,12 +475,14 @@ def do_network_info(console: Console) -> None:
     rows = [
         ("hostname", socket.gethostname()),
         ("lan address", local_ip()),
-        ("loopback", "127.0.0.1"),
+        ("ipv6 address", local_ip(ipv6=True) or "none, no IPv6 route"),
+        ("loopback", "127.0.0.1, ::1"),
     ]
     try:
-        _, _, addresses = socket.gethostbyname_ex(socket.gethostname())
+        found = socket.getaddrinfo(socket.gethostname(), None, type=socket.SOCK_STREAM)
+        addresses = list(dict.fromkeys(info[4][0] for info in found))
         if addresses:
-            rows.append(("all addresses", ", ".join(addresses)))
+            rows.append(("all addresses", ", ".join(sorted(addresses, key=address_order))))
     except OSError:
         pass
 
@@ -507,10 +510,10 @@ def ask(console: Console, prompt: str, default: str = "") -> str:
     return answer.strip() or default
 
 
-def resolve_or_report(console: Console, host: str) -> Target | None:
+def resolve_or_report(console: Console, host: str, ipv6: bool = False) -> Target | None:
     try:
         with console.status(f"resolving {host}"):
-            return resolve(host)
+            return resolve(host, ipv6)
     except ValueError as exc:
         notice(console, str(exc), "rs.bad")
         return None
@@ -549,7 +552,7 @@ def interactive(console: Console, args: argparse.Namespace) -> int:
         host = ask(console, "Host or IP", "127.0.0.1")
         if not host:
             continue
-        target = resolve_or_report(console, host)
+        target = resolve_or_report(console, host, args.ipv6)
         if target is None:
             continue
 
@@ -611,6 +614,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-iL", "--input-list", metavar="FILE",
                         help="read more targets from a file, one or more per line, # for "
                              "comments; - reads standard input")
+    parser.add_argument("-6", "--ipv6", action="store_true",
+                        help="use host names' IPv6 addresses; by default a name with both "
+                             "kinds of address is scanned over IPv4")
     parser.add_argument("--all-hosts", action="store_true",
                         help="with a subnet, scan every address in it rather than only the "
                              "ones that answer ping")
@@ -791,7 +797,7 @@ def main(argv: list[str] | None = None) -> int:
             return 130 if not finished else 0 if exported else 1
 
         if args.ping_only:
-            target = resolve_or_report(console, specs[0])
+            target = resolve_or_report(console, specs[0], args.ipv6)
             if target is None:
                 return 2
             pings = do_ping(console, target, args.count, args.interval, args.timeout_ms,

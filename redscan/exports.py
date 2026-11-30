@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import csv
 import io
-import ipaddress
 import json
 import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote
 
 from rich.console import Console
 from rich.terminal_theme import MONOKAI
@@ -17,7 +17,7 @@ from rich.text import Text
 
 from . import __version__
 from .audit import SEVERITIES, Finding
-from .net import Host, PingStats, Pong, Target, clean
+from .net import Host, PingStats, Pong, Target, address_order, clean, endpoint
 from .theme import THEME
 from .ui import (
     ScanView,
@@ -82,17 +82,19 @@ def sarif_log(target: Target, findings: list[Finding]) -> dict:
             "results": [{
                 "ruleId": finding.id,
                 "level": SARIF_LEVEL[finding.severity],
-                "message": {"text": f"{finding.title} on {target.ip}:{finding.port}"
+                "message": {"text": f"{finding.title} on {endpoint(target.ip, finding.port)}"
                                     f"/{finding.proto}. {finding.detail}"},
                 # A network endpoint is not a file, but code scanning wants a
                 # physical location, so the endpoint doubles as the path.
                 "locations": [{
                     "physicalLocation": {
-                        "artifactLocation": {"uri": f"{target.ip}/{finding.proto}/{finding.port}"},
+                        "artifactLocation": {"uri": f"{quote(target.ip, safe='')}"
+                                                    f"/{finding.proto}/{finding.port}"},
                         "region": {"startLine": 1},
                     },
                     "logicalLocations": [{
-                        "fullyQualifiedName": f"{target.ip}:{finding.port}/{finding.proto}",
+                        "fullyQualifiedName": f"{endpoint(target.ip, finding.port)}"
+                                              f"/{finding.proto}",
                         "kind": "resource",
                     }],
                 }],
@@ -262,7 +264,7 @@ def export_results(console: Console, target: Target, view: ScanView,
 def export_hosts(console: Console, subnet: str, found: list[Host], finished: bool,
                  json_path: str | None, csv_path: str | None) -> bool:
     """Write a sweep's live hosts. Returns False if any write failed."""
-    hosts = sorted(found, key=lambda host: ipaddress.ip_address(host.ip))
+    hosts = sorted(found, key=lambda host: address_order(host.ip))
     ok = True
     if json_path:
         payload = {"subnet": subnet, "complete": finished, "hosts": [

@@ -7,7 +7,6 @@ string, because Rich parses strings as markup.
 
 from __future__ import annotations
 
-import ipaddress
 import sys
 import time
 from collections import Counter
@@ -27,7 +26,7 @@ from rich.text import Text
 
 from .audit import SEVERITIES, Finding
 from .audit import Rule as AuditRule
-from .net import SERVICES, Host, PingStats, Pong, PortResult, Target, guess_os
+from .net import SERVICES, Host, PingStats, Pong, PortResult, Target, address_order, guess_os
 from .theme import THEME
 
 LIVE_ROWS = 10           # open ports or hosts shown above the progress line while it runs
@@ -444,7 +443,7 @@ def hosts_table(hosts: list[Host]) -> Table:
     table = listing("ADDRESS", "NAME", "LATENCY", "OS GUESS")
     table.columns[1].no_wrap, table.columns[1].overflow = False, "ellipsis"
     table.columns[2].justify = "right"
-    for host in sorted(hosts, key=lambda h: ipaddress.ip_address(h.ip)):
+    for host in sorted(hosts, key=lambda h: address_order(h.ip)):
         table.add_row(host.ip, one_line(host.name), ms(host.pong.latency_ms),
                       Text(guess_os(host.pong.ttl), style="rs.muted"))
     return table
@@ -454,7 +453,7 @@ def discovery_view(subnet: str, progress: Progress, found: list[Host]) -> Render
     """A running sweep: the hosts found so far, then the progress line."""
     pieces: list[RenderableType] = []
     if found:
-        ordered = sorted(found, key=lambda h: ipaddress.ip_address(h.ip))
+        ordered = sorted(found, key=lambda h: address_order(h.ip))
         pieces.append(hosts_table(ordered[:LIVE_ROWS]))
         if len(found) > LIVE_ROWS:
             pieces.append(Text(f"and {len(found) - LIVE_ROWS:,} more", style="rs.muted"))

@@ -93,7 +93,7 @@ def args_for(*argv: str):
 
 
 def fake_resolver(monkeypatch, table: dict[str, Target]):
-    def resolve(console, host):
+    def resolve(console, host, ipv6=False):
         if host not in table:
             cli.notice(console, f"could not resolve {host!r}", "rs.bad")
         return table.get(host)

@@ -114,20 +114,60 @@ class Target:
             return False
 
 
-def resolve(host: str) -> Target:
-    """Resolve a hostname or IP into a Target, with reverse DNS when possible."""
+def family(ip: str) -> socket.AddressFamily:
+    """The socket family an address needs."""
+    return socket.AF_INET6 if ":" in ip else socket.AF_INET
+
+
+def endpoint(ip: str, port: int | str) -> str:
+    """``10.0.0.5:22``, or ``[::1]:22``, where a bare colon would be ambiguous."""
+    return f"[{ip}]:{port}" if ":" in ip else f"{ip}:{port}"
+
+
+def address_order(ip: str | None) -> tuple:
+    """A sort key that puts IPv4 before IPv6 and unknown addresses last.
+
+    ipaddress refuses to compare a v4 address with a v6 one, so sorting a mixed list
+    by the address alone raises TypeError.
+    """
+    if not ip:
+        return (1, 0, 0)
+    address = ipaddress.ip_address(ip)
+    return (0, address.version, int(address))
+
+
+def resolve(host: str, ipv6: bool = False) -> Target:
+    """Resolve a hostname or IP into a Target, with reverse DNS when possible.
+
+    A name with both kinds of address resolves to its IPv4 one, or to its IPv6 one with
+    ``ipv6``; a name with only an IPv6 address resolves to that either way. ``ipv6``
+    makes a name without one an error. Literal addresses, bracketed or not, are used
+    as they are.
+    """
     host = host.strip()
     if not host:
         raise ValueError("empty target")
+    literal = host[1:-1] if host.startswith("[") and host.endswith("]") else host
     try:
-        ip = socket.gethostbyname(host)
+        found = socket.getaddrinfo(literal, None, type=socket.SOCK_STREAM)
     except socket.gaierror as exc:
         raise ValueError(f"could not resolve {host!r}: {exc.strerror or exc}") from exc
     except UnicodeError as exc:  # empty or over-long labels fail in the idna codec
         raise ValueError(f"could not resolve {host!r}: not a valid hostname") from exc
-
-    return Target(raw=host, ip=ip, hostname=None if host == ip else host,
-                  reverse=_reverse_dns(ip))
+    by_family = {kind: [info[4][0] for info in found if info[0] == kind]
+                 for kind in (socket.AF_INET, socket.AF_INET6)}
+    order = (socket.AF_INET6,) if ipv6 else (socket.AF_INET, socket.AF_INET6)
+    addresses = next((by_family[kind] for kind in order if by_family[kind]), None)
+    if not addresses:
+        raise ValueError(f"{host!r} has no IPv6 address" if ipv6
+                         else f"could not resolve {host!r}")
+    ip = addresses[0]
+    try:
+        ipaddress.ip_address(literal)        # 0:0::1 is ::1 spelled out, not a name
+        name = None
+    except ValueError:
+        name = literal
+    return Target(raw=host, ip=ip, hostname=name, reverse=_reverse_dns(ip))
 
 
 def _reverse_dns(ip: str, deadline: float = 1.5) -> str | None:
@@ -171,14 +211,21 @@ class Pong:
 _WIN_TIME = re.compile(r"[=<]\s*(\d+)\s*[^\s=<]*\s+TTL=", re.IGNORECASE)
 _NIX_TIME = re.compile(r"time\s*[=<]\s*([\d.]+)\s*ms", re.IGNORECASE)
 _TTL = re.compile(r"ttl[=:]\s*(\d+)", re.IGNORECASE)
+# Windows prints no TTL for an IPv6 reply ("Reply from ::1: time<1ms"), so there the
+# reply is a line that ends in a time. The statistics lines never do, and the one that
+# sums up round trips is only printed when real replies came back.
+_WIN6_TIME = re.compile(r"[=<]\s*(\d+)\s*[^\s=<\d,()]*\s*$", re.MULTILINE)
 
 
 def _ping_command(ip: str, timeout_ms: int) -> list[str]:
     if IS_WINDOWS:
         return ["ping", "-n", "1", "-w", str(timeout_ms), ip]
     wait = max(1, round(timeout_ms / 1000))
-    # -W is seconds on Linux; macOS spells the overall deadline -t.
+    # -W is seconds on Linux; macOS spells the overall deadline -t, and its ping is
+    # IPv4 only, with ping6 beside it and no deadline flag (the subprocess timeout serves).
     if platform.system().lower() == "darwin":
+        if ":" in ip:
+            return ["ping6", "-c", "1", ip]
         return ["ping", "-c", "1", "-t", str(wait), ip]
     return ["ping", "-c", "1", "-W", str(wait), ip]
 
@@ -204,13 +251,18 @@ def icmp_ping(ip: str, seq: int = 0, timeout_ms: int = 1200) -> Pong:
     ttl_match = _TTL.search(out)
     ttl = int(ttl_match.group(1)) if ttl_match else None
 
-    # Only a real echo reply carries a TTL, in every language ping speaks. Windows exits
-    # 0 on "Destination host unreachable", and that sentence is translated too, so on a
-    # German machine a dead host looked alive and the offline alarm could never fire.
-    if proc.returncode != 0 or ttl_match is None:
-        return Pong(seq, None, ttl=ttl, error="no reply")
-
-    match = _WIN_TIME.search(out) if IS_WINDOWS else _NIX_TIME.search(out)
+    if IS_WINDOWS and ":" in ip:
+        match = _WIN6_TIME.search(out) if proc.returncode == 0 else None
+        if match is None:
+            return Pong(seq, None, error="no reply")
+    else:
+        # Only a real echo reply carries a TTL, in every language ping speaks. Windows
+        # exits 0 on "Destination host unreachable", and that sentence is translated too,
+        # so on a German machine a dead host looked alive and the offline alarm could
+        # never fire.
+        if proc.returncode != 0 or ttl_match is None:
+            return Pong(seq, None, ttl=ttl, error="no reply")
+        match = _WIN_TIME.search(out) if IS_WINDOWS else _NIX_TIME.search(out)
     if match:
         latency = float(match.group(1))
         # Windows prints "time<1ms" for sub-millisecond replies.
@@ -224,7 +276,7 @@ def icmp_ping(ip: str, seq: int = 0, timeout_ms: int = 1200) -> Pong:
 
 def tcp_ping(ip: str, port: int, seq: int = 0, timeout: float = 1.2) -> Pong:
     """Latency to an open TCP port - works where ICMP is firewalled off."""
-    sock = _tcp_socket(timeout)
+    sock = _tcp_socket(timeout, family(ip))
     started = time.perf_counter()
     try:
         code = sock.connect_ex((ip, port))
@@ -472,8 +524,8 @@ def _wsa_ioctl():
     return function, lambda: ctypes.byref(wintypes.DWORD())
 
 
-def _tcp_socket(timeout: float) -> socket.socket:
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+def _tcp_socket(timeout: float, kind: socket.AddressFamily = socket.AF_INET) -> socket.socket:
+    sock = socket.socket(kind, socket.SOCK_STREAM)
     if IS_WINDOWS:
         _disable_syn_retries(sock)
     sock.settimeout(timeout)
@@ -483,7 +535,7 @@ def _tcp_socket(timeout: float) -> socket.socket:
 def probe_port(ip: str, port: int, timeout: float = 0.6,
                grab: bool = True) -> PortResult:
     """Connect to one TCP port and classify the result."""
-    sock = _tcp_socket(timeout)
+    sock = _tcp_socket(timeout, family(ip))
     started = time.perf_counter()
     try:
         code = sock.connect_ex((ip, port))
@@ -761,7 +813,8 @@ def http_probe(sock: socket.socket, host: str, timeout: float = 3.0) -> dict | N
 def inspect_port(ip: str, result: PortResult, hostname: str | None = None,
                  timeout: float = 3.0) -> None:
     """Fill in ``result.tls`` and ``result.http`` for one open port."""
-    host = hostname or ip
+    # The Host header takes an IPv6 address in brackets, and without its zone.
+    host = hostname or (f"[{ip.partition('%')[0]}]" if ":" in ip else ip)
     upgrades = result.service in _STARTTLS
     verdict: dict = {}
     # Handshake the way a careful client would. Only when the certificate fails
@@ -826,19 +879,24 @@ def inspect_ports(target: Target, results: Iterable[PortResult],
 
 # --- Host discovery -----------------------------------------------------------
 
-MAX_SWEEP = 4096        # addresses, a /20: a bigger subnet is nearly always a typo
+MAX_SWEEP = 4096        # addresses, a /20 or a /116: a bigger subnet is nearly always a typo
 SWEEP_WORKERS = 64      # each one is a ping process, not a socket
 
 
-def parse_subnet(spec: str) -> ipaddress.IPv4Network:
-    """An IPv4 subnet such as ``192.168.1.0/24``; host bits are allowed and dropped."""
+def parse_subnet(spec: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network:
+    """A subnet such as ``192.168.1.0/24`` or ``fd00::/120``; host bits are dropped.
+
+    An IPv6 /64 holds 2**64 addresses, so a sweep only finds hosts in the small
+    ranges people number by hand. SLAAC and privacy addresses are out of its reach.
+    """
     try:
-        network = ipaddress.IPv4Network(spec.strip(), strict=False)
+        network = ipaddress.ip_network(spec.strip(), strict=False)
     except ValueError as exc:
         raise ValueError(f"bad subnet {spec!r}: {exc}") from None
     if network.num_addresses > MAX_SWEEP:
+        smallest = network.max_prefixlen - MAX_SWEEP.bit_length() + 1
         raise ValueError(f"{network} is {network.num_addresses:,} addresses; "
-                         f"a sweep stops at {MAX_SWEEP:,} (a /20)")
+                         f"a sweep stops at {MAX_SWEEP:,} (a /{smallest})")
     return network
 
 
@@ -930,13 +988,22 @@ def guess_os(ttl: int | None) -> str:
     return "unknown"
 
 
-def local_ip() -> str:
-    """The LAN address this machine would use to reach the outside world."""
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+def local_ip(ipv6: bool = False) -> str | None:
+    """The address this machine would use to reach the outside world.
+
+    Connecting a UDP socket only picks a route, so nothing is sent. Without a route,
+    IPv4 falls back to loopback and IPv6 gives None.
+    """
+    kind, far = (socket.AF_INET6, "2001:4860:4860::8888") if ipv6 else (socket.AF_INET,
+                                                                         "8.8.8.8")
     try:
-        sock.connect(("8.8.8.8", 80))
+        sock = socket.socket(kind, socket.SOCK_DGRAM)
+    except OSError:                          # no IPv6 stack at all
+        return None
+    try:
+        sock.connect((far, 80))
         return sock.getsockname()[0]
     except OSError:
-        return "127.0.0.1"
+        return None if ipv6 else "127.0.0.1"
     finally:
         sock.close()

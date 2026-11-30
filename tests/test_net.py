@@ -338,7 +338,7 @@ def test_parse_subnet_drops_host_bits():
     assert str(net.parse_subnet(" 192.168.1.77/24 ")) == "192.168.1.0/24"
 
 
-@pytest.mark.parametrize("spec", ["192.168.1.0/33", "300.1.1.0/24", "fe80::/64", "nope/24"])
+@pytest.mark.parametrize("spec", ["192.168.1.0/33", "300.1.1.0/24", "fe80::/129", "nope/24"])
 def test_parse_subnet_refuses_nonsense(spec):
     with pytest.raises(ValueError, match="bad subnet"):
         net.parse_subnet(spec)

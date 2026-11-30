@@ -43,6 +43,7 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
 - Pings over ICMP or TCP, with loss, jitter, a latency chart and a TTL-based OS guess.
 - Scans several hosts in one run, from the command line, a file, or a subnet: it finds
   the live hosts first, then scans each one.
+- Works over IPv6 as well as IPv4: addresses, names, small subnets, pings and UDP.
 - Compares a scan with an earlier one or two saved scans with each other, or keeps
   scanning on an interval and reports ports as they open and close.
 - Writes JSON, CSV, Markdown, HTML, SARIF and JUnit, and sets exit codes for CI.
@@ -86,6 +87,8 @@ redscan web1 web2 10.0.0.7            # several hosts, one after another
 redscan -iL hosts.txt --json run.json # targets from a file
 redscan 192.168.1.0/24 -p top         # find the live hosts, then scan each
 redscan 10.0.0.5 -U                   # TCP, then the UDP services
+redscan 2001:db8::5                   # IPv6 addresses work anywhere IPv4 ones do
+redscan example.com -6                # a name's IPv6 address instead of its IPv4 one
 
 redscan 8.8.8.8 --ping-only -c 0      # ping until Ctrl+C
 redscan 10.0.0.5 --tcp-ping 443       # latency to one port, for when ICMP is dropped
@@ -116,6 +119,19 @@ lists the hosts that answered with their reverse DNS name and an OS guess from t
 Host bits are fine (`192.168.1.77/24` sweeps `192.168.1.0/24`). A sweep stops at 4,096
 addresses (a /20), so a mistyped `/8` cannot start sixteen million pings. Hosts that drop
 ICMP won't show up, and that includes Windows machines on a public network profile.
+
+### IPv6
+
+An IPv6 address can go anywhere an IPv4 one can, bracketed or not: `::1`, `[::1]`,
+`2001:db8::5`. A name that has both kinds of address is scanned over IPv4, and over
+IPv6 with `-6`; a name that only has an IPv6 address is scanned over that either way.
+In `-q` output and in reports an IPv6 endpoint is written `[2001:db8::5]:22`.
+
+Subnets work too, within the same 4,096-address limit, which for IPv6 is a /116. That
+covers the ranges people number by hand. It can't find hosts that picked their own
+address in a /64 (SLAAC and privacy addresses), because a /64 has 2^64 of them. Give
+those hosts by address or name instead. Windows doesn't print a TTL for IPv6 ping
+replies, so there is no OS guess for them.
 
 ### UDP
 
@@ -211,6 +227,7 @@ files are treated as untrusted input.
 | `-x, --exclude` | Ports to leave out, same syntax |
 | `-U, --udp` | Probe the seven UDP services as well |
 | `-iL FILE` | Read more targets from a file, `-` for standard input |
+| `-6, --ipv6` | Scan names over IPv6. Without it a name with both kinds of address is scanned over IPv4 |
 | `--all-hosts` | With a subnet, scan every address instead of only the ones that answer ping |
 | `-P, --ping` | Ping before scanning |
 | `--ping-only` | Ping and skip the scan |

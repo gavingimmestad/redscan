@@ -54,7 +54,7 @@ class Passes:
 def run(monkeypatch, argv, *passes, console=None, stop_after=None):
     console = console or Console(file=io.StringIO(), theme=THEME, width=140, record=True)
     monkeypatch.setattr(cli, "build_console", lambda *a, **k: console)
-    monkeypatch.setattr(cli, "resolve_or_report", lambda c, host: A)
+    monkeypatch.setattr(cli, "resolve_or_report", lambda c, host, ipv6=False: A)
     fake = Passes(monkeypatch, *passes, stop_after=stop_after)
     return cli.main(argv), fake, console.export_text()
 
@@ -108,7 +108,7 @@ def test_an_interrupted_pass_ends_the_watch(monkeypatch):
 def test_quiet_watch_prints_plus_and_minus_lines(monkeypatch, capsys):
     console = Console(file=io.StringIO(), theme=THEME, quiet=True)
     monkeypatch.setattr(cli, "build_console", lambda *a, **k: console)
-    monkeypatch.setattr(cli, "resolve_or_report", lambda c, host: A)
+    monkeypatch.setattr(cli, "resolve_or_report", lambda c, host, ipv6=False: A)
     Passes(monkeypatch, (22,), (22, 8080), (8080,))
     assert cli.main(["10.0.0.1", "--watch", "60", "-q"]) == 0
     assert capsys.readouterr().out == "+10.0.0.1:8080\n-10.0.0.1:22\n"
