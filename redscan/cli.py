@@ -56,6 +56,7 @@ from .ui import (
     make_progress,
     notice,
     ping_line,
+    plural,
     ping_summary,
     risk_level,
     risk_score,
@@ -580,6 +581,79 @@ def scan_hosts(console: Console, targets: list[Target], ports: list[int],
                                   [finding for scan in scans for finding in scan.findings],
                                   time.perf_counter() - started))
     return scans
+
+
+def report_pass(console: Console, number: int, scans: list[HostScan]) -> None:
+    """One watch pass after the first: a line if nothing moved, else what did, per host."""
+    stamp = datetime.now().strftime("%H:%M:%S")
+    moved = [scan for scan in scans if scan.changes and (scan.changes["opened"]
+                                                          or scan.changes["closed"])]
+    if not moved:
+        count = sum(len(scan.view.open_ports) for scan in scans)
+        console.print(Text(f"{stamp}  pass {number}: no changes ({plural(count, 'open port')})",
+                           style="rs.muted"))
+        return
+    for scan in moved:
+        now = {result.port: result for result in scan.view.open_ports}
+        console.print(changes_panel([now[port] for port in scan.changes["opened"]],
+                                    scan.changes["closed"], f"{stamp}  {scan.target.label}"))
+        if console.quiet:
+            for port in scan.changes["opened"]:
+                say(f"+{scan.target.ip}:{port}")
+            for port in scan.changes["closed"]:
+                say(f"-{scan.target.ip}:{port}")
+
+
+def do_watch(console: Console, targets: list[Target], ports: list[int],
+             args: argparse.Namespace,
+             baselines: list[tuple[str | None, set[int]]] | None = None) -> int:
+    """Scan the same hosts every ``args.watch`` seconds and say what moved between passes.
+
+    The first pass prints the full report (compared with ``baselines`` if given); later
+    passes print a line each, or the ports that opened and closed since the pass before.
+    Exports are rewritten after every pass. ``--fail-on-change`` and ``--fail-on`` end
+    the watch with exit code 1 the first time they trip; Ctrl+C ends it with 0.
+    """
+    previous = baselines
+    passes = 0
+    try:
+        while True:
+            passes += 1
+            if passes == 1:
+                out = console
+                scans = scan_hosts(console, targets, ports, args, previous)
+            else:
+                out = Console(file=io.StringIO(), theme=THEME, width=console.width)
+                with console.status(f"pass {passes}: scanning {plural(len(targets), 'host')}"):
+                    scans = scan_hosts(out, targets, ports, args, previous)
+                report_pass(console, passes, scans)
+            if not export_scans(out, scans, args.json, args.csv, args.sarif, args.html,
+                                args.markdown, args.junit, not args.no_audit, args.fail_on):
+                if out is not console:
+                    notice(console, f"pass {passes}: could not write the exports", "rs.bad")
+            if len(scans) < len(targets) or not scans[-1].view.complete:
+                break                                # interrupted mid-pass
+            findings = [finding for scan in scans for finding in scan.findings]
+            if args.fail_on and any(SEVERITIES.index(f.severity) >= SEVERITIES.index(args.fail_on)
+                                    for f in findings):
+                notice(console, f"findings at {args.fail_on} or above: exiting 1", "rs.bad")
+                return 1
+            if args.fail_on_change and any(scan.changes and (scan.changes["opened"]
+                                                             or scan.changes["closed"])
+                                           for scan in scans):
+                notice(console, "ports changed: exiting 1", "rs.bad")
+                return 1
+            previous = [(scan.target.ip, {result.port for result in scan.view.open_ports})
+                        for scan in scans]
+            if passes == 1:
+                console.print()
+                notice(console, f"watching: a pass every {args.watch:g}s, Ctrl+C to stop",
+                       "rs.muted")
+            time.sleep(args.watch)
+    except KeyboardInterrupt:
+        pass
+    notice(console, f"stopped after {plural(passes, 'pass', 'passes')}", "rs.muted")
+    return 0
 
 
 def do_network_info(console: Console) -> None:
@@ -1218,7 +1292,11 @@ def build_parser() -> argparse.ArgumentParser:
                         help="compare with an earlier --json export: what opened, what closed")
     parser.add_argument("--fail-on-change", action="store_true",
                         help="exit 1 when any port opened or closed since the baseline, "
-                             "or between the --diff files")
+                             "between the --diff files, or between two --watch passes")
+    parser.add_argument("--watch", metavar="SECONDS",
+                        type=_ranged(float, 1.0, 604800.0, "seconds, from 1 up to a week"),
+                        help="scan again every SECONDS and report the ports that opened or "
+                             "closed since the pass before, until Ctrl+C")
     parser.add_argument("--diff", nargs=2, metavar=("OLD", "NEW"),
                         help="compare two --json exports without scanning: ports and findings")
     parser.add_argument("--net-info", action="store_true",
@@ -1263,8 +1341,10 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--ping-only pings one host; to ping a whole subnet, give just the subnet")
     if args.all_hosts and not subnets:
         parser.error("--all-hosts goes with a subnet")
-    if args.fail_on_change and not (args.baseline or args.diff):
-        parser.error("--fail-on-change needs a --baseline or --diff to compare with")
+    if args.watch and (not specs or sweep or args.ping_only):
+        parser.error("--watch scans hosts again and again: give it hosts to port scan")
+    if args.fail_on_change and not (args.baseline or args.diff or args.watch):
+        parser.error("--fail-on-change needs a --baseline, --diff or --watch to compare with")
     if args.nuke and specs and not (args.ping or args.ping_only or args.tcp_ping):
         parser.error("--nuke goes off when a pinged host goes offline: add -P, --ping-only "
                      "or --tcp-ping, or give no target to preview it")
@@ -1349,6 +1429,8 @@ def main(argv: list[str] | None = None) -> int:
                             "(--all-hosts scans every address anyway)", "rs.warn")
             return 0
 
+        if args.watch:
+            return do_watch(console, targets, ports, args, baselines)
         scans = scan_hosts(console, targets, ports, args, baselines)
         exported = export_scans(console, scans, args.json, args.csv, args.sarif, args.html,
                                 args.markdown, args.junit, not args.no_audit, args.fail_on)

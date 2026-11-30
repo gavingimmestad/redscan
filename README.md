@@ -38,7 +38,8 @@ MEDIUM  6379/tcp  Data service that often runs without authentication  unauthent
 - Pings over ICMP or TCP, with loss, jitter, a latency chart and a TTL-based OS guess.
 - Scans several hosts in one run, from the command line, a file, or a subnet: it finds
   the live hosts first, then scans each one.
-- Compares a scan with an earlier one, or two saved scans with each other.
+- Compares a scan with an earlier one or two saved scans with each other, or keeps
+  scanning on an interval and reports ports as they open and close.
 - Writes JSON, CSV, Markdown, HTML, SARIF and JUnit, and sets exit codes for CI.
 
 ## Install
@@ -81,6 +82,7 @@ redscan 192.168.1.0/24                # find the hosts on a subnet
 redscan 10.0.0.5 --json scan.json     # save a scan
 redscan 10.0.0.5 --baseline scan.json # what opened and closed since then
 redscan --diff old.json new.json      # compare two saved scans, no network
+redscan 10.0.0.5 --watch 300          # rescan every 5 minutes, print what moved
 redscan 10.0.0.5 --html report.html   # a report page to send someone
 redscan 10.0.0.5 --fail-on high --sarif findings.sarif   # gate a pipeline
 redscan --list-rules                  # every audit rule and its id
@@ -160,7 +162,7 @@ and neither does a host that never answered, which is more often a firewall than
 `--nuke` adds an ASCII detonation over the terminal when that happens. `redscan --nuke`
 on its own previews it without touching the network.
 
-### Baselines and diffs
+### Baselines, diffs and watching
 
 Save a scan with `--json`, and later runs with `--baseline` report the ports that are
 newly open and the ones that were open and no longer are. Only ports scanned both times
@@ -170,6 +172,17 @@ recorded under `changes_since_baseline`. `--fail-on-change` exits 1 if anything 
 
 ```bash
 redscan 10.0.0.5 -p full --baseline known-good.json --fail-on-change || notify-me
+```
+
+`--watch SECONDS` scans the same hosts again and again. The first pass prints the full
+report, compared with `--baseline` if you give one; after that each pass prints one line,
+or the ports that opened and closed since the pass before. Exports are rewritten after
+every pass, so `--json` always holds the latest. With `--fail-on-change` the watch ends
+with exit code 1 the first time anything moves, and with `-q` it prints `+host:port` and
+`-host:port` lines, so either can feed a script:
+
+```bash
+redscan 10.0.0.0/28 -p top --watch 600 --fail-on-change || notify-me
 ```
 
 `--diff OLD NEW` compares two exports you already have, ports and findings both, without
@@ -206,7 +219,8 @@ files are treated as untrusted input.
 | `--html` | Write a self-contained report page |
 | `--markdown` | Write the report as Markdown, with everything the target sent inside code spans |
 | `--baseline FILE` | Compare with an earlier `--json` export |
-| `--fail-on-change` | With `--baseline` or `--diff`, exit 1 if any port opened or closed |
+| `--watch SECONDS` | Scan again every SECONDS and report what opened and closed, until Ctrl+C |
+| `--fail-on-change` | With `--baseline`, `--diff` or `--watch`, exit 1 if any port opened or closed |
 | `--diff OLD NEW` | Compare two `--json` exports without scanning |
 | `-q, --quiet` | Print results only: `host:port` per open port, an address per live host, one summary line for pings. Errors still go to stderr |
 | `--color WHEN` | `auto` (default, honours `NO_COLOR`), `always` or `never` |
