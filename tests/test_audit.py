@@ -33,11 +33,11 @@ ALL_HEADERS = {"strict-transport-security": "max-age=63072000",
 
 
 class Handler(socketserver.BaseRequestHandler):
-    """Answers HEAD and hangs up on anything else, such as a TLS hello sent in the clear."""
+    """Answers GET and hangs up on anything else, such as a TLS hello sent in the clear."""
 
     def handle(self):
         with contextlib.suppress(OSError):
-            if self.request.recv(4096).startswith(b"HEAD "):
+            if self.request.recv(4096).startswith(b"GET "):
                 self.request.sendall(RESPONSE)
 
 
@@ -317,7 +317,7 @@ class StartTLSTests(unittest.TestCase):
                 self.assertEqual((result.tls["subject"], result.tls["trusted"]),
                                  ("redscan.test", False))
                 self.assertIsNone(result.http)
-                self.assertFalse([line for line in heard if line.startswith(b"HEAD")])
+                self.assertFalse([line for line in heard if line.startswith((b"HEAD", b"GET"))])
                 self.assertIn("tls-self-signed", ids(LAN, result))
                 self.assertNotIn("starttls-refused", ids(LAN, result))
 

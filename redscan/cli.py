@@ -157,8 +157,14 @@ def build_console(color: str = "auto", quiet: bool = False) -> Console:
 # --- Actions ------------------------------------------------------------------
 
 def do_scan(console: Console, target: Target, ports: list[int], workers: int,
-            timeout: float, grab: bool, rate: float | None = None) -> ScanView:
-    """Scan behind a progress line, then print the report."""
+            timeout: float, grab: bool, rate: float | None = None,
+            inspect: bool = False) -> ScanView:
+    """Scan behind a progress line, then print the report.
+
+    ``inspect`` talks TLS and HTTP to whatever answered before the report goes out,
+    so the report can show web servers' versions and page titles and the audit has
+    something to judge. A scan cut short is reported as it stands.
+    """
     view = ScanView(target=target, total=len(ports), grab=grab)
     progress = make_progress()
     task = progress.add_task(f"scanning {target.ip}", total=len(ports))
@@ -188,18 +194,23 @@ def do_scan(console: Console, target: Target, ports: list[int], workers: int,
         results.close()
         view.finished_at = time.perf_counter()
 
+    if inspect and view.open_ports and view.complete:
+        with console.status(f"inspecting {len(view.open_ports):,} open "
+                            f"port{'' if len(view.open_ports) == 1 else 's'}"):
+            inspect_ports(target, view.open_ports)
     console.print(scan_summary(target, view))
     return view
 
 
 def do_audit(console: Console, target: Target, view: ScanView,
              ignore: list[str] | tuple = ()) -> list[Finding]:
-    """Inspect whatever answered, then rule on it, leaving out the ``ignore`` rules."""
+    """Rule on what answered, leaving out the ``ignore`` rules.
+
+    It judges what ``do_scan(inspect=True)`` found out; uninspected ports still get
+    the exposure and banner rules.
+    """
     if not view.open_ports or view.done < view.total:   # nothing found, or Ctrl+C
         return []
-    with console.status(f"auditing {len(view.open_ports):,} open "
-                        f"port{'' if len(view.open_ports) == 1 else 's'}"):
-        inspect_ports(target, view.open_ports)
     everything = analyze(target, view.open_ports)
     findings = [finding for finding in everything if finding.id not in ignore]
     console.print()
@@ -568,8 +579,10 @@ def export_results(console: Console, target: Target, view: ScanView,
         ok &= _save(console, "json", json_path, _text(json.dumps(payload, indent=2)))
     if csv_path:
         ok &= _save(console, "csv", csv_path, _csv(
-            ["port", "state", "service", "latency_ms", "banner"],
-            [[result.port, result.state, result.service, result.latency_ms,
+            ["port", "state", "service", "version", "latency_ms", "title", "banner"],
+            [[result.port, result.state, result.service,
+              _spreadsheet_safe(result.version or ""), result.latency_ms,
+              _spreadsheet_safe((result.http or {}).get("title") or ""),
               _spreadsheet_safe(result.banner or "")]
              for result in sorted(view.open_ports, key=lambda r: r.port)]))
     if sarif_path:
@@ -705,7 +718,7 @@ def _code(text: object) -> str:
     pasted into an issue. A backtick would end the span and a pipe the table cell.
     """
     safe = clean(str(text), 1000).replace("`", "'").replace("|", "¦")
-    return f"`{safe}`" if safe else "—"
+    return f"`{safe}`" if safe else "-"
 
 
 def _rows(header: list[str], rows: list[list]) -> list[str]:
@@ -725,9 +738,10 @@ def markdown_report(target: Target, view: ScanView, findings: list[Finding],
         lines += ["**The scan was cut short, so this is only part of the picture.**", ""]
     if ports:
         lines += ["## Open ports", "", *_rows(
-            ["Port", "Service", "Latency", "Banner"],
-            [[r.port, _code(r.service), "—" if r.latency_ms is None else f"{r.latency_ms:.1f} ms",
-              _code(r.banner or "")] for r in ports])]
+            ["Port", "Service", "Version", "Latency", "Title", "Banner"],
+            [[r.port, _code(r.service), _code(r.version or ""),
+              "-" if r.latency_ms is None else f"{r.latency_ms:.1f} ms",
+              _code((r.http or {}).get("title") or ""), _code(r.banner or "")] for r in ports])]
     if changes is not None:
         lines += ["## Changes since the baseline", ""]
         lines += [f"- **{what}:** {', '.join(map(str, changes[key])) or 'none'}"
@@ -739,7 +753,7 @@ def markdown_report(target: Target, view: ScanView, findings: list[Finding],
             lines += ["## TLS", "", *_rows(
                 ["Port", "Protocol", "Cipher", "Certificate", "Issuer", "Expires", "Trust"],
                 [[port, _code(tls["version"]), _code(tls["cipher"]), _code(tls["subject"] or ""),
-                  _code(tls["issuer"] or ""), tls["expires"] or "—",
+                  _code(tls["issuer"] or ""), tls["expires"] or "-",
                   "trusted" if tls["trusted"] else _code(tls["trust_error"])]
                  for port, tls in with_tls])]
         score = risk_score(findings)
@@ -852,7 +866,8 @@ def interactive(console: Console, args: argparse.Namespace) -> int:
 
         if ports:
             view = do_scan(console, target, ports, args.workers,
-                           args.timeout, not args.no_banner, args.rate)
+                           args.timeout, not args.no_banner, args.rate,
+                           inspect=not args.no_audit)
             findings = [] if args.no_audit else do_audit(console, target, view, args.ignore)
             export_results(console, target, view, args.json, args.csv,
                            args.sarif, findings, html_path=args.html,
@@ -1039,7 +1054,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
 
         view = do_scan(console, target, ports, args.workers, args.timeout,
-                       not args.no_banner, args.rate)
+                       not args.no_banner, args.rate, inspect=not args.no_audit)
         findings = [] if args.no_audit else do_audit(console, target, view, args.ignore)
         changes = do_compare(console, target, view, ports, baseline) if baseline else None
         exported = export_results(console, target, view, args.json, args.csv,

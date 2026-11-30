@@ -322,7 +322,7 @@ def test_main_scans_without_the_excluded_ports(monkeypatch):
     seen = []
     monkeypatch.setattr(cli, "build_console", lambda *a, **k: make_console(200))
     monkeypatch.setattr(cli, "resolve_or_report", lambda console, host: TARGET)
-    monkeypatch.setattr(cli, "do_scan", lambda c, t, ports, *a: seen.append(ports)
+    monkeypatch.setattr(cli, "do_scan", lambda c, t, ports, *a, **k: seen.append(ports)
                         or finished_view())
     assert cli.main(["10.0.0.5", "-p", "9100-9102", "-x", "9101", "--no-audit"]) == 0
     assert seen == [[9100, 9102]]
@@ -339,7 +339,7 @@ def test_the_menu_applies_exclude_too(monkeypatch):
     feed(console, monkeypatch, "2", "127.0.0.1", "80-82")
     seen = []
     monkeypatch.setattr(cli, "resolve_or_report", lambda c, h: TARGET)
-    monkeypatch.setattr(cli, "do_scan", lambda c, t, ports, *a: seen.append(ports)
+    monkeypatch.setattr(cli, "do_scan", lambda c, t, ports, *a, **k: seen.append(ports)
                         or finished_view())
     assert cli.interactive(console, parse("-x", "81", "--no-audit")) == 0
     assert seen == [[80, 82]]
@@ -678,7 +678,7 @@ def test_the_markdown_report_holds_the_scan_the_audit_and_the_changes(tmp_path):
     text = path.read_text(encoding="utf-8")
     assert text.startswith("# RedScan report: `10.0.0.5`\n")
     assert "2 of 2 ports scanned: 1 open, 1 closed, 0 filtered." in text
-    assert "| 1000 | `x` | 1.5 ms | `OpenSSH_9.9` |" in text
+    assert "| 1000 | `x` | - | 1.5 ms | - | `OpenSSH_9.9` |" in text
     assert "- **Newly open:** 1000\n- **No longer open:** none" in text
     assert "### LOW: SSH exposed (port 1000)" in text
     assert "- **Rule:** `exposed-ssh`, T1021.004" in text
@@ -690,8 +690,8 @@ def test_a_banner_cannot_break_out_of_its_cell(banner):
     report = cli.markdown_report(TARGET, finished_view(banner), [])
     row = next(line for line in report.splitlines() if line.startswith("| 1000 "))
     cells = row.strip("| ").split(" | ")
-    assert len(cells) == 4
-    assert cells[3].startswith("`") and cells[3].endswith("`") and cells[3].count("`") == 2
+    assert len(cells) == 6
+    assert cells[5].startswith("`") and cells[5].endswith("`") and cells[5].count("`") == 2
 
 
 def test_a_finding_that_quotes_the_target_is_code_too():
@@ -715,7 +715,7 @@ def test_the_markdown_tls_table_shows_the_certificate():
     view.open_ports[0].tls = {"version": "TLSv1.3", "cipher": "AES", "subject": None,
                               "issuer": "A|B", "expires": "2030-01-01", "trusted": False,
                               "trust_error": "self-signed certificate"}
-    assert ("| 1000 | `TLSv1.3` | `AES` | — | `A¦B` | 2030-01-01 | `self-signed certificate` |"
+    assert ("| 1000 | `TLSv1.3` | `AES` | - | `A¦B` | 2030-01-01 | `self-signed certificate` |"
             in cli.markdown_report(TARGET, view, [], audited=True))
 
 

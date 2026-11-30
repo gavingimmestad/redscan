@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import email
 import functools
+import html
 import ipaddress
 import math
 import os
@@ -333,6 +334,7 @@ class PortResult:
     tls: dict | None = None     # filled in by inspect_ports
     http: dict | None = None    # filled in by inspect_ports
     starttls: bool | None = None    # did it accept STARTTLS? None: not asked, or no answer
+    version: str | None = None  # product and version, from the banner or a Server header
 
     @property
     def is_open(self) -> bool:
@@ -387,6 +389,47 @@ def identify(port: int, banner: str | None) -> str:
         if banner and pattern.search(banner):
             return label if name in label else name
     return label
+
+
+# Product and version from what a service says about itself. First match wins, so the
+# specific patterns go before the catch-alls.
+_PRODUCTS = (
+    (re.compile(r"^SSH-[\d.]+-OpenSSH_([\w.]+)"), "OpenSSH {0}"),
+    (re.compile(r"^SSH-[\d.]+-dropbear_([\w.]+)", re.IGNORECASE), "Dropbear {0}"),
+    (re.compile(r"^SSH-[\d.]+-([A-Za-z][\w.-]*?)[_-]v?(\d[\w.]*)"), "{0} {1}"),
+    (re.compile(r"^SSH-[\d.]+-([A-Za-z][\w.-]*)"), "{0}"),
+    (re.compile(r"\bvsFTPd ([\d.]+)", re.IGNORECASE), "vsftpd {0}"),
+    (re.compile(r"\bProFTPD ([\w.]+)"), "ProFTPD {0}"),
+    (re.compile(r"\bFileZilla Server(?: version)? ([\d.]+)"), "FileZilla Server {0}"),
+    (re.compile(r"\bPure-FTPd\b"), "Pure-FTPd"),
+    (re.compile(r"\bMicrosoft FTP Service\b"), "Microsoft FTP"),
+    (re.compile(r"\bExim ([\d.]+)"), "Exim {0}"),
+    (re.compile(r"\bPostfix\b"), "Postfix"),
+    (re.compile(r"\bSendmail ([\d.]+)", re.IGNORECASE), "Sendmail {0}"),
+    (re.compile(r"\bMicrosoft ESMTP MAIL Service\b"), "Microsoft Exchange"),
+    (re.compile(r"\bDovecot\b"), "Dovecot"),
+    (re.compile(r"\bCyrus\b.*?v?(\d[\d.]+)"), "Cyrus IMAP {0}"),
+    (re.compile(r"^RFB (\d{3})\.(\d{3})"), "RFB {0}.{1}"),
+)
+# The first product/version token of a Server header: "nginx/1.24.0 (Ubuntu)".
+_SERVER = re.compile(r"^\s*([A-Za-z][\w.+-]*)(?:/([\w.+-]+))?")
+
+
+def product(banner: str | None) -> str | None:
+    """``OpenSSH 9.6p1`` from ``SSH-2.0-OpenSSH_9.6p1 Ubuntu-3``, and so on."""
+    for pattern, shape in _PRODUCTS:
+        match = pattern.search(banner or "")
+        if match:
+            return clean(shape.format(*match.groups()), 40)
+    return None
+
+
+def server_product(header: str | None) -> str | None:
+    """``nginx 1.24.0`` from a ``Server: nginx/1.24.0 (Ubuntu)`` header."""
+    match = _SERVER.match(header or "")
+    if not match:
+        return None
+    return clean(" ".join(part for part in match.groups() if part), 40)
 
 
 _REFUSED = (10061, 111, 61)  # ECONNREFUSED on Windows, Linux and macOS
@@ -445,7 +488,8 @@ def probe_port(ip: str, port: int, timeout: float = 0.6,
         elapsed = round((time.perf_counter() - started) * 1000, 2)
         if code == 0:
             banner = _grab_banner(sock, port) if grab else None
-            return PortResult(port, "open", identify(port, banner), elapsed, banner)
+            return PortResult(port, "open", identify(port, banner), elapsed, banner,
+                              version=product(banner))
         # ECONNREFUSED means something is home and said no; the rest is silence.
         # Only open ports ever show a service name, and asking the OS for one costs more
         # than the probe itself on Windows, so the rest just get the built-in table.
@@ -656,17 +700,41 @@ _HTTP_KEPT = ("server", "x-powered-by", "location", "strict-transport-security",
               "content-security-policy", "x-content-type-options", "x-frame-options")
 
 
+HTTP_READ_LIMIT = 65536     # bytes of a page read looking for its <title>
+_TITLE = re.compile(rb"<title[^>]*>(.*?)</title", re.IGNORECASE | re.DOTALL)
+_LENGTH = re.compile(rb"\ncontent-length:\s*(\d+)", re.IGNORECASE)
+
+
+def _page_title(body: bytes, content_type: str) -> str | None:
+    """The text of a page's <title>, unescaped and made safe to print."""
+    match = _TITLE.search(body)
+    if not match:
+        return None
+    charset = re.search(r"charset=([\w-]+)", content_type, re.IGNORECASE)
+    try:
+        text = match[1].decode(charset[1] if charset else "utf-8", "replace")
+    except LookupError:                      # a charset Python has never heard of
+        text = match[1].decode("utf-8", "replace")
+    return clean(html.unescape(text), 80) or None
+
+
 def http_probe(sock: socket.socket, host: str, timeout: float = 3.0) -> dict | None:
-    """``HEAD /`` on a connected socket: the status and the headers worth judging."""
+    """``GET /`` on a connected socket: the status, the headers worth judging, the title."""
     deadline = time.monotonic() + timeout
     raw = b""
     try:
-        sock.sendall(f"HEAD / HTTP/1.1\r\nHost: {host}\r\nUser-Agent: RedScan\r\n"
-                     "Accept: */*\r\nConnection: close\r\n\r\n".encode("ascii", "replace"))
-        # Stop at the end of the headers, 16 KB, the deadline or the first byte
-        # that is not HTTP - whichever a slow or chatty server reaches first.
-        while (b"\r\n\r\n" not in raw and len(raw) < 16384
-               and b"HTTP/".startswith(raw[:5]) and time.monotonic() < deadline):
+        sock.sendall(f"GET / HTTP/1.1\r\nHost: {host}\r\nUser-Agent: RedScan\r\n"
+                     "Accept: text/html,*/*\r\nConnection: close\r\n\r\n"
+                     .encode("ascii", "replace"))
+        # Read the headers, then the page as far as its title. Stop at the read limit,
+        # the deadline or the first byte that is not HTTP, whichever comes first.
+        while (len(raw) < HTTP_READ_LIMIT and b"HTTP/".startswith(raw[:5])
+               and time.monotonic() < deadline):
+            head, gap, body = raw.partition(b"\r\n\r\n")
+            length = _LENGTH.search(head)
+            if gap and (_TITLE.search(body) or b"text/html" not in head.lower()
+                        or (length and len(body) >= int(length[1]))):
+                break
             sock.settimeout(max(deadline - time.monotonic(), 0.01))
             chunk = sock.recv(4096)
             if not chunk:
@@ -674,7 +742,8 @@ def http_probe(sock: socket.socket, host: str, timeout: float = 3.0) -> dict | N
             raw += chunk
     except OSError:
         pass                                 # judge whatever arrived before it went wrong
-    head = raw.partition(b"\r\n\r\n")[0].decode("latin-1")
+    raw_head, _, body = raw.partition(b"\r\n\r\n")
+    head = raw_head.decode("latin-1")
     status = re.match(r"HTTP/\d\.\d (\d{3})", head)
     if not status:
         return None
@@ -683,6 +752,7 @@ def http_probe(sock: socket.socket, host: str, timeout: float = 3.0) -> dict | N
         "status": int(status[1]),
         "headers": {name: clean(headers[name], 200) for name in _HTTP_KEPT if headers[name]},
         "cookies": [clean(cookie, 200) for cookie in headers.get_all("set-cookie") or ()],
+        "title": _page_title(body, headers["content-type"] or ""),
     }
 
 
@@ -715,6 +785,7 @@ def inspect_port(ip: str, result: PortResult, hostname: str | None = None,
                 with contextlib.suppress(OSError):
                     with socket.create_connection((ip, result.port), timeout=timeout) as sock:
                         result.http = http_probe(sock, host, timeout)
+                _note_version(result)
             return
 
     # And does it still shake hands when offered nothing newer than TLS 1.1?
@@ -723,6 +794,13 @@ def inspect_port(ip: str, result: PortResult, hostname: str | None = None,
             with _tls_connect(ip, result.port, "legacy", hostname, timeout,
                               result.service) as old:
                 result.tls["legacy"] = old.version()
+    _note_version(result)
+
+
+def _note_version(result: PortResult) -> None:
+    """A web server names itself in its Server header, when the banner did not."""
+    if not result.version and result.http:
+        result.version = server_product(result.http["headers"].get("server"))
 
 
 def inspect_ports(target: Target, results: Iterable[PortResult],

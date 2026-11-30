@@ -60,12 +60,12 @@ def test_port_table_lists_every_port_lowest_first():
     assert "ssh" in out and "https" in out and "open" in out
 
 
-def test_port_table_shows_the_banner_column_only_when_something_sent_one():
-    assert "BANNER" in render(ui.port_table(some_ports()))
+def test_port_table_shows_the_info_column_only_when_something_sent_one():
+    assert "INFO" in render(ui.port_table(some_ports()))
     assert "SSH-2.0-OpenSSH_9.6" in render(ui.port_table(some_ports()))
     quiet = [PortResult(80, "open", "http", 1.0)]
-    assert "BANNER" not in render(ui.port_table(quiet))
-    assert "BANNER" not in render(ui.port_table(some_ports(), show_banner=False))
+    assert "INFO" not in render(ui.port_table(quiet))
+    assert "INFO" not in render(ui.port_table(some_ports(), show_banner=False))
 
 
 def test_port_table_renders_a_missing_latency():

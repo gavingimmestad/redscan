@@ -86,21 +86,31 @@ def port_label(result: PortResult) -> str:
     return f"{result.port}/tcp"
 
 
+def details(result: PortResult) -> str:
+    """The most telling thing a port said: a web page's title, else its banner."""
+    return (result.http or {}).get("title") or result.banner or ""
+
+
 def port_table(results: Iterable[PortResult], show_banner: bool = True) -> Table:
-    """Open ports, lowest first."""
+    """Open ports, lowest first. VERSION and INFO only appear when there is something in them."""
     results = list(results)
-    show_banner = show_banner and any(result.banner for result in results)
+    show_version = any(result.version for result in results)
+    show_banner = show_banner and any(details(result) for result in results)
     table = listing("PORT", "STATE", "SERVICE", "LATENCY")
     table.columns[3].justify = "right"
+    if show_version:
+        table.add_column("VERSION", no_wrap=True, overflow="ellipsis", max_width=28)
     if show_banner:
-        table.add_column("BANNER", style="rs.muted", no_wrap=True, overflow="ellipsis")
+        table.add_column("INFO", style="rs.muted", no_wrap=True, overflow="ellipsis")
     for result in sorted(results, key=lambda r: r.port):
         row: list[RenderableType] = [port_label(result), Text(result.state, style="rs.open"),
                                      Text(result.service), ms(result.latency_ms)]
+        # Text, not str, for anything the far end sent: "[/x]" in a banner used to end
+        # the whole scan in a markup error.
+        if show_version:
+            row.append(Text(result.version or ""))
         if show_banner:
-            # Text, not str: a banner came off the network and "[/x]" in one used to
-            # end the whole scan in a markup error.
-            row.append(Text(result.banner or ""))
+            row.append(Text(details(result)))
         table.add_row(*row)
     return table
 

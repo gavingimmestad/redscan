@@ -28,6 +28,8 @@ MEDIUM  6379/tcp  Data service that often runs without authentication  unauthent
 
 - Scans the 88 ports worth checking by default, or any list, range, group, or all 65,535.
 - Grabs banners and names services by what they say, so SSH on 2222 shows up as `ssh`.
+  Reads product versions from banners and `Server` headers (`OpenSSH 9.6p1`,
+  `nginx 1.24.0`), and the title of every web page it finds.
 - Audits every open port against 35 rules. It checks TLS certificates, protocol versions
   and ciphers, STARTTLS on mail and FTP, HTTP security headers and cookies, and banners
   from releases with known backdoors or bugs. Each finding has a severity, a fix, and
@@ -138,7 +140,7 @@ files are treated as untrusted input.
 | `--rate N` | At most N new connections a second (default: no limit) |
 | `--timeout-ms` | Ping timeout in milliseconds (default `1200`) |
 | `--no-banner` | Don't grab banners |
-| `--no-audit` | Don't audit the open ports |
+| `--no-audit` | Don't inspect or audit the open ports: no TLS handshakes or HTTP requests, so no web versions or titles either |
 | `--ignore RULES` | Audit rules to leave out of the output, the exports and `--fail-on` |
 | `--list-rules` | List the audit rules and exit |
 | `--fail-on SEVERITY` | Exit 1 if a finding is at least `critical`, `high`, `medium`, `low` or `info` |
@@ -173,7 +175,8 @@ After a scan, RedScan looks more closely at what answered:
 - **STARTTLS** is requested from SMTP, submission, IMAP, POP3 and FTP services, on any
   port their banner showed up on. A service that says no is flagged. One that never
   answers is not, since silence proves nothing.
-- **HTTP** gets one request, and the response headers and cookies are checked: missing
+- **HTTP** gets one `GET /`, read as far as the page title and never past 64 KB. The
+  response headers and cookies are checked: missing
   HSTS, CSP, `X-Content-Type-Options` and frame protection, cleartext with no redirect,
   `Server` headers that give away a version, cookies without `Secure` or `HttpOnly`.
 - **Banners** are checked for SSH protocol 1, OpenSSH releases affected by regreSSHion
