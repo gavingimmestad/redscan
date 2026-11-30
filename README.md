@@ -30,7 +30,8 @@ MEDIUM  6379/tcp  Data service that often runs without authentication  unauthent
 - Grabs banners and names services by what they say, so SSH on 2222 shows up as `ssh`.
   Reads product versions from banners and `Server` headers (`OpenSSH 9.6p1`,
   `nginx 1.24.0`), and the title of every web page it finds.
-- Audits every open port against 35 rules. It checks TLS certificates, protocol versions
+- Probes seven UDP services with `-U`: DNS, NTP, NetBIOS, SNMP, SSDP, mDNS and memcached.
+- Audits every open port against 41 rules. It checks TLS certificates, protocol versions
   and ciphers, STARTTLS on mail and FTP, HTTP security headers and cookies, and banners
   from releases with known backdoors or bugs. Each finding has a severity, a fix, and
   MITRE ATT&CK and CWE ids.
@@ -70,6 +71,7 @@ redscan 10.0.0.5 -q                   # just host:port lines, for scripts
 redscan web1 web2 10.0.0.7            # several hosts, one after another
 redscan -iL hosts.txt --json run.json # targets from a file
 redscan 192.168.1.0/24 -p top         # find the live hosts, then scan each
+redscan 10.0.0.5 -U                   # TCP, then the UDP services
 
 redscan 8.8.8.8 --ping-only -c 0      # ping until Ctrl+C
 redscan 10.0.0.5 --tcp-ping 443       # latency to one port, for when ICMP is dropped
@@ -99,6 +101,35 @@ lists the hosts that answered with their reverse DNS name and an OS guess from t
 Host bits are fine (`192.168.1.77/24` sweeps `192.168.1.0/24`). A sweep stops at 4,096
 addresses (a /20), so a mistyped `/8` cannot start sixteen million pings. Hosts that drop
 ICMP won't show up, and that includes Windows machines on a public network profile.
+
+### UDP
+
+UDP has no handshake, so a UDP port only shows as open when the service replies. `-U`
+asks seven services a question each of them answers, once and then once more if the
+first goes unanswered:
+
+| Port | Service | Question |
+|---|---|---|
+| 53 | DNS | an `A` lookup of example.com, with recursion desired |
+| 123 | NTP | a client time request |
+| 137 | NetBIOS | a node status query, which returns the machine's names |
+| 161 | SNMP | a v2c read of `sysDescr` with the community string `public` |
+| 1900 | SSDP | an `ssdp:all` search |
+| 5353 | mDNS | a unicast query for the services on offer |
+| 11211 | memcached | `version` |
+
+An ICMP port-unreachable means `closed`, and silence means `open|filtered`, because a
+firewall dropping the packet and nothing listening look the same from outside. The
+report lists the UDP services that answered after the TCP ports, with a tally of the
+rest. Six audit rules cover them: a DNS server that resolves for anyone, SNMP that
+answers to `public`, and SSDP, memcached, NetBIOS and mDNS that answer at all. Facing
+the internet, each of these is a DDoS reflector, an information leak or both. On a LAN
+most of them are normal and rate `info`. SNMP with `public` and memcached over UDP
+still rate `medium` there.
+
+UDP results are saved under `udp` in `--json` and as rows with `proto` set to `udp` in
+CSV. Baselines and diffs compare TCP ports only, though `--diff` still reports UDP
+findings that came or went.
 
 ### Several hosts
 
@@ -152,6 +183,7 @@ files are treated as untrusted input.
 |---|---|
 | `-p, --ports` | `22,80,443`, `1-1024`, a group (`top`, `full`, `web`, `mail`, `db`, `remote`, `files`), or a mix. Default `top` |
 | `-x, --exclude` | Ports to leave out, same syntax |
+| `-U, --udp` | Probe the seven UDP services as well |
 | `-iL FILE` | Read more targets from a file, `-` for standard input |
 | `--all-hosts` | With a subnet, scan every address instead of only the ones that answer ping |
 | `-P, --ping` | Ping before scanning |

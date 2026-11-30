@@ -324,10 +324,10 @@ class OutageWatch:
 
 @dataclass(slots=True)
 class PortResult:
-    """The outcome of one TCP connect attempt."""
+    """What one port said: a TCP connect attempt, or a UDP probe."""
 
     port: int
-    state: str              # open | closed | filtered
+    state: str              # open | closed | filtered, and open|filtered for silent UDP
     service: str
     latency_ms: float | None = None
     banner: str | None = None
@@ -335,6 +335,8 @@ class PortResult:
     http: dict | None = None    # filled in by inspect_ports
     starttls: bool | None = None    # did it accept STARTTLS? None: not asked, or no answer
     version: str | None = None  # product and version, from the banner or a Server header
+    proto: str = "tcp"
+    probe: dict | None = None   # what a UDP probe's reply said, for the audit
 
     @property
     def is_open(self) -> bool:

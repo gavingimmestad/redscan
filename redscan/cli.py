@@ -43,6 +43,7 @@ from .net import (
     tcp_ping,
 )
 from .nuke import can_play, detonate
+from .udp import UDP_PROBES, scan_udp
 from .theme import THEME
 from .ui import (
     ScanView,
@@ -169,12 +170,13 @@ class HostScan:
 
 def do_scan(console: Console, target: Target, ports: list[int], workers: int,
             timeout: float, grab: bool, rate: float | None = None,
-            inspect: bool = False) -> ScanView:
+            inspect: bool = False, udp: bool = False) -> ScanView:
     """Scan behind a progress line, then print the report.
 
-    ``inspect`` talks TLS and HTTP to whatever answered before the report goes out,
-    so the report can show web servers' versions and page titles and the audit has
-    something to judge. A scan cut short is reported as it stands.
+    ``udp`` probes the UDP services RedScan knows how to talk to as well. ``inspect``
+    talks TLS and HTTP to whatever answered before the report goes out, so the report
+    can show web servers' versions and page titles and the audit has something to
+    judge. A scan cut short is reported as it stands.
     """
     view = ScanView(target=target, total=len(ports), grab=grab)
     progress = make_progress()
@@ -205,6 +207,12 @@ def do_scan(console: Console, target: Target, ports: list[int], workers: int,
         results.close()
         view.finished_at = time.perf_counter()
 
+    if udp and view.complete:
+        with console.status(f"probing {len(UDP_PROBES)} UDP services"):
+            view.udp = sorted(scan_udp(target.ip), key=lambda r: r.port)
+        if console.quiet:
+            for result in view.udp_open:
+                say(f"{target.ip}:{result.port}/udp")
     if inspect and view.open_ports and view.complete:
         with console.status(f"inspecting {len(view.open_ports):,} open "
                             f"port{'' if len(view.open_ports) == 1 else 's'}"):
@@ -220,9 +228,9 @@ def do_audit(console: Console, target: Target, view: ScanView,
     It judges what ``do_scan(inspect=True)`` found out; uninspected ports still get
     the exposure and banner rules.
     """
-    if not view.open_ports or view.done < view.total:   # nothing found, or Ctrl+C
+    if not (view.open_ports or view.udp_open) or view.done < view.total:   # nothing, or Ctrl+C
         return []
-    everything = analyze(target, view.open_ports)
+    everything = analyze(target, view.open_ports + view.udp_open)
     findings = [finding for finding in everything if finding.id not in ignore]
     console.print()
     console.print(audit_panel(view.open_ports, findings))
@@ -251,10 +259,13 @@ def _export_entry(data: dict) -> dict:
     for entry in data.get("findings") or []:
         if entry["severity"] not in SEVERITIES or not 1 <= int(entry["port"]) <= 65535:
             raise ValueError("not a finding")
+        proto = entry.get("proto", "tcp")
+        if proto not in ("tcp", "udp"):
+            raise ValueError("not a protocol")
         findings.append(Finding(_remote(entry["id"], 80), entry["severity"], int(entry["port"]),
                                 _remote(entry.get("title")), _remote(entry.get("detail")),
                                 _remote(entry.get("fix")), _remote(entry.get("attack"), 20)
-                                or None, _remote(entry.get("cwe"), 20) or None))
+                                or None, _remote(entry.get("cwe"), 20) or None, proto))
     ip = data.get("target", {}).get("ip")
     ip = str(ipaddress.ip_address(ip)) if isinstance(ip, str) else None
     scanned, queued = data.get("scanned"), data.get("queued")
@@ -553,7 +564,7 @@ def scan_hosts(console: Console, targets: list[Target], ports: list[int],
                     port=args.tcp_ping, nuke=args.nuke)
             console.print()
         view = do_scan(console, target, ports, args.workers, args.timeout,
-                       not args.no_banner, args.rate, inspect=not args.no_audit)
+                       not args.no_banner, args.rate, inspect=not args.no_audit, udp=args.udp)
         findings = [] if args.no_audit else do_audit(console, target, view, args.ignore)
         changes = None
         if baselines is not None:
@@ -632,17 +643,17 @@ def sarif_log(target: Target, findings: list[Finding]) -> dict:
             "results": [{
                 "ruleId": finding.id,
                 "level": SARIF_LEVEL[finding.severity],
-                "message": {"text": f"{finding.title} on {target.ip}:{finding.port}. "
-                                    f"{finding.detail}"},
+                "message": {"text": f"{finding.title} on {target.ip}:{finding.port}"
+                                    f"/{finding.proto}. {finding.detail}"},
                 # A network endpoint is not a file, but code scanning wants a
                 # physical location, so the endpoint doubles as the path.
                 "locations": [{
                     "physicalLocation": {
-                        "artifactLocation": {"uri": f"{target.ip}/tcp/{finding.port}"},
+                        "artifactLocation": {"uri": f"{target.ip}/{finding.proto}/{finding.port}"},
                         "region": {"startLine": 1},
                     },
                     "logicalLocations": [{
-                        "fullyQualifiedName": f"{target.ip}:{finding.port}/tcp",
+                        "fullyQualifiedName": f"{target.ip}:{finding.port}/{finding.proto}",
                         "kind": "resource",
                     }],
                 }],
@@ -662,18 +673,18 @@ def _junit_suite(target: Target, view: ScanView, findings: list[Finding],
     when no threshold is set), otherwise a pass with the finding in its output.
     """
     threshold = SEVERITIES.index(fail_on or "info")
-    flagged = {finding.port for finding in findings}
+    flagged = {(finding.port, finding.proto) for finding in findings}
     suite = ET.Element("testsuite", name=f"RedScan {target.ip}")
     cases = 0
-    for result in sorted(view.open_ports, key=lambda r: r.port):
-        if result.port not in flagged:
+    for result in sorted(view.open_ports + view.udp_open, key=lambda r: (r.proto, r.port)):
+        if (result.port, result.proto) not in flagged:
             ET.SubElement(suite, "testcase", classname=f"redscan.{target.ip}",
-                          name=f"{result.port}/tcp {clean(result.service)}")
+                          name=f"{result.port}/{result.proto} {clean(result.service)}")
             cases += 1
     failures = 0
     for finding in findings:
         case = ET.SubElement(suite, "testcase", classname=f"redscan.{target.ip}",
-                             name=f"{finding.id} on {finding.port}/tcp")
+                             name=f"{finding.id} on {finding.port}/{finding.proto}")
         body = f"{finding.detail}\nFix: {finding.fix}"
         if SEVERITIES.index(finding.severity) >= threshold:
             failure = ET.SubElement(case, "failure", type=finding.severity,
@@ -698,7 +709,8 @@ def _junit_suite(target: Target, view: ScanView, findings: list[Finding],
 
 def _xml(element: ET.Element) -> str:
     ET.indent(element)
-    return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(element, encoding="unicode") + "\n"
+    body = ET.tostring(element, encoding="unicode")
+    return f'<?xml version="1.0" encoding="UTF-8"?>\n{body}\n'
 
 
 def junit_report(target: Target, view: ScanView, findings: list[Finding],
@@ -749,6 +761,8 @@ def scan_payload(scan: HostScan, audited: bool) -> dict:
     }
     if audited and view.done >= view.total:
         payload["risk"] = {"score": risk_score(findings), "level": risk_level(risk_score(findings))}
+    if view.udp:
+        payload["udp"] = [asdict(result) for result in view.udp]
     if scan.changes is not None:
         payload["changes_since_baseline"] = scan.changes
     return payload
@@ -768,17 +782,20 @@ def export_scans(console: Console, scans: list[HostScan], json_path: str | None 
     """
     ok = True
     if json_path:
-        payload = (scan_payload(scans[0], audited) if len(scans) == 1 else
-                   {"redscan": __version__, "hosts": [scan_payload(scan, audited) for scan in scans]})
+        hosts = [scan_payload(scan, audited) for scan in scans]
+        payload = hosts[0] if len(hosts) == 1 else {"redscan": __version__, "hosts": hosts}
         ok &= _save(console, "json", json_path, _text(json.dumps(payload, indent=2)))
     if csv_path:
         ok &= _save(console, "csv", csv_path, _csv(
-            ["host", "port", "state", "service", "version", "latency_ms", "title", "banner"],
-            [[scan.target.ip, result.port, result.state, result.service,
+            ["host", "port", "proto", "state", "service", "version", "latency_ms", "title",
+             "banner"],
+            [[scan.target.ip, result.port, result.proto, result.state, result.service,
               _spreadsheet_safe(result.version or ""), result.latency_ms,
               _spreadsheet_safe((result.http or {}).get("title") or ""),
               _spreadsheet_safe(result.banner or "")]
-             for scan in scans for result in sorted(scan.view.open_ports, key=lambda r: r.port)]))
+             for scan in scans
+             for result in sorted(scan.view.open_ports + scan.view.udp_open,
+                                  key=lambda r: (r.proto, r.port))]))
     if sarif_path:
         ok &= _save(console, "sarif", sarif_path, _text(json.dumps(sarif_logs(scans), indent=2)))
     if html_path:
@@ -909,7 +926,8 @@ def html_page(scans: list[HostScan], audited: bool = False) -> str:
         view = scan.view
         report.print()
         report.print(scan_summary(scan.target, view))
-        if audited and view.open_ports and view.done >= view.total:   # what do_audit printed
+        # what do_audit printed
+        if audited and (view.open_ports or view.udp_open) and view.done >= view.total:
             report.print()
             report.print(audit_panel(view.open_ports, scan.findings))
         if scan.changes is not None:
@@ -965,7 +983,7 @@ def markdown_page(scans: list[HostScan], audited: bool = False) -> str:
 def markdown_report(target: Target, view: ScanView, findings: list[Finding],
                     changes: dict | None = None, audited: bool = False) -> str:
     """The scan as Markdown, for pasting into a ticket or a wiki."""
-    ports = sorted(view.open_ports, key=lambda result: result.port)
+    ports = sorted(view.open_ports, key=lambda result: result.port) + view.udp_open
     stamp = datetime.now().astimezone().isoformat(" ", "minutes")
     lines = [f"# RedScan report: {_code(target.label)}", "",
              f"RedScan {__version__}, {stamp}. {view.done:,} of {view.total:,} ports scanned: "
@@ -975,7 +993,8 @@ def markdown_report(target: Target, view: ScanView, findings: list[Finding],
     if ports:
         lines += ["## Open ports", "", *_rows(
             ["Port", "Service", "Version", "Latency", "Title", "Banner"],
-            [[r.port, _code(r.service), _code(r.version or ""),
+            [[r.port if r.proto == "tcp" else f"{r.port}/udp", _code(r.service),
+              _code(r.version or ""),
               "-" if r.latency_ms is None else f"{r.latency_ms:.1f} ms",
               _code((r.http or {}).get("title") or ""), _code(r.banner or "")] for r in ports])]
     if changes is not None:
@@ -996,7 +1015,8 @@ def markdown_report(target: Target, view: ScanView, findings: list[Finding],
         lines += ["## Findings", "", f"**Risk score: {score}/100, {risk_level(score)}.**", ""]
         for finding in findings:
             refs = [f"`{finding.id}`", *filter(None, (finding.attack, finding.cwe))]
-            lines += [f"### {finding.severity.upper()}: {finding.title} (port {finding.port})", "",
+            where = finding.port if finding.proto == "tcp" else f"{finding.port}/udp"
+            lines += [f"### {finding.severity.upper()}: {finding.title} (port {where})", "",
                       _code(finding.detail), "", f"- **Fix:** {finding.fix}",
                       f"- **Rule:** {', '.join(refs)}", ""]
         if not findings:
@@ -1103,7 +1123,7 @@ def interactive(console: Console, args: argparse.Namespace) -> int:
         if ports:
             view = do_scan(console, target, ports, args.workers,
                            args.timeout, not args.no_banner, args.rate,
-                           inspect=not args.no_audit)
+                           inspect=not args.no_audit, udp=args.udp)
             findings = [] if args.no_audit else do_audit(console, target, view, args.ignore)
             export_results(console, target, view, args.json, args.csv,
                            args.sarif, findings, html_path=args.html,
@@ -1136,6 +1156,9 @@ def build_parser() -> argparse.ArgumentParser:
                              "full, " + ", ".join(PORT_GROUPS))
     parser.add_argument("-x", "--exclude", metavar="PORTS",
                         help="ports to leave out, same syntax as --ports")
+    parser.add_argument("-U", "--udp", action="store_true",
+                        help="also probe UDP services: DNS, NTP, NetBIOS, SNMP, SSDP, mDNS "
+                             "and memcached")
     parser.add_argument("-P", "--ping", action="store_true",
                         help="ping the target before scanning")
     parser.add_argument("--ping-only", action="store_true",

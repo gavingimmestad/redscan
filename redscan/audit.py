@@ -29,6 +29,7 @@ class Finding:
     fix: str
     attack: str | None = None    # MITRE ATT&CK technique
     cwe: str | None = None
+    proto: str = "tcp"
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,9 +43,9 @@ class Rule:
     cwe: str | None = None
     why: str = ""
 
-    def at(self, port: int, public: bool, detail: str = "") -> Finding:
+    def at(self, port: int, public: bool, detail: str = "", proto: str = "tcp") -> Finding:
         return Finding(self.id, self.wan if public else self.lan, port, self.title,
-                       detail or self.why, self.fix, self.attack, self.cwe)
+                       detail or self.why, self.fix, self.attack, self.cwe, proto)
 
 
 # --- Exposure: what a port being reachable at all says ------------------------
@@ -327,6 +328,54 @@ def _banner_findings(port: int, banner: str, public: bool) -> Iterator[Finding]:
             yield BACKDOORED.at(port, public, why)
 
 
+# --- UDP: services that answered a probe ----------------------------------------
+
+UDP_RESOLVER = Rule(
+    "udp-open-resolver", "DNS server resolves names for anyone who asks", "info", "high",
+    "Allow recursion only for your own networks, or turn it off on an authoritative server.",
+    "T1498.002", "CWE-406",
+    "It looked up example.com on request. An open resolver reflects and amplifies DDoS "
+    "traffic, and leaks what its users have been resolving.")
+SNMP_PUBLIC = Rule(
+    "snmp-public-community", "SNMP answers to the community string 'public'", "medium", "high",
+    "Change the community string, or move to SNMPv3 with authentication, and firewall "
+    "161/udp to the monitoring hosts.", "T1602.001", "CWE-1392",
+    "Anyone can read the device's description, interfaces, routes and often its ARP table.")
+SSDP_EXPOSED = Rule(
+    "exposed-ssdp", "UPnP discovery (SSDP) answers", "info", "high",
+    "Block 1900/udp at the edge and turn off UPnP on interfaces that face the internet.",
+    "T1498.002", "CWE-406",
+    "SSDP replies are many times larger than the request, a favourite DDoS reflector.")
+MEMCACHED_UDP = Rule(
+    "exposed-memcached-udp", "Memcached answers over UDP", "medium", "critical",
+    "Start memcached with -U 0 to turn UDP off, and bind it to a private interface.",
+    "T1498.002", "CWE-406",
+    "Memcached over UDP amplifies traffic tens of thousands of times (CVE-2018-1000115).")
+NETBIOS_EXPOSED = Rule(
+    "exposed-netbios", "NetBIOS name service answers", "info", "medium",
+    "Turn off NetBIOS over TCP/IP, or block 137/udp at the edge.", "T1590", "CWE-200",
+    "It gives away the machine's name and its workgroup or domain to anyone who asks.")
+MDNS_EXPOSED = Rule(
+    "exposed-mdns", "Multicast DNS answers unicast queries", "info", "medium",
+    "Block 5353/udp at the edge; mDNS is meant for the local link only.", "T1590", "CWE-200",
+    "It lists the services the machine offers, and can be used as a DDoS reflector.")
+
+_UDP_RULES = {161: SNMP_PUBLIC, 1900: SSDP_EXPOSED, 11211: MEMCACHED_UDP,
+              137: NETBIOS_EXPOSED, 5353: MDNS_EXPOSED}
+
+
+def _udp_findings(result: PortResult, public: bool) -> Iterator[Finding]:
+    facts = result.probe or {}
+    if result.port == 53 and facts.get("recursion"):
+        yield UDP_RESOLVER.at(53, public, proto="udp")
+    rule = _UDP_RULES.get(result.port)
+    if rule:
+        detail = rule.why
+        if result.banner and result.port in (137, 161):
+            detail = f"{rule.why} It answered: {result.banner}."
+        yield rule.at(result.port, public, detail, proto="udp")
+
+
 # Every rule above by id, in the order they are defined.
 RULES: dict[str, Rule] = {rule.id: rule for rule in (
     *_EXPOSED.values(), *(value for value in list(globals().values()) if isinstance(value, Rule)))}
@@ -338,6 +387,9 @@ def analyze(target: Target, results: Iterable[PortResult]) -> list[Finding]:
     findings: list[Finding] = []
     for result in results:
         if not result.is_open:
+            continue
+        if result.proto == "udp":
+            findings.extend(_udp_findings(result, public))
             continue
         rule = PORT_RULES.get(result.port)
         if rule:
@@ -351,4 +403,4 @@ def analyze(target: Target, results: Iterable[PortResult]) -> list[Finding]:
         if result.http:
             findings.extend(_http_findings(result.port, result.http,
                                            bool(result.tls), public))
-    return sorted(findings, key=lambda f: (-SEVERITIES.index(f.severity), f.port))
+    return sorted(findings, key=lambda f: (-SEVERITIES.index(f.severity), f.port, f.proto))

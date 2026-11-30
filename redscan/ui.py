@@ -83,7 +83,12 @@ def target_line(target: Target) -> Text:
 # --- Ports --------------------------------------------------------------------
 
 def port_label(result: PortResult) -> str:
-    return f"{result.port}/tcp"
+    return f"{result.port}/{result.proto}"
+
+
+def port_order(result: PortResult) -> tuple[bool, int]:
+    """TCP first, then UDP, each lowest port first."""
+    return result.proto != "tcp", result.port
 
 
 def details(result: PortResult) -> str:
@@ -102,7 +107,7 @@ def port_table(results: Iterable[PortResult], show_banner: bool = True) -> Table
         table.add_column("VERSION", no_wrap=True, overflow="ellipsis", max_width=28)
     if show_banner:
         table.add_column("INFO", style="rs.muted", no_wrap=True, overflow="ellipsis")
-    for result in sorted(results, key=lambda r: r.port):
+    for result in sorted(results, key=port_order):
         row: list[RenderableType] = [port_label(result), Text(result.state, style="rs.open"),
                                      Text(result.service), ms(result.latency_ms)]
         # Text, not str, for anything the far end sent: "[/x]" in a banner used to end
@@ -128,6 +133,7 @@ class ScanView:
     filtered: int = 0
     done: int = 0
     finished_at: float | None = None
+    udp: list[PortResult] = field(default_factory=list)     # every UDP probe, open or not
 
     def record(self, result: PortResult) -> None:
         self.done += 1
@@ -145,6 +151,10 @@ class ScanView:
     @property
     def complete(self) -> bool:
         return self.done >= self.total
+
+    @property
+    def udp_open(self) -> list[PortResult]:
+        return [result for result in self.udp if result.is_open]
 
     def render(self, progress: Progress, width: int = 80) -> RenderableType:
         """What has answered so far, with the progress line under it."""
@@ -167,16 +177,27 @@ def scan_tally(view: ScanView) -> Text:
                 f"{view.filtered:,} filtered.", style="rs.muted" if view.complete else "rs.warn")
 
 
+def udp_tally(view: ScanView) -> Text:
+    """``7 UDP services probed: 2 open, 1 closed, 4 silent (open|filtered).``"""
+    states = Counter(result.state for result in view.udp)
+    return Text(f"{plural(len(view.udp), 'UDP service')} probed: {states['open']} open, "
+                f"{states['closed']} closed, {states['open|filtered']} silent (open|filtered).",
+                style="rs.muted")
+
+
 def scan_summary(target: Target, view: ScanView) -> RenderableType:
     """The scan report: who, what answered, and the tally."""
-    pieces: list[RenderableType] = [Text.assemble("Scan report for ", target_line(target)), Text("")]
-    if view.open_ports:
-        pieces += [port_table(view.open_ports, show_banner=view.grab), Text("")]
+    pieces: list[RenderableType] = [Text.assemble("Scan report for ", target_line(target)),
+                                    Text("")]
+    if view.open_ports or view.udp_open:
+        pieces += [port_table(view.open_ports + view.udp_open, show_banner=view.grab), Text("")]
     elif view.complete:
         pieces += [Text("No open ports.", style="rs.muted"), Text("")]
     else:
         pieces += [Text("No open ports so far.", style="rs.warn"), Text("")]
     pieces.append(scan_tally(view))
+    if view.udp:
+        pieces.append(udp_tally(view))
     return Group(*pieces)
 
 
@@ -240,7 +261,7 @@ def findings_table(findings: list[Finding]) -> Table:
             body.append(f"\n{refs}", style="rs.muted")
         if index < len(findings) - 1:
             body.append("\n")
-        table.add_row(severity_label(finding.severity), f"{finding.port}/tcp", body)
+        table.add_row(severity_label(finding.severity), f"{finding.port}/{finding.proto}", body)
     return table
 
 
