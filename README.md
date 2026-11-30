@@ -54,7 +54,15 @@ Windows: download `redscan.exe` from the
 self-contained file. Double-click it for a menu, or run it from a terminal. It is not
 code-signed, so SmartScreen may ask first (*More info*, then *Run anyway*).
 
-From source, with Python 3.10 or newer:
+With Python 3.10 or newer, on any system, `pipx` (or `pip`) puts a `redscan` command
+on your PATH:
+
+```bash
+pipx install git+https://github.com/gavingimmestad/redscan.git
+redscan --help
+```
+
+Or from a checkout, without installing:
 
 ```bash
 git clone https://github.com/gavingimmestad/redscan.git
