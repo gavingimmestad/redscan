@@ -33,8 +33,10 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
 
 - Scans the 88 ports worth checking by default, or any list, range, group, or all 65,535.
 - Grabs banners and names services by what they say, so SSH on 2222 shows up as `ssh`.
-  Reads product versions from banners and `Server` headers (`OpenSSH 9.6p1`,
-  `nginx 1.24.0`), and the title of every web page it finds.
+  A silent port it has no name for is asked whether it speaks TLS or HTTP, so a web app
+  on 4180 shows up as `http` and gets audited. Reads product versions from banners and
+  `Server` headers (`OpenSSH 9.6p1`, `nginx 1.24.0`), and the title of every web page
+  it finds.
 - Probes seven UDP services with `-U`: DNS, NTP, NetBIOS, SNMP, SSDP, mDNS and memcached.
 - Audits every open port against 41 rules. It checks TLS certificates, protocol versions
   and ciphers, STARTTLS on mail and FTP, HTTP security headers and cookies, and banners
@@ -283,8 +285,12 @@ After a scan, RedScan looks more closely at what answered:
   (CVE-2024-6387), and the backdoored vsftpd 2.3.4 and ProFTPD 1.3.3c. Version rules
   can't see distribution backports, so treat a hit as a reason to check the package.
 
-The audit only talks to ports where TLS, HTTP or STARTTLS is expected, so it never sends
-a handshake to something like a raw print server. The findings add up to a risk score
+The audit talks to ports where TLS, HTTP or STARTTLS is expected, and to open ports that
+sent no banner and that RedScan has no name for. Those get a TLS handshake and then a
+`GET /`, two seconds each at most, and are renamed `https`, `tls` or `http` when one of
+them works. Raw print ports (515 and 9100 to 9107) never get anything, since a printer
+there would print whatever arrived. `--no-audit` turns all of this off. The findings add
+up to a risk score
 from 0 to 100 (critical 40, high 18, medium 7, low 2, info 0), shown with the audit and
 saved in `--json` under `risk`.
 

@@ -609,7 +609,8 @@ def scan_ports(ip: str, ports: Iterable[int], workers: int = 400,
 #
 # Scanning only connects and listens. This part talks, so it sticks to ports
 # where a TLS hello, an HTTP request or a STARTTLS command is what the service
-# expects: a raw print server on 9100 would put our handshake on paper.
+# expects, and to silent ports with no name, which may well be web servers. Raw
+# print ports are never asked: a printer on 9100 would put our handshake on paper.
 
 def clean(text: str, limit: int = 96) -> str:
     """Remote text made safe to print: no control characters, one line, bounded."""
@@ -810,9 +811,42 @@ def http_probe(sock: socket.socket, host: str, timeout: float = 3.0) -> dict | N
     }
 
 
+# Raw print ports: whatever arrives on them comes out of the printer, so nothing is
+# ever sent there to find out what they are.
+NEVER_PROBE = frozenset({515, *range(9100, 9108)})
+GUESS_TIMEOUT = 2.0     # seconds per attempt at naming a port nothing is known about
+
+
+def unrecognised(result: PortResult) -> bool:
+    """An open TCP port that sent no banner, on a port number RedScan has no name for.
+
+    These are the ports worth asking whether they speak TLS or HTTP: a web app on
+    4180 or a TLS service on 7443 otherwise shows up as ``unknown`` and goes unaudited.
+    """
+    return (result.is_open and result.proto == "tcp" and not result.banner
+            and result.port not in SERVICES and result.port not in TLS_PORTS
+            and result.port not in NEVER_PROBE)
+
+
 def inspect_port(ip: str, result: PortResult, hostname: str | None = None,
                  timeout: float = 3.0) -> None:
-    """Fill in ``result.tls`` and ``result.http`` for one open port."""
+    """Fill in ``result.tls`` and ``result.http`` for one open port.
+
+    A port nothing is known about is renamed after what it turned out to speak:
+    ``https``, ``tls`` or ``http``.
+    """
+    if not unrecognised(result):
+        _inspect_port(ip, result, hostname, timeout)
+        return
+    _inspect_port(ip, result, hostname, min(timeout, GUESS_TIMEOUT), guessing=True)
+    if result.tls:
+        result.service = "https" if result.http else "tls"
+    elif result.http:
+        result.service = "http"
+
+
+def _inspect_port(ip: str, result: PortResult, hostname: str | None, timeout: float,
+                  guessing: bool = False) -> None:
     # The Host header takes an IPv6 address in brackets, and without its zone.
     host = hostname or (f"[{ip.partition('%')[0]}]" if ":" in ip else ip)
     upgrades = result.service in _STARTTLS
@@ -835,7 +869,7 @@ def inspect_port(ip: str, result: PortResult, hostname: str | None = None,
             verdict = {"trusted": False, "trust_error": exc.verify_message,
                        "verify_code": exc.verify_code}
         except (OSError, ValueError):        # no TLS here; it may still be plain HTTP
-            if not verdict and not upgrades and (result.port in HTTP_PORTS
+            if not verdict and not upgrades and (result.port in HTTP_PORTS or guessing
                                                  or (result.banner or "").startswith("HTTP/")):
                 with contextlib.suppress(OSError):
                     with socket.create_connection((ip, result.port), timeout=timeout) as sock:
@@ -860,10 +894,11 @@ def _note_version(result: PortResult) -> None:
 
 def inspect_ports(target: Target, results: Iterable[PortResult],
                   timeout: float = 3.0) -> None:
-    """Inspect, concurrently, every open port we know how to talk to."""
+    """Inspect, concurrently, every open port we know how to talk to, and the ones
+    nothing is known about, in case they speak TLS or HTTP."""
     speakable = [r for r in results if r.is_open and (
         r.port in HTTP_PORTS or r.port in TLS_PORTS or r.service in _STARTTLS
-        or (r.banner or "").startswith("HTTP/"))]
+        or (r.banner or "").startswith("HTTP/") or unrecognised(r))]
     if not speakable:
         return
     with contextlib.suppress(ValueError):    # warm the cache here: catch_warnings is not thread-safe
