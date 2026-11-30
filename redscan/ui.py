@@ -51,6 +51,11 @@ def listing(*headers: str) -> Table:
     return table
 
 
+def one_line(value: str | None, style: str = "") -> Text:
+    """Remote text for a cell that may shrink: one line, cut short with an ellipsis."""
+    return Text(value or "-", style=style, no_wrap=True, overflow="ellipsis")
+
+
 def kv_table(rows: list[tuple[str, RenderableType]]) -> Table:
     """Label/value pairs, labels dimmed."""
     table = Table.grid(padding=(0, 2))
@@ -106,7 +111,9 @@ def port_table(results: Iterable[PortResult], show_banner: bool = True) -> Table
     if show_version:
         table.add_column("VERSION", no_wrap=True, overflow="ellipsis", max_width=28)
     if show_banner:
-        table.add_column("INFO", style="rs.muted", no_wrap=True, overflow="ellipsis")
+        # Wrappable, so it is the column that gives way on a narrow terminal; each cell
+        # still stays on one line and ends in an ellipsis.
+        table.add_column("INFO", style="rs.muted", overflow="ellipsis")
     for result in sorted(results, key=port_order):
         row: list[RenderableType] = [port_label(result), Text(result.state, style="rs.open"),
                                      Text(result.service), ms(result.latency_ms)]
@@ -115,7 +122,7 @@ def port_table(results: Iterable[PortResult], show_banner: bool = True) -> Table
         if show_version:
             row.append(Text(result.version or ""))
         if show_banner:
-            row.append(Text(details(result)))
+            row.append(Text(details(result), no_wrap=True, overflow="ellipsis"))
         table.add_row(*row)
     return table
 
@@ -222,8 +229,8 @@ def risk_level(score: int) -> str:
 def tls_table(results: list[PortResult]) -> Table:
     """What each TLS port negotiated and which certificate it presented."""
     table = listing("PORT", "PROTOCOL", "CIPHER", "CERTIFICATE", "ISSUER", "EXPIRES", "TRUST")
-    for column in table.columns[2:5]:
-        column.overflow = "ellipsis"
+    for column in table.columns[2:5]:     # these give way first on a narrow terminal
+        column.no_wrap, column.overflow = False, "ellipsis"
     for result in sorted(results, key=lambda r: r.port):
         tls = result.tls
         protocol = Text(tls["version"] or "-")
@@ -235,8 +242,8 @@ def tls_table(results: list[PortResult]) -> Table:
             expires.append(" (expired)" if days < 0 else f" ({plural(days, 'day')})",
                            style="rs.bad" if days < 0 else "rs.muted")
         # Text, not str: certificate names are remote input, same as banners.
-        table.add_row(port_label(result), protocol, Text(tls["cipher"] or "-", style="rs.muted"),
-                      Text(tls["subject"] or "-"), Text(tls["issuer"] or "-", style="rs.muted"),
+        table.add_row(port_label(result), protocol, one_line(tls["cipher"], "rs.muted"),
+                      one_line(tls["subject"]), one_line(tls["issuer"], "rs.muted"),
                       expires,
                       Text("trusted", style="rs.good") if tls["trusted"]
                       else Text(tls["trust_error"] or "untrusted", style="rs.bad"))
@@ -435,10 +442,10 @@ def ping_summary(target: Target, stats: PingStats, history: list[Pong]) -> Rende
 def hosts_table(hosts: list[Host]) -> Table:
     """Hosts that answered a sweep, in address order."""
     table = listing("ADDRESS", "NAME", "LATENCY", "OS GUESS")
-    table.columns[1].overflow = "ellipsis"
+    table.columns[1].no_wrap, table.columns[1].overflow = False, "ellipsis"
     table.columns[2].justify = "right"
     for host in sorted(hosts, key=lambda h: ipaddress.ip_address(h.ip)):
-        table.add_row(host.ip, Text(host.name or "-"), ms(host.pong.latency_ms),
+        table.add_row(host.ip, one_line(host.name), ms(host.pong.latency_ms),
                       Text(guess_os(host.pong.ttl), style="rs.muted"))
     return table
 

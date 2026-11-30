@@ -1212,7 +1212,7 @@ def interactive(console: Console, args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="redscan",
-        description="TCP port scanner, pinger and exposure audit.",
+        description="Port scanner (TCP and UDP), pinger and exposure audit.",
         epilog="Run with no arguments for the interactive menu.",
     )
     parser.add_argument("targets", nargs="*", metavar="target",

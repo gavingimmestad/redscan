@@ -826,7 +826,7 @@ def inspect_ports(target: Target, results: Iterable[PortResult],
 
 # --- Host discovery -----------------------------------------------------------
 
-MAX_SWEEP = 4096        # addresses, a /20: anything bigger is a typo or a very long afternoon
+MAX_SWEEP = 4096        # addresses, a /20: a bigger subnet is nearly always a typo
 SWEEP_WORKERS = 64      # each one is a ping process, not a socket
 
 
@@ -914,7 +914,7 @@ def parse_ports(spec: str) -> list[int]:
 
 
 def guess_os(ttl: int | None) -> str:
-    """Crude OS hint from the reply TTL - fun, not forensics.
+    """A rough OS hint from the reply TTL.
 
     Hosts start a packet at 64, 128 or 255 and every router knocks one off, so
     the nearest starting value above the TTL we saw gives both a family guess

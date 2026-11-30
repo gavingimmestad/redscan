@@ -1,5 +1,55 @@
 # Changelog
 
+## 2.0.0 - 2026-11-29
+
+A new look and several new ways to scan. The output is plain text now, and some flags
+and export fields have changed; see **Changed** and **Removed** before upgrading a
+script.
+
+### Added
+- **Several hosts per run**: give more than one target, read them from a file with
+  `-iL FILE` (`-` for stdin), or give a subnet with `-p` to sweep it and then scan the
+  hosts that answered. `--all-hosts` scans every address in the subnet instead. The run
+  ends with a one-line summary, and every export covers every host.
+- **UDP probes** with `-U`: DNS, NTP, NetBIOS, SNMP, SSDP, mDNS and memcached, each
+  asked a question it answers. Six new audit rules (41 in all): `udp-open-resolver`,
+  `snmp-public-community`, `exposed-ssdp`, `exposed-memcached-udp`, `exposed-netbios`
+  and `exposed-mdns`.
+- **Versions and page titles**: a VERSION column from banners (OpenSSH, Dropbear,
+  vsftpd, ProFTPD, Exim, Postfix, Dovecot and others) and from web servers' `Server`
+  headers, and each web page's `<title>` in the INFO column. Both go into the JSON,
+  CSV and Markdown exports.
+- `--watch SECONDS` scans the same hosts on an interval and reports the ports that
+  opened and closed between passes. It works with `--fail-on-change` and `-q`.
+- `-q`/`--quiet` prints only results, one per line: `host:port` for open ports, an
+  address per live host, a summary line for pings. Errors still reach stderr.
+- `--color auto|always|never`. `auto` honours `NO_COLOR`.
+
+### Changed
+- The terminal output is plain: a report header, borderless tables, one progress line
+  during a scan, ping replies one per line as the system `ping` prints them, and the
+  audit as a list under a one-line headline. Colours are named ANSI colours, so they
+  follow the terminal's scheme.
+- The 0-100 audit score is a **risk score** with levels `none`, `low`, `medium`, `high`
+  and `critical`. It is saved in `--json` as `risk`, not `threat`.
+- The HTTP probe is a `GET`, not a `HEAD`, read as far as the page title (64 KB at most).
+- Open ports are inspected before the scan report prints, so the report can show what
+  inspection learned.
+- `-p` defaults to unset, which means `top`. A subnet given alone still lists its live
+  hosts; a subnet with `-p` is now scanned.
+- CSV exports of open ports start with `host` and `port`, then `proto`, `state`,
+  `service`, `version`, `latency_ms`, `title` and `banner`.
+- `--baseline` and `--diff` read exports of several hosts and match hosts up by address.
+- `--nuke` arms the detonation for a ping run; it no longer plays unless asked for.
+  On its own it still previews it.
+- Menu entry `8` finds hosts (it was `9`).
+
+### Removed
+- The ASCII logo and startup animation, the boxed panels, the gradient text, the radar
+  scope and the animated threat gauge.
+- The palettes: `--palette`, `--trip` and `--list-palettes`.
+- `--no-anim` does nothing now; it is still accepted so that 1.x scripts keep working.
+
 ## 1.7.0 - 2026-11-26
 
 ### Added

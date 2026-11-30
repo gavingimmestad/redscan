@@ -1,28 +1,33 @@
 # RedScan
 
-A TCP port scanner and pinger for the terminal that also audits what it finds.
+A port scanner and pinger for the terminal that also audits what it finds.
 Pure Python on top of [Rich](https://github.com/Textualize/rich). It uses no raw
 sockets, so it runs without admin rights on Windows, Linux and macOS.
 
 ```
-$ redscan 192.168.1.20
+$ redscan 192.168.1.20 -p 445,2222,6379,8080 -U
 Scan report for 192.168.1.20 (nas.lan), private address
 
-PORT      STATE  SERVICE  LATENCY  BANNER
-22/tcp    open   ssh       0.9 ms  SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.5
-80/tcp    open   http      1.2 ms  HTTP/1.1 200 OK
-445/tcp   open   smb       0.8 ms
-6379/tcp  open   redis     0.7 ms
+PORT       STATE  SERVICE     LATENCY  VERSION           INFO
+445/tcp    open   smb          0.3 ms
+2222/tcp   open   ssh          0.2 ms  OpenSSH 9.6p1     SSH-2.0-OpenSSH_9.6p1 Ubuntu-…
+6379/tcp   open   redis        0.1 ms
+8080/tcp   open   http-proxy   0.2 ms  nginx 1.24.0      Synology DiskStation
+11211/udp  open   memcached    0.1 ms  memcached 1.6.21  VERSION 1.6.21
 
-88 ports in 1.43s: 4 open, 84 closed, 0 filtered.
+4 ports in 1.02s: 4 open, 0 closed, 0 filtered.
+7 UDP services probed: 1 open, 3 closed, 3 silent (open|filtered).
 
-Audit: 4 findings (1 medium, 2 low, 1 info), risk 11/100 (low)
+Audit: 8 findings (3 medium, 3 low, 2 info), risk 27/100 (medium)
 
-MEDIUM  6379/tcp  Data service that often runs without authentication  unauthenticated-datastore
-                  Redis, MongoDB, Elasticsearch, Memcached and their kin are routinely
-                  deployed with no login at all.
-                  Fix: Bind to a private interface, then turn on authentication and TLS.
-                  T1190, CWE-306
+MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
+                   ssh-regresshion
+                   It announces OpenSSH_9.6p1; 8.5p1 to 9.7p1 allow unauthenticated
+                   code execution on glibc Linux. Distributions often backport the fix
+                   without changing this number, so check the package.
+                   Fix: Upgrade to OpenSSH 9.8p1 or later; until then LoginGraceTime 0
+                   closes the race.
+                   T1190, CWE-364
 ...
 ```
 
@@ -282,13 +287,14 @@ pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-388 tests. Some of them open real sockets on loopback.
+511 tests. Some of them open real TCP and UDP sockets on loopback.
 
 ## Layout
 
 ```
 redscan/
   net.py     resolving, ICMP and TCP ping, the scanner, host discovery, TLS and HTTP probes
+  udp.py     the UDP probes
   audit.py   the audit rules
   ui.py      tables and other output
   cli.py     arguments, the menu, exports

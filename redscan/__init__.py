@@ -1,4 +1,4 @@
-"""RedScan - an unreasonably good looking port scanner and IP pinger."""
+"""RedScan: a TCP and UDP port scanner, pinger and exposure audit."""
 
-__version__ = "1.7.0"
+__version__ = "2.0.0"
 __all__ = ["__version__"]
