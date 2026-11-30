@@ -261,6 +261,30 @@ def audit_headline(findings: list[Finding]) -> Text:
     return text
 
 
+def run_summary(views: list[ScanView], findings: list[Finding] | None,
+                elapsed: float | None = None) -> Text:
+    """``Done: 3 hosts, 7 open ports, 5 findings (1 high, 4 low), in 12.4s.``
+
+    ``findings`` None means no audit ran, which is not the same as nothing found.
+    """
+    text = Text("Done: ", style="rs.head")
+    text.append(f"{plural(len(views), 'host')}, "
+                f"{plural(sum(len(view.open_ports) for view in views), 'open port')}")
+    if findings is not None:
+        text.append(f", {plural(len(findings), 'finding')}")
+    if findings:
+        counts = Counter(finding.severity for finding in findings)
+        text.append(" (")
+        for i, level in enumerate(level for level in reversed(SEVERITIES) if counts[level]):
+            text.append(", " if i else "")
+            text.append(f"{counts[level]} {level}", style=f"rs.sev.{level}")
+        text.append(")")
+    if elapsed is not None:
+        text.append(f", in {elapsed:,.1f}s")
+    text.append(".")
+    return text
+
+
 def audit_panel(results: list[PortResult], findings: list[Finding]) -> RenderableType:
     """The audit: a headline, what TLS looked like, then every finding."""
     pieces: list[RenderableType] = [audit_headline(findings)]

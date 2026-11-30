@@ -1,0 +1,318 @@
+"""Tests for runs over several hosts: targets, target files, subnets with -p, exports."""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import xml.etree.ElementTree as ET
+
+import pytest
+from rich.console import Console
+
+from redscan import cli, ui
+from redscan.audit import Finding
+from redscan.net import Host, Pong, PortResult, Target
+from redscan.theme import THEME
+
+A = Target(raw="a.lan", ip="10.0.0.1", hostname="a.lan")
+B = Target(raw="10.0.0.2", ip="10.0.0.2")
+
+
+def make_console(width: int = 160) -> Console:
+    return Console(file=io.StringIO(), theme=THEME, width=width, record=True)
+
+
+def parse(*argv: str):
+    return cli.build_parser().parse_args(list(argv))
+
+
+def view_of(target: Target, *open_ports: int, total: int = 10) -> ui.ScanView:
+    view = ui.ScanView(target=target, total=total)
+    for port in open_ports:
+        view.record(PortResult(port, "open", "x", 1.0))
+    for _ in range(total - len(open_ports)):
+        view.record(PortResult(1, "closed", "x"))
+    return view
+
+
+def finding(port: int, severity: str = "high", rule: str = "exposed-telnet") -> Finding:
+    return Finding(rule, severity, port, "Telnet exposed", "why", "fix it", "T1040", "CWE-319")
+
+
+def two_hosts() -> list[cli.HostScan]:
+    return [cli.HostScan(A, view_of(A, 22, 23), [finding(23)]),
+            cli.HostScan(B, view_of(B, 80), [])]
+
+
+# --- Targets ------------------------------------------------------------------
+
+def test_several_targets_parse():
+    assert parse("a.lan", "10.0.0.2", "10.0.1.0/30").targets == ["a.lan", "10.0.0.2", "10.0.1.0/30"]
+
+
+def test_a_target_file_takes_lines_commas_and_comments(tmp_path):
+    path = tmp_path / "targets.txt"
+    path.write_text("﻿# lab\n10.0.0.1, 10.0.0.2\n\n  web.lan   # the web box\n10.0.1.0/30\n",
+                    encoding="utf-8")
+    assert cli.read_target_file(str(path)) == ["10.0.0.1", "10.0.0.2", "web.lan", "10.0.1.0/30"]
+
+
+def test_a_target_file_can_be_stdin(monkeypatch):
+    monkeypatch.setattr("sys.stdin", io.StringIO("10.0.0.1\n10.0.0.2\n"))
+    assert cli.read_target_file("-") == ["10.0.0.1", "10.0.0.2"]
+
+
+@pytest.mark.parametrize("content, message", [(None, "could not read"), ("# nothing\n", "no targets"),
+                                              (b"\xff\xfe\x00bad", "not a text file")])
+def test_a_bad_target_file_is_refused_up_front(tmp_path, capsys, content, message):
+    path = tmp_path / "t.txt"
+    if isinstance(content, bytes):
+        path.write_bytes(content)
+    elif content is not None:
+        path.write_text(content, encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["-iL", str(path)])
+    assert exc.value.code == 2 and message in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("argv, message", [
+    (["a.lan", "b.lan", "--ping-only"], "pings one host"),
+    (["10.0.0.0/30", "-p", "22", "--ping-only"], "pings one host"),
+    (["a.lan", "--all-hosts"], "goes with a subnet"),
+    (["10.0.0.0/30", "--baseline", "x.json"], "-p with a subnet"),
+])
+def test_combinations_that_cannot_work_are_refused(argv, message, capsys):
+    with pytest.raises(SystemExit) as exc:
+        cli.main(argv)
+    assert exc.value.code == 2 and message in capsys.readouterr().err
+
+
+def args_for(*argv: str):
+    return parse(*argv, "-p", "22")
+
+
+def fake_resolver(monkeypatch, table: dict[str, Target]):
+    def resolve(console, host):
+        if host not in table:
+            cli.notice(console, f"could not resolve {host!r}", "rs.bad")
+        return table.get(host)
+    monkeypatch.setattr(cli, "resolve_or_report", resolve)
+
+
+def test_gather_resolves_hosts_once_each_and_counts_failures(monkeypatch):
+    fake_resolver(monkeypatch, {"a.lan": A, "10.0.0.1": A, "10.0.0.2": B})
+    targets, failed, stopped = cli.gather_targets(
+        make_console(), ["a.lan", "nope.invalid", "10.0.0.1", "10.0.0.2"], args_for())
+    assert [t.ip for t in targets] == ["10.0.0.1", "10.0.0.2"]
+    assert (failed, stopped) == (1, False)
+
+
+def test_gather_sweeps_a_subnet_and_keeps_the_hosts_that_answered(monkeypatch):
+    def discover(console, spec, timeout_ms, workers, announce=True):
+        assert announce is False            # -q must print ports, not the sweep's addresses
+        return spec, [Host("10.0.1.10", Pong(0, 1.0), "nas"), Host("10.0.1.2", Pong(0, 1.0))], True
+
+    monkeypatch.setattr(cli, "do_discover", discover)
+    targets, failed, stopped = cli.gather_targets(make_console(), ["10.0.1.0/24"], args_for())
+    assert [(t.ip, t.reverse) for t in targets] == [("10.0.1.2", None), ("10.0.1.10", "nas")]
+
+
+def test_gather_stops_when_a_sweep_is_interrupted(monkeypatch):
+    monkeypatch.setattr(cli, "do_discover", lambda *a, **k: (a[1], [], False))
+    assert cli.gather_targets(make_console(), ["10.0.1.0/24", "a.lan"], args_for())[2] is True
+
+
+def test_all_hosts_skips_the_sweep(monkeypatch):
+    monkeypatch.setattr(cli, "do_discover", lambda *a, **k: pytest.fail("swept"))
+    targets, _, _ = cli.gather_targets(make_console(), ["10.0.1.0/30"],
+                                       args_for("10.0.1.0/30", "--all-hosts"))
+    assert [t.ip for t in targets] == ["10.0.1.1", "10.0.1.2"]
+
+
+def test_a_bad_subnet_among_targets_is_counted_not_fatal(monkeypatch):
+    fake_resolver(monkeypatch, {"a.lan": A})
+    targets, failed, _ = cli.gather_targets(make_console(), ["10.0.0.0/8", "a.lan"], args_for())
+    assert [t.ip for t in targets] == ["10.0.0.1"] and failed == 1
+
+
+# --- The run ------------------------------------------------------------------
+
+def run(monkeypatch, argv, views: dict[str, ui.ScanView], findings=None, table=None):
+    console = make_console()
+    fake_resolver(monkeypatch, table or {"a.lan": A, "10.0.0.2": B})
+    monkeypatch.setattr(cli, "build_console", lambda *a, **k: console)
+    scanned = []
+
+    def scan(console, target, *args, **kwargs):
+        scanned.append(target.ip)
+        return views[target.ip]
+
+    monkeypatch.setattr(cli, "do_scan", scan)
+    monkeypatch.setattr(cli, "do_audit", lambda c, target, view, ignore=(): (findings or {})
+                        .get(target.ip, []))
+    return cli.main(argv), scanned, console.export_text()
+
+
+def test_every_host_is_scanned_and_the_run_is_summed_up(monkeypatch, tmp_path):
+    views = {"10.0.0.1": view_of(A, 22, 23), "10.0.0.2": view_of(B, 80)}
+    code, scanned, out = run(monkeypatch, ["a.lan", "10.0.0.2", "--fail-on", "critical"], views,
+                             {"10.0.0.1": [finding(23)]})
+    assert code == 0 and scanned == ["10.0.0.1", "10.0.0.2"]
+    assert "Done: 2 hosts, 3 open ports, 1 finding (1 high)" in out
+
+
+def test_the_summary_does_not_claim_a_clean_audit_when_none_ran():
+    line = ui.run_summary([view_of(A, 22), view_of(B)], None, 1.25).plain
+    assert line == "Done: 2 hosts, 1 open port, in 1.2s."
+    assert "0 findings" in ui.run_summary([view_of(A)], []).plain
+
+
+def test_fail_on_counts_findings_on_any_host(monkeypatch):
+    views = {"10.0.0.1": view_of(A), "10.0.0.2": view_of(B, 23)}
+    code, _, _ = run(monkeypatch, ["a.lan", "10.0.0.2", "--fail-on", "high"], views,
+                     {"10.0.0.2": [finding(23)]})
+    assert code == 1
+
+
+def test_one_unresolvable_target_still_scans_the_rest_and_exits_two(monkeypatch):
+    code, scanned, out = run(monkeypatch, ["a.lan", "nope.invalid"], {"10.0.0.1": view_of(A)})
+    assert scanned == ["10.0.0.1"] and code == 2 and "nope.invalid" in out
+
+
+def test_an_interrupted_host_ends_the_run(monkeypatch):
+    views = {"10.0.0.1": view_of(A), "10.0.0.2": view_of(B)}
+    views["10.0.0.1"].done = 3
+    code, scanned, _ = run(monkeypatch, ["a.lan", "10.0.0.2"], views)
+    assert code == 130 and scanned == ["10.0.0.1"]
+
+
+def test_a_subnet_with_ports_is_swept_then_scanned(monkeypatch):
+    monkeypatch.setattr(cli, "do_discover", lambda *a, **k: (a[1], [Host("10.0.0.2", Pong(0, 1))],
+                                                             True))
+    code, scanned, _ = run(monkeypatch, ["10.0.0.0/29", "-p", "top"], {"10.0.0.2": view_of(B)})
+    assert code == 0 and scanned == ["10.0.0.2"]
+
+
+def test_a_subnet_where_nothing_answers_scans_nothing(monkeypatch):
+    monkeypatch.setattr(cli, "do_discover", lambda *a, **k: (a[1], [], True))
+    code, scanned, out = run(monkeypatch, ["10.0.0.0/29", "-p", "22"], {})
+    assert code == 0 and scanned == [] and "nothing to scan" in out
+
+
+def test_a_bare_subnet_still_only_lists_hosts(monkeypatch):
+    swept = []
+    monkeypatch.setattr(cli, "do_discover", lambda *a, **k: swept.append(a[1]) or (a[1], [], True))
+    code, scanned, _ = run(monkeypatch, ["10.0.0.0/30", "10.0.1.0/30"], {})
+    assert code == 0 and scanned == [] and swept == ["10.0.0.0/30", "10.0.1.0/30"]
+
+
+def test_targets_can_come_from_a_file(monkeypatch, tmp_path):
+    path = tmp_path / "t.txt"
+    path.write_text("10.0.0.2\n", encoding="utf-8")
+    code, scanned, _ = run(monkeypatch, ["a.lan", "-iL", str(path)],
+                           {"10.0.0.1": view_of(A), "10.0.0.2": view_of(B)})
+    assert code == 0 and scanned == ["10.0.0.1", "10.0.0.2"]
+
+
+# --- Exports of several hosts ---------------------------------------------------
+
+def test_json_of_several_hosts_lists_them(tmp_path):
+    path = tmp_path / "run.json"
+    assert cli.export_scans(make_console(), two_hosts(), json_path=str(path), audited=True)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert [host["target"]["ip"] for host in data["hosts"]] == ["10.0.0.1", "10.0.0.2"]
+    assert data["hosts"][0]["risk"] == {"score": 18, "level": "medium"}
+    assert data["redscan"]
+
+
+def test_json_of_one_host_keeps_the_single_host_shape(tmp_path):
+    path = tmp_path / "one.json"
+    cli.export_scans(make_console(), two_hosts()[:1], json_path=str(path))
+    assert "hosts" not in json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_csv_of_several_hosts_has_a_host_column(tmp_path):
+    path = tmp_path / "run.csv"
+    cli.export_scans(make_console(), two_hosts(), csv_path=str(path))
+    rows = list(csv.DictReader(path.open(encoding="utf-8")))
+    assert [(row["host"], row["port"]) for row in rows] == [("10.0.0.1", "22"), ("10.0.0.1", "23"),
+                                                             ("10.0.0.2", "80")]
+
+
+def test_junit_of_several_hosts_is_a_suite_each():
+    root = ET.fromstring(cli.junit_reports(two_hosts(), "high"))
+    assert root.tag == "testsuites" and len(root) == 2
+    assert (root.get("tests"), root.get("failures"), root.get("errors")) == ("3", "1", "0")
+
+
+def test_sarif_of_several_hosts_is_one_run_with_every_result():
+    log = cli.sarif_logs([cli.HostScan(A, view_of(A, 23), [finding(23)]),
+                          cli.HostScan(B, view_of(B, 23), [finding(23)])])
+    run_ = log["runs"][0]
+    assert [r["id"] for r in run_["tool"]["driver"]["rules"]] == ["exposed-telnet"]
+    assert [r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+            for r in run_["results"]] == ["10.0.0.1/tcp/23", "10.0.0.2/tcp/23"]
+
+
+def test_markdown_of_several_hosts_has_a_summary_and_a_section_each():
+    text = cli.markdown_page(two_hosts(), audited=True)
+    assert text.startswith("# RedScan report: 2 hosts\n")
+    assert "| `10.0.0.1 (a.lan)` | 2 | 1 | 18/100 |" in text
+    assert "## RedScan report: `10.0.0.1 (a.lan)`" in text and "### Open ports" in text
+    assert text.count("## RedScan report:") == 2
+
+
+def test_html_of_several_hosts_holds_each_report():
+    page = cli.html_page(two_hosts(), audited=True)
+    assert page.count("Scan report for") == 2 and "Done: 2 hosts" in page
+
+
+# --- Baselines and diffs of several hosts -----------------------------------------
+
+def write(tmp_path, name, scans):
+    path = tmp_path / name
+    cli.export_scans(make_console(), scans, json_path=str(path))
+    return str(path)
+
+
+def test_a_multi_host_baseline_is_matched_by_address(tmp_path):
+    baselines = cli.load_baseline(make_console(), write(tmp_path, "b.json", two_hosts()))
+    assert baselines == [("10.0.0.1", {22, 23}), ("10.0.0.2", {80})]
+    console = make_console()
+    assert cli.baseline_for(console, B, baselines, alone=False) == ("10.0.0.2", {80})
+
+
+def test_a_host_missing_from_the_baseline_counts_every_port_as_new(tmp_path):
+    console = make_console()
+    stranger = Target("10.0.0.9", "10.0.0.9")
+    assert cli.baseline_for(console, stranger, [("10.0.0.1", {22})], alone=False) == \
+        ("10.0.0.9", set())
+    assert "not in the baseline" in console.export_text()
+
+
+def test_one_host_against_one_host_compares_even_if_the_address_moved():
+    assert cli.baseline_for(make_console(), B, [("10.0.0.1", {22})], alone=True) == \
+        ("10.0.0.1", {22})
+
+
+def test_diff_of_several_hosts_matches_them_up(tmp_path):
+    old = write(tmp_path, "old.json", two_hosts())
+    new = write(tmp_path, "new.json", [cli.HostScan(A, view_of(A, 22), []),
+                                       cli.HostScan(Target("10.0.0.3", "10.0.0.3"),
+                                                    view_of(B, 443), [])])
+    console = make_console()
+    diff = cli.do_diff(console, old, new)
+    out = console.export_text()
+    assert sorted(diff["opened"]) == [443] and sorted(diff["closed"]) == [23, 80]
+    assert "only in the old scan" in out and "only in the new scan" in out
+    assert "no longer found: exposed-telnet on 23" in out
+
+
+def test_a_sweep_export_is_not_mistaken_for_a_scan(tmp_path):
+    path = tmp_path / "sweep.json"
+    path.write_text(json.dumps({"subnet": "10.0.0.0/30", "complete": True,
+                                "hosts": [{"ip": "10.0.0.1", "name": None}]}), encoding="utf-8")
+    console = make_console()
+    assert cli.load_baseline(console, str(path)) is None
+    assert "not a RedScan --json export" in console.export_text()

@@ -11,7 +11,7 @@ import socket
 import sys
 import time
 import xml.etree.ElementTree as ET
-from dataclasses import asdict
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 
@@ -59,6 +59,7 @@ from .ui import (
     risk_level,
     risk_score,
     rules_panel,
+    run_summary,
     say,
     scan_summary,
     target_line,
@@ -154,6 +155,16 @@ def build_console(color: str = "auto", quiet: bool = False) -> Console:
                    no_color=color == "never")
 
 
+@dataclass
+class HostScan:
+    """One host's part of a run: what was scanned, what it found, what changed."""
+
+    target: Target
+    view: ScanView
+    findings: list[Finding] = field(default_factory=list)
+    changes: dict | None = None
+
+
 # --- Actions ------------------------------------------------------------------
 
 def do_scan(console: Console, target: Target, ports: list[int], workers: int,
@@ -228,66 +239,121 @@ def _remote(value: object, limit: int = 1000) -> str:
     return clean(value, limit) if isinstance(value, str) else ""
 
 
-def load_export(console: Console, path: str, what: str = "") -> dict | None:
-    """An earlier ``--json`` export: its address, open ports and findings, checked.
-
-    Returns None, having said why, when the file cannot be read or is not an export.
-    Everything in it is treated as untrusted, the way a banner is.
-    """
-    try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-        ports = {}
-        for entry in data["open_ports"]:
-            port = int(entry["port"])
-            if not 1 <= port <= 65535:
-                raise ValueError("a port is out of range")
-            ports[port] = PortResult(port, "open", _remote(entry.get("service"), 40) or "unknown")
-        findings = []
-        for entry in data.get("findings") or []:
-            if entry["severity"] not in SEVERITIES or not 1 <= int(entry["port"]) <= 65535:
-                raise ValueError("not a finding")
-            findings.append(Finding(_remote(entry["id"], 80), entry["severity"], int(entry["port"]),
-                                    _remote(entry.get("title")), _remote(entry.get("detail")),
-                                    _remote(entry.get("fix")), _remote(entry.get("attack"), 20)
-                                    or None, _remote(entry.get("cwe"), 20) or None))
-        ip = data.get("target", {}).get("ip")
-        ip = str(ipaddress.ip_address(ip)) if isinstance(ip, str) else None
-        scanned, queued = data.get("scanned"), data.get("queued")
-    except OSError as exc:
-        notice(console, f"could not read {what}{path}: {exc.strerror or exc}", "rs.bad")
-        return None
-    except (ValueError, KeyError, TypeError, AttributeError):
-        notice(console, f"{path} is not a RedScan --json export", "rs.bad")
-        return None
+def _export_entry(data: dict) -> dict:
+    """One host's scan out of an export, checked. Raises on anything that is not one."""
+    ports = {}
+    for entry in data["open_ports"]:
+        port = int(entry["port"])
+        if not 1 <= port <= 65535:
+            raise ValueError("a port is out of range")
+        ports[port] = PortResult(port, "open", _remote(entry.get("service"), 40) or "unknown")
+    findings = []
+    for entry in data.get("findings") or []:
+        if entry["severity"] not in SEVERITIES or not 1 <= int(entry["port"]) <= 65535:
+            raise ValueError("not a finding")
+        findings.append(Finding(_remote(entry["id"], 80), entry["severity"], int(entry["port"]),
+                                _remote(entry.get("title")), _remote(entry.get("detail")),
+                                _remote(entry.get("fix")), _remote(entry.get("attack"), 20)
+                                or None, _remote(entry.get("cwe"), 20) or None))
+    ip = data.get("target", {}).get("ip")
+    ip = str(ipaddress.ip_address(ip)) if isinstance(ip, str) else None
+    scanned, queued = data.get("scanned"), data.get("queued")
     return {"ip": ip, "ports": ports, "findings": findings,
             "complete": scanned == queued, "queued": queued}
 
 
-def load_baseline(console: Console, path: str) -> tuple[str | None, set[int]] | None:
-    """The address and open ports an earlier ``--json`` export recorded.
+def load_exports(console: Console, path: str, what: str = "") -> list[dict] | None:
+    """The hosts an earlier ``--json`` export recorded: addresses, open ports, findings.
+
+    Reads both shapes, one host or ``{"hosts": [...]}``. Returns None, having said why,
+    when the file cannot be read or is not an export. Everything in it is treated as
+    untrusted, the way a banner is.
+    """
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        hosts = data["hosts"] if isinstance(data, dict) and "hosts" in data else [data]
+        if not isinstance(hosts, list) or not hosts:
+            raise ValueError("no hosts")
+        return [_export_entry(host) for host in hosts]
+    except OSError as exc:
+        notice(console, f"could not read {what}{path}: {exc.strerror or exc}", "rs.bad")
+    except (ValueError, KeyError, TypeError, AttributeError):
+        notice(console, f"{path} is not a RedScan --json export", "rs.bad")
+    return None
+
+
+def load_baseline(console: Console, path: str) -> list[tuple[str | None, set[int]]] | None:
+    """Each host's address and open ports from an earlier ``--json`` export.
 
     Read before the scan, so a typo in the path costs a second, not a full sweep.
     Returns None, having said why, when the file is not a RedScan export.
     """
-    export = load_export(console, path, "baseline ")
-    return None if export is None else (export["ip"], set(export["ports"]))
+    exports = load_exports(console, path, "baseline ")
+    return None if exports is None else [(entry["ip"], set(entry["ports"])) for entry in exports]
+
+
+def baseline_for(console: Console, target: Target, baselines: list[tuple[str | None, set[int]]],
+                 alone: bool) -> tuple[str | None, set[int]]:
+    """The baseline entry to hold ``target`` up against.
+
+    Matched by address. One host then and one host now are compared whatever their
+    addresses (do_compare says so when they differ). A host the baseline never saw
+    starts from nothing, so every port open on it counts as new.
+    """
+    for ip, ports in baselines:
+        if ip == target.ip:
+            return ip, ports
+    if alone and len(baselines) == 1:
+        return baselines[0]
+    notice(console, f"{target.ip} is not in the baseline, so every open port on it counts as new",
+           "rs.warn")
+    return target.ip, set()
+
+
+def _ip_order(ip: str | None) -> tuple:
+    return (ip is None, ipaddress.ip_address(ip) if ip else 0)
 
 
 def do_diff(console: Console, old_path: str, new_path: str) -> dict | None:
     """Compare two ``--json`` exports without touching the network.
 
-    Returns the ports that opened and closed and the findings that appeared and went
-    away, or None when either file is not an export (already reported).
+    Exports of several hosts are matched up by address; a host in only one of them
+    has every port opened or closed. Returns the ports that opened and closed and the
+    findings that appeared and went away across every host, or None when either file
+    is not an export (already reported).
     """
-    old, new = load_export(console, old_path), load_export(console, new_path)
+    old, new = load_exports(console, old_path), load_exports(console, new_path)
     if old is None or new is None:
         return None
-    if old["ip"] != new["ip"]:
+    if len(old) == len(new) == 1:
+        pairs = [(old[0], new[0])]
+    else:
+        before = {entry["ip"]: entry for entry in old}
+        after = {entry["ip"]: entry for entry in new}
+        nothing = {"ports": {}, "findings": [], "complete": True, "queued": None}
+        pairs = [(before.get(ip, nothing | {"ip": ip}), after.get(ip, nothing | {"ip": ip}))
+                 for ip in sorted(set(before) | set(after), key=_ip_order)]
+    total: dict = {"opened": [], "closed": [], "new_findings": [], "resolved_findings": []}
+    for then, now in pairs:
+        if len(pairs) > 1:
+            console.print()
+            console.print(Text(now["ip"] or "unknown address", style="rs.head"))
+            if then["queued"] is None or now["queued"] is None:
+                notice(console, "only in the " + ("new" if then["queued"] is None else "old")
+                                + " scan", "rs.warn")
+        for key, value in _diff_host(console, then, now, alone=len(pairs) == 1).items():
+            total[key] += value
+    return total
+
+
+def _diff_host(console: Console, old: dict, new: dict, alone: bool) -> dict:
+    """What moved on one host between two exports."""
+    if alone and old["ip"] != new["ip"]:
         notice(console, f"these are two different hosts: {old['ip']} and {new['ip']}", "rs.warn")
     if not (old["complete"] and new["complete"]):
         notice(console, "one of the scans was cut short, so a missing port may never have "
                         "been tried", "rs.warn")
-    elif old["queued"] != new["queued"]:
+    elif None not in (old["queued"], new["queued"]) and old["queued"] != new["queued"]:
         # shortcut: exports record how many ports were scanned, not which; compare
         # like with like until the export says which ports it covered.
         notice(console, f"the scans tried {old['queued']:,} and {new['queued']:,} ports, so a "
@@ -379,8 +445,8 @@ def do_ping(console: Console, target: Target, count: int, interval: float,
     return stats, history
 
 
-def do_discover(console: Console, spec: str, timeout_ms: int,
-                workers: int = SWEEP_WORKERS) -> tuple[str, list[Host], bool] | None:
+def do_discover(console: Console, spec: str, timeout_ms: int, workers: int = SWEEP_WORKERS,
+                announce: bool = True) -> tuple[str, list[Host], bool] | None:
     """Ping every address in a subnet behind a live view.
 
     Returns the subnet as swept, the hosts that answered and whether the sweep
@@ -407,7 +473,7 @@ def do_discover(console: Console, spec: str, timeout_ms: int,
                 if host.pong.alive:
                     found.append(host)
                     progress.update(task, description=f"sweeping {label}, {len(found):,} up")
-                    if console.quiet:
+                    if console.quiet and announce:
                         say(host.ip)
     except KeyboardInterrupt:
         notice(console, "interrupted", "rs.warn")
@@ -415,6 +481,94 @@ def do_discover(console: Console, spec: str, timeout_ms: int,
         results.close()
     console.print(discovery_summary(label, found, done, len(ips)))
     return label, found, done == len(ips)
+
+
+def read_target_file(path: str) -> list[str]:
+    """Targets from a file (``-`` for stdin): whitespace or commas between them, ``#`` comments.
+
+    Raises OSError or UnicodeDecodeError when it cannot be read.
+    """
+    text = sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8-sig")
+    return [word for line in text.splitlines()
+            for word in line.split("#", 1)[0].replace(",", " ").split()]
+
+
+def gather_targets(console: Console, specs: list[str],
+                   args: argparse.Namespace) -> tuple[list[Target], int, bool]:
+    """Resolve hosts and expand subnets into the hosts to scan, each address once.
+
+    A subnet is swept first and only the hosts that answer are kept, unless
+    ``--all-hosts``. Returns the targets, how many specs could not be used (already
+    reported), and whether a sweep was interrupted.
+    """
+    targets: list[Target] = []
+    seen: set[str] = set()
+    failed = 0
+    for spec in specs:
+        if "/" in spec:
+            try:
+                network = parse_subnet(spec)
+            except ValueError as exc:
+                notice(console, str(exc), "rs.bad")
+                failed += 1
+                continue
+            if args.all_hosts:
+                found = [Target(str(ip), str(ip)) for ip in network.hosts()]
+            else:
+                _, hosts, finished = do_discover(console, spec, args.timeout_ms,
+                                                 min(args.workers, SWEEP_WORKERS), announce=False)
+                console.print()
+                if not finished:
+                    return targets, failed, True
+                found = [Target(host.ip, host.ip, reverse=host.name)
+                         for host in sorted(hosts, key=lambda h: ipaddress.ip_address(h.ip))]
+        else:
+            target = resolve_or_report(console, spec)
+            if target is None:
+                failed += 1
+                continue
+            found = [target]
+        for target in found:
+            if target.ip not in seen:
+                seen.add(target.ip)
+                targets.append(target)
+    return targets, failed, False
+
+
+def scan_hosts(console: Console, targets: list[Target], ports: list[int],
+               args: argparse.Namespace,
+               baselines: list[tuple[str | None, set[int]]] | None = None) -> list[HostScan]:
+    """Ping (if asked), scan, audit and compare each host in turn.
+
+    Stops after a host whose scan was interrupted. With more than one host, ends on a
+    line that sums the run up.
+    """
+    scans: list[HostScan] = []
+    started = time.perf_counter()
+    for index, target in enumerate(targets):
+        if index:
+            console.print()
+        if args.ping or args.tcp_ping:
+            do_ping(console, target, args.count, args.interval, args.timeout_ms,
+                    port=args.tcp_ping, nuke=args.nuke)
+            console.print()
+        view = do_scan(console, target, ports, args.workers, args.timeout,
+                       not args.no_banner, args.rate, inspect=not args.no_audit)
+        findings = [] if args.no_audit else do_audit(console, target, view, args.ignore)
+        changes = None
+        if baselines is not None:
+            changes = do_compare(console, target, view, ports,
+                                 baseline_for(console, target, baselines, len(targets) == 1))
+        scans.append(HostScan(target, view, findings, changes))
+        if not view.complete:
+            break
+    if len(scans) > 1:
+        console.print()
+        console.print(run_summary([scan.view for scan in scans],
+                                  None if args.no_audit else
+                                  [finding for scan in scans for finding in scan.findings],
+                                  time.perf_counter() - started))
+    return scans
 
 
 def do_network_info(console: Console) -> None:
@@ -499,9 +653,9 @@ def sarif_log(target: Target, findings: list[Finding]) -> dict:
     }
 
 
-def junit_report(target: Target, view: ScanView, findings: list[Finding],
-                 fail_on: str | None = None) -> str:
-    """The audit as JUnit XML, the format CI servers show as a test report.
+def _junit_suite(target: Target, view: ScanView, findings: list[Finding],
+                 fail_on: str | None) -> ET.Element:
+    """One host's audit as a JUnit test suite.
 
     Each open port is a test case, so a clean port shows up as a pass, and each finding
     is a case of its own: a failure when it is at ``fail_on`` or worse (every finding
@@ -539,8 +693,101 @@ def junit_report(target: Target, view: ScanView, findings: list[Finding],
     suite.set("failures", str(failures))
     suite.set("errors", str(errors))
     suite.set("time", f"{view.elapsed:.3f}")
-    ET.indent(suite)
-    return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(suite, encoding="unicode") + "\n"
+    return suite
+
+
+def _xml(element: ET.Element) -> str:
+    ET.indent(element)
+    return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(element, encoding="unicode") + "\n"
+
+
+def junit_report(target: Target, view: ScanView, findings: list[Finding],
+                 fail_on: str | None = None) -> str:
+    """One host's audit as JUnit XML, the format CI servers show as a test report."""
+    return _xml(_junit_suite(target, view, findings, fail_on))
+
+
+def junit_reports(scans: list[HostScan], fail_on: str | None = None) -> str:
+    """Several hosts' audits as JUnit XML: a ``<testsuites>`` with a suite per host."""
+    if len(scans) == 1:
+        return junit_report(scans[0].target, scans[0].view, scans[0].findings, fail_on)
+    root = ET.Element("testsuites", name="RedScan")
+    for scan in scans:
+        root.append(_junit_suite(scan.target, scan.view, scan.findings, fail_on))
+    for count in ("tests", "failures", "errors"):
+        root.set(count, str(sum(int(suite.get(count)) for suite in root)))
+    return _xml(root)
+
+
+def sarif_logs(scans: list[HostScan]) -> dict:
+    """Several hosts' findings as one SARIF run."""
+    logs = [sarif_log(scan.target, scan.findings) for scan in scans]
+    log, runs = logs[0], [entry["runs"][0] for entry in logs]
+    # shortcut: a rule keeps the severity of the first host it turned up on, so a rule
+    # rated low on a LAN host and high on a public one shows as low; split runs if needed.
+    rules = {rule["id"]: rule for run in runs for rule in run["tool"]["driver"]["rules"]}
+    log["runs"][0]["tool"]["driver"]["rules"] = list(rules.values())
+    log["runs"][0]["results"] = [result for run in runs for result in run["results"]]
+    return log
+
+
+def scan_payload(scan: HostScan, audited: bool) -> dict:
+    """One host's results the way ``--json`` records them."""
+    view, findings = scan.view, scan.findings
+    payload = {
+        "target": asdict(scan.target),
+        "scanned": view.done,
+        "queued": view.total,
+        "elapsed_seconds": round(view.elapsed, 3),
+        "counts": {
+            "open": len(view.open_ports),
+            "closed": view.closed,
+            "filtered": view.filtered,
+        },
+        "open_ports": [asdict(p) for p in sorted(view.open_ports, key=lambda r: r.port)],
+        "findings": [asdict(f) for f in findings],
+    }
+    if audited and view.done >= view.total:
+        payload["risk"] = {"score": risk_score(findings), "level": risk_level(risk_score(findings))}
+    if scan.changes is not None:
+        payload["changes_since_baseline"] = scan.changes
+    return payload
+
+
+def export_scans(console: Console, scans: list[HostScan], json_path: str | None = None,
+                 csv_path: str | None = None, sarif_path: str | None = None,
+                 html_path: str | None = None, markdown_path: str | None = None,
+                 junit_path: str | None = None, audited: bool = False,
+                 fail_on: str | None = None) -> bool:
+    """Write a run's results in the requested formats. Returns False if any write failed.
+
+    One host keeps the single-host shape of every format; several get a ``hosts`` list
+    in JSON, a host column in CSV, a section each in HTML and Markdown and a suite each
+    in JUnit. A bad path is reported rather than raised: the scan is already done, and
+    however long it took, a typo in a filename should not end on a traceback.
+    """
+    ok = True
+    if json_path:
+        payload = (scan_payload(scans[0], audited) if len(scans) == 1 else
+                   {"redscan": __version__, "hosts": [scan_payload(scan, audited) for scan in scans]})
+        ok &= _save(console, "json", json_path, _text(json.dumps(payload, indent=2)))
+    if csv_path:
+        ok &= _save(console, "csv", csv_path, _csv(
+            ["host", "port", "state", "service", "version", "latency_ms", "title", "banner"],
+            [[scan.target.ip, result.port, result.state, result.service,
+              _spreadsheet_safe(result.version or ""), result.latency_ms,
+              _spreadsheet_safe((result.http or {}).get("title") or ""),
+              _spreadsheet_safe(result.banner or "")]
+             for scan in scans for result in sorted(scan.view.open_ports, key=lambda r: r.port)]))
+    if sarif_path:
+        ok &= _save(console, "sarif", sarif_path, _text(json.dumps(sarif_logs(scans), indent=2)))
+    if html_path:
+        ok &= _save(console, "html", html_path, _text(html_page(scans, audited)))
+    if markdown_path:
+        ok &= _save(console, "markdown", markdown_path, _text(markdown_page(scans, audited)))
+    if junit_path:
+        ok &= _save(console, "junit", junit_path, _text(junit_reports(scans, fail_on)))
+    return ok
 
 
 def export_results(console: Console, target: Target, view: ScanView,
@@ -550,54 +797,10 @@ def export_results(console: Console, target: Target, view: ScanView,
                    changes: dict | None = None, html_path: str | None = None,
                    audited: bool = False, markdown_path: str | None = None,
                    junit_path: str | None = None, fail_on: str | None = None) -> bool:
-    """Write results in the requested formats. Returns False if any write failed.
-
-    A bad path is reported rather than raised: the scan is already done, and however
-    long it took, a typo in a filename should not end on a traceback.
-    """
-    ok = True
-    if json_path:
-        payload = {
-            "target": asdict(target),
-            "scanned": view.done,
-            "queued": view.total,
-            "elapsed_seconds": round(view.elapsed, 3),
-            "counts": {
-                "open": len(view.open_ports),
-                "closed": view.closed,
-                "filtered": view.filtered,
-            },
-            "open_ports": [asdict(p) for p in sorted(view.open_ports,
-                                                     key=lambda r: r.port)],
-            "findings": [asdict(f) for f in findings],
-        }
-        if audited and view.done >= view.total:
-            payload["risk"] = {"score": risk_score(findings),
-                               "level": risk_level(risk_score(findings))}
-        if changes is not None:
-            payload["changes_since_baseline"] = changes
-        ok &= _save(console, "json", json_path, _text(json.dumps(payload, indent=2)))
-    if csv_path:
-        ok &= _save(console, "csv", csv_path, _csv(
-            ["port", "state", "service", "version", "latency_ms", "title", "banner"],
-            [[result.port, result.state, result.service,
-              _spreadsheet_safe(result.version or ""), result.latency_ms,
-              _spreadsheet_safe((result.http or {}).get("title") or ""),
-              _spreadsheet_safe(result.banner or "")]
-             for result in sorted(view.open_ports, key=lambda r: r.port)]))
-    if sarif_path:
-        ok &= _save(console, "sarif", sarif_path,
-                    _text(json.dumps(sarif_log(target, list(findings)), indent=2)))
-    if html_path:
-        ok &= _save(console, "html", html_path,
-                    _text(html_report(target, view, list(findings), changes, audited)))
-    if markdown_path:
-        ok &= _save(console, "markdown", markdown_path,
-                    _text(markdown_report(target, view, list(findings), changes, audited)))
-    if junit_path:
-        ok &= _save(console, "junit", junit_path,
-                    _text(junit_report(target, view, list(findings), fail_on)))
-    return ok
+    """One host's results in the requested formats. Returns False if any write failed."""
+    return export_scans(console, [HostScan(target, view, list(findings), changes)], json_path,
+                        csv_path, sarif_path, html_path, markdown_path, junit_path, audited,
+                        fail_on)
 
 
 def export_hosts(console: Console, subnet: str, found: list[Host], finished: bool,
@@ -691,24 +894,37 @@ pre {{{{ margin: 0 auto; width: max-content; max-width: 100%; overflow-x: auto; 
 
 def html_report(target: Target, view: ScanView, findings: list[Finding],
                 changes: dict | None = None, audited: bool = False) -> str:
-    """The report as one self-contained page: the same text the terminal shows."""
+    """One host's report as a self-contained page: the same text the terminal shows."""
+    return html_page([HostScan(target, view, findings, changes)], audited)
+
+
+def html_page(scans: list[HostScan], audited: bool = False) -> str:
+    """The report for every host, as one self-contained page."""
     report = Console(record=True, file=io.StringIO(), width=110, force_terminal=True,
                      color_system="truecolor", theme=THEME, highlight=False)
     # Not %Z: on Windows that is a long, localised zone name rather than an offset.
     stamp = datetime.now().astimezone().isoformat(" ", "minutes")
     report.print(Text(f"RedScan {__version__}, {stamp}", style="rs.muted"))
-    report.print()
-    report.print(scan_summary(target, view))
-    if audited and view.open_ports and view.done >= view.total:   # what do_audit printed
+    for scan in scans:
+        view = scan.view
         report.print()
-        report.print(audit_panel(view.open_ports, findings))
-    if changes is not None:
-        now = {result.port: result for result in view.open_ports}
+        report.print(scan_summary(scan.target, view))
+        if audited and view.open_ports and view.done >= view.total:   # what do_audit printed
+            report.print()
+            report.print(audit_panel(view.open_ports, scan.findings))
+        if scan.changes is not None:
+            now = {result.port: result for result in view.open_ports}
+            report.print()
+            report.print(changes_panel([now[port] for port in scan.changes["opened"]],
+                                       scan.changes["closed"]))
+    if len(scans) > 1:
         report.print()
-        report.print(changes_panel([now[port] for port in changes["opened"]],
-                                   changes["closed"]))
-    # target.ip came out of the resolver, so it is a bare address: nothing to escape.
-    return report.export_html(theme=MONOKAI, code_format=HTML_PAGE.format(title=target.ip))
+        report.print(run_summary([scan.view for scan in scans],
+                                 [finding for scan in scans for finding in scan.findings]
+                                 if audited else None))
+    # Target addresses came out of the resolver, so they are bare: nothing to escape.
+    title = scans[0].target.ip if len(scans) == 1 else f"{len(scans)} hosts"
+    return report.export_html(theme=MONOKAI, code_format=HTML_PAGE.format(title=title))
 
 
 def _code(text: object) -> str:
@@ -724,6 +940,26 @@ def _code(text: object) -> str:
 def _rows(header: list[str], rows: list[list]) -> list[str]:
     return ["| " + " | ".join(map(str, row)) + " |"
             for row in (header, ["---"] * len(header), *rows)] + [""]
+
+
+def markdown_page(scans: list[HostScan], audited: bool = False) -> str:
+    """The report for every host as Markdown: one host as before, several in sections."""
+    if len(scans) == 1:
+        scan = scans[0]
+        return markdown_report(scan.target, scan.view, scan.findings, scan.changes, audited)
+    stamp = datetime.now().astimezone().isoformat(" ", "minutes")
+    lines = [f"# RedScan report: {len(scans)} hosts", "", f"RedScan {__version__}, {stamp}.", "",
+             *_rows(["Host", "Open ports", "Findings", "Risk"],
+                    [[_code(scan.target.label), len(scan.view.open_ports), len(scan.findings),
+                      f"{risk_score(scan.findings)}/100" if audited and scan.view.complete
+                      else "-"] for scan in scans])]
+    for scan in scans:
+        section = markdown_report(scan.target, scan.view, scan.findings, scan.changes, audited)
+        # Every remote value sits inside a code span or a table cell, so a line that
+        # starts with # is one of our headings: push each down a level.
+        lines += [f"#{line}" if line.startswith("#") else line for line in section.splitlines()]
+        lines.append("")
+    return "\n".join(lines)
 
 
 def markdown_report(target: Target, view: ScanView, findings: list[Finding],
@@ -885,12 +1121,19 @@ def build_parser() -> argparse.ArgumentParser:
         description="TCP port scanner, pinger and exposure audit.",
         epilog="Run with no arguments for the interactive menu.",
     )
-    parser.add_argument("target", nargs="?",
-                        help="hostname or IP address, or a subnet such as 192.168.1.0/24 "
-                             "to find the hosts on it")
-    parser.add_argument("-p", "--ports", default="top",
-                        help="ports: '22,80,443', '1-1024', or a group: top, full, "
-                             + ", ".join(PORT_GROUPS))
+    parser.add_argument("targets", nargs="*", metavar="target",
+                        help="hosts, addresses or subnets such as 192.168.1.0/24. Subnets "
+                             "on their own list their live hosts; with -p, those hosts are "
+                             "scanned too")
+    parser.add_argument("-iL", "--input-list", metavar="FILE",
+                        help="read more targets from a file, one or more per line, # for "
+                             "comments; - reads standard input")
+    parser.add_argument("--all-hosts", action="store_true",
+                        help="with a subnet, scan every address in it rather than only the "
+                             "ones that answer ping")
+    parser.add_argument("-p", "--ports",
+                        help="ports: '22,80,443', '1-1024', or a group: top (the default), "
+                             "full, " + ", ".join(PORT_GROUPS))
     parser.add_argument("-x", "--exclude", metavar="PORTS",
                         help="ports to leave out, same syntax as --ports")
     parser.add_argument("-P", "--ping", action="store_true",
@@ -966,27 +1209,43 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     parser = build_parser()
     args = parser.parse_args(argv)
+    specs = list(args.targets)
+    if args.input_list:
+        try:
+            specs += read_target_file(args.input_list)
+        except OSError as exc:
+            parser.error(f"could not read {args.input_list}: {exc.strerror or exc}")
+        except UnicodeDecodeError:
+            parser.error(f"{args.input_list} is not a text file")
+        if not specs:
+            parser.error(f"{args.input_list} lists no targets")
+    subnets = [spec for spec in specs if "/" in spec]
+    # Subnets and nothing else, and no ports asked for: list the live hosts, as 1.x did.
+    sweep = bool(specs) and len(subnets) == len(specs) and not args.ports and not args.all_hosts
     if args.no_audit and (args.fail_on or args.sarif or args.junit):
         # A pipeline gate that passes because nothing was checked is worse than none.
         parser.error("--fail-on, --sarif and --junit need the audit: drop --no-audit")
-    sweep = bool(args.target and "/" in args.target)
     if (sweep or args.ping_only) and (args.sarif or args.html or args.markdown or args.fail_on
                                       or args.junit):
         what = "a subnet sweep finds hosts" if sweep else "--ping-only scans nothing"
         parser.error(f"{what}: --sarif, --junit, --html, --markdown and --fail-on "
                      "are for port scans")
-    if args.diff and (args.target or args.baseline or args.json or args.csv or args.sarif
+    if args.diff and (specs or args.baseline or args.json or args.csv or args.sarif
                       or args.html or args.markdown or args.junit):
         parser.error("--diff compares two files and scans nothing: "
                      "give it no target, baseline or exports")
-    if args.baseline and (not args.target or sweep or args.ping_only):
-        parser.error("--baseline compares port scans: give it one host to scan")
+    if args.baseline and (not specs or sweep or args.ping_only):
+        parser.error("--baseline compares port scans: give it hosts to scan, or -p with a subnet")
+    if args.ping_only and not sweep and (len(specs) != 1 or subnets):
+        parser.error("--ping-only pings one host; to ping a whole subnet, give just the subnet")
+    if args.all_hosts and not subnets:
+        parser.error("--all-hosts goes with a subnet")
     if args.fail_on_change and not (args.baseline or args.diff):
         parser.error("--fail-on-change needs a --baseline or --diff to compare with")
-    if args.nuke and args.target and not (args.ping or args.ping_only or args.tcp_ping):
+    if args.nuke and specs and not (args.ping or args.ping_only or args.tcp_ping):
         parser.error("--nuke goes off when a pinged host goes offline: add -P, --ping-only "
                      "or --tcp-ping, or give no target to preview it")
-    if args.quiet and not (args.target or args.diff):
+    if args.quiet and not (specs or args.diff):
         parser.error("-q needs a target: the menu has nothing to be quiet about")
     console = build_console(args.color, args.quiet)
     launched_bare = not argv
@@ -996,7 +1255,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     try:
-        if args.nuke and not args.target:
+        if args.nuke and not specs:
             if not can_play(console):
                 notice(console, "this terminal is too small or not interactive", "rs.warn")
                 return 1
@@ -1020,56 +1279,70 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
             return 0
 
-        if not args.target:
+        if not specs:
             return interactive(console, args)
 
         if sweep:
-            swept = do_discover(console, args.target, args.timeout_ms,
-                                min(args.workers, SWEEP_WORKERS))
-            if swept is None:
+            labels, found, finished = [], [], True
+            for spec in subnets:
+                swept = do_discover(console, spec, args.timeout_ms,
+                                    min(args.workers, SWEEP_WORKERS))
+                if swept is None:
+                    return 2
+                labels.append(swept[0])
+                found += swept[1]
+                if not swept[2]:
+                    finished = False
+                    break
+            exported = export_hosts(console, ", ".join(labels), found, finished,
+                                    args.json, args.csv)
+            return 130 if not finished else 0 if exported else 1
+
+        if args.ping_only:
+            target = resolve_or_report(console, specs[0])
+            if target is None:
                 return 2
-            exported = export_hosts(console, *swept, args.json, args.csv)
-            return 130 if not swept[2] else 0 if exported else 1
-
-        target = resolve_or_report(console, args.target)
-        if target is None:
-            return 2
-
-        if args.ping or args.ping_only or args.tcp_ping:
             pings = do_ping(console, target, args.count, args.interval, args.timeout_ms,
                             port=args.tcp_ping, nuke=args.nuke)
-        if args.ping_only:
             return 0 if export_pings(console, target, *pings, args.json, args.csv,
                                      args.tcp_ping) else 1
-        if args.ping or args.tcp_ping:
-            console.print()
 
         try:
-            ports = port_list(args.ports, args.exclude)
+            ports = port_list(args.ports or "top", args.exclude)
         except ValueError as exc:
             notice(console, str(exc), "rs.bad")
             return 2
-        baseline = load_baseline(console, args.baseline) if args.baseline else None
-        if args.baseline and baseline is None:
+        baselines = load_baseline(console, args.baseline) if args.baseline else None
+        if args.baseline and baselines is None:
             return 2
 
-        view = do_scan(console, target, ports, args.workers, args.timeout,
-                       not args.no_banner, args.rate, inspect=not args.no_audit)
-        findings = [] if args.no_audit else do_audit(console, target, view, args.ignore)
-        changes = do_compare(console, target, view, ports, baseline) if baseline else None
-        exported = export_results(console, target, view, args.json, args.csv,
-                                  args.sarif, findings, changes, html_path=args.html,
-                                  audited=not args.no_audit, markdown_path=args.markdown,
-                                  junit_path=args.junit, fail_on=args.fail_on)
-        if view.done < view.total:
+        targets, failed, stopped = gather_targets(console, specs, args)
+        if stopped:
             return 130
+        if not targets:
+            if failed:
+                return 2
+            notice(console, "no hosts answered, so there is nothing to scan "
+                            "(--all-hosts scans every address anyway)", "rs.warn")
+            return 0
+
+        scans = scan_hosts(console, targets, ports, args, baselines)
+        exported = export_scans(console, scans, args.json, args.csv, args.sarif, args.html,
+                                args.markdown, args.junit, not args.no_audit, args.fail_on)
+        if len(scans) < len(targets) or not scans[-1].view.complete:
+            return 130
+        findings = [finding for scan in scans for finding in scan.findings]
         if args.fail_on and any(SEVERITIES.index(f.severity) >= SEVERITIES.index(args.fail_on)
                                 for f in findings):
             notice(console, f"findings at {args.fail_on} or above: exiting 1", "rs.bad")
             return 1
-        if args.fail_on_change and changes and (changes["opened"] or changes["closed"]):
+        if args.fail_on_change and any(scan.changes and (scan.changes["opened"]
+                                                         or scan.changes["closed"])
+                                       for scan in scans):
             notice(console, "ports changed since the baseline: exiting 1", "rs.bad")
             return 1
+        if failed:
+            return 2
         return 0 if exported else 1
     except KeyboardInterrupt:
         notice(console, "aborted", "rs.warn")

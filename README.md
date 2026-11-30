@@ -35,7 +35,8 @@ MEDIUM  6379/tcp  Data service that often runs without authentication  unauthent
   from releases with known backdoors or bugs. Each finding has a severity, a fix, and
   MITRE ATT&CK and CWE ids.
 - Pings over ICMP or TCP, with loss, jitter, a latency chart and a TTL-based OS guess.
-- Finds the live hosts on a subnet.
+- Scans several hosts in one run, from the command line, a file, or a subnet: it finds
+  the live hosts first, then scans each one.
 - Compares a scan with an earlier one, or two saved scans with each other.
 - Writes JSON, CSV, Markdown, HTML, SARIF and JUnit, and sets exit codes for CI.
 
@@ -66,6 +67,9 @@ redscan 10.0.0.5 -p web,mail          # groups: web, mail, db, remote, files
 redscan 10.0.0.5 -p full -x 9100,515  # everything except the printer ports
 redscan 10.0.0.5 -p 1-1024 --rate 50  # at most 50 new connections a second
 redscan 10.0.0.5 -q                   # just host:port lines, for scripts
+redscan web1 web2 10.0.0.7            # several hosts, one after another
+redscan -iL hosts.txt --json run.json # targets from a file
+redscan 192.168.1.0/24 -p top         # find the live hosts, then scan each
 
 redscan 8.8.8.8 --ping-only -c 0      # ping until Ctrl+C
 redscan 10.0.0.5 --tcp-ping 443       # latency to one port, for when ICMP is dropped
@@ -95,6 +99,24 @@ lists the hosts that answered with their reverse DNS name and an OS guess from t
 Host bits are fine (`192.168.1.77/24` sweeps `192.168.1.0/24`). A sweep stops at 4,096
 addresses (a /20), so a mistyped `/8` cannot start sixteen million pings. Hosts that drop
 ICMP won't show up, and that includes Windows machines on a public network profile.
+
+### Several hosts
+
+Give more than one target, or a file of them with `-iL` (one or more per line, `#`
+starts a comment, `-` reads standard input), and RedScan scans each host in turn and
+ends with a line that sums up the run. A host that appears twice is scanned once. A
+target that can't be resolved is reported and skipped, and the exit code is then `2`
+unless something more important happened.
+
+A subnet with `-p` is swept first, and only the hosts that answered get port scanned.
+`--all-hosts` scans every address instead, for networks where hosts drop ping. A subnet
+on its own, with no `-p`, only lists its live hosts.
+
+With several hosts, `--json` writes `{"redscan": ..., "hosts": [...]}` with one entry per
+host in the single-host format, CSV gets a row per open port with a `host` column (it
+always has one), JUnit gets a test suite per host, SARIF one run with every result, and
+the HTML and Markdown reports a section per host. `--baseline` and `--diff` match hosts
+up by address. A host the baseline has never seen counts every open port as new.
 
 ### Ping
 
@@ -128,8 +150,10 @@ files are treated as untrusted input.
 
 | Flag | Meaning |
 |---|---|
-| `-p, --ports` | `22,80,443`, `1-1024`, a group (`top`, `full`, `web`, `mail`, `db`, `remote`, `files`), or a mix |
+| `-p, --ports` | `22,80,443`, `1-1024`, a group (`top`, `full`, `web`, `mail`, `db`, `remote`, `files`), or a mix. Default `top` |
 | `-x, --exclude` | Ports to leave out, same syntax |
+| `-iL FILE` | Read more targets from a file, `-` for standard input |
+| `--all-hosts` | With a subnet, scan every address instead of only the ones that answer ping |
 | `-P, --ping` | Ping before scanning |
 | `--ping-only` | Ping and skip the scan |
 | `-c, --count` | Pings to send, `0` for no limit (default `4`) |

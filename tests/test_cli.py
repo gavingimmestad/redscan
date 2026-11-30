@@ -31,20 +31,20 @@ def parse(*argv: str):
 
 def test_defaults_are_unchanged_from_1_0():
     args = parse()
-    assert args.ports == "top"
+    assert args.ports is None          # top, unless a subnet stands alone
     assert args.count == 4
     assert args.interval == 1.0
     assert args.workers == 400
     assert args.timeout == 0.6
     assert args.timeout_ms == 1200
-    assert args.target is None
+    assert args.targets == [] and args.input_list is None
     assert args.color == "auto" and not args.quiet and not args.nuke
 
 
 def test_existing_flags_still_parse():
     args = parse("example.test", "-p", "1-1024", "-P", "-c", "9", "-w", "64",
                  "--no-banner", "--no-anim", "--json", "out.json", "--csv", "out.csv")
-    assert args.target == "example.test"
+    assert args.targets == ["example.test"]
     assert args.ports == "1-1024"
     assert args.ping
     assert args.count == 9
@@ -406,8 +406,8 @@ def write_baseline(tmp_path, *ports: int, ip: str = "10.0.0.5"):
 
 
 def test_a_baseline_round_trips_through_the_json_export(tmp_path):
-    assert cli.load_baseline(make_console(), write_baseline(tmp_path, 22, 80)) == (
-        "10.0.0.5", {22, 80})
+    assert cli.load_baseline(make_console(), write_baseline(tmp_path, 22, 80)) == [
+        ("10.0.0.5", {22, 80})]
 
 
 @pytest.mark.parametrize("content", ["not json", "[]", '{"open_ports": [{"port": 0}]}',
