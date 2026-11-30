@@ -373,3 +373,28 @@ def test_a_quiet_console_still_reports_problems_on_stderr(capsys):
 def test_say_writes_a_plain_line(capsys):
     ui.say("10.0.0.5:22")
     assert capsys.readouterr().out == "10.0.0.5:22\n"
+
+
+def test_no_line_of_a_table_ends_in_padding():
+    findings = [Finding("exposed-smb", "low", 445, "SMB file sharing exposed", "short",
+                        "Block 445.", "T1021.002", "CWE-284"),
+                Finding("http-cleartext", "medium", 8080, "HTTP served without TLS",
+                        "a much longer detail line than the one above it, to set the width",
+                        "Redirect.", None, None)]
+    ports = [PortResult(22, "open", "ssh", 0.3, "SSH-2.0-OpenSSH_9.9", version="OpenSSH 9.9"),
+             PortResult(445, "open", "smb", 0.2)]
+    for renderable in (ui.findings_table(findings), ui.port_table(ports),
+                       ui.rules_panel(RULES.values(), 80)):
+        for colour in (True, False):
+            console = Console(file=io.StringIO(), theme=THEME, width=100,
+                              force_terminal=colour, no_color=not colour)
+            console.print(renderable)
+            lines = console.file.getvalue().splitlines()
+            assert lines and not [line for line in lines if line != line.rstrip()]
+
+
+def test_the_rules_list_leaves_out_references_when_the_terminal_is_narrow():
+    narrow, wide = render(ui.rules_panel(RULES.values(), 80), 80), \
+        render(ui.rules_panel(RULES.values(), 160), 160)
+    assert "REFS" not in narrow and "CWE-319" not in narrow
+    assert "REFS" in wide and "CWE-319" in wide

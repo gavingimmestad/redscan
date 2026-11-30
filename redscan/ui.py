@@ -13,7 +13,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Iterable
 
-from rich.console import Console, Group, RenderableType
+from rich.console import Console, ConsoleOptions, Group, RenderableType, RenderResult
 from rich.progress import (
     BarColumn,
     MofNCompleteColumn,
@@ -21,6 +21,7 @@ from rich.progress import (
     TextColumn,
     TimeElapsedColumn,
 )
+from rich.segment import Segment
 from rich.table import Table
 from rich.text import Text
 
@@ -42,9 +43,27 @@ def ms(value: float | None) -> str:
     return f"{value:.1f} ms" if value < 10 else f"{value:,.0f} ms"
 
 
+class Listing(Table):
+    """A table whose lines don't end in the spaces that pad each cell to its column.
+
+    They were invisible in a terminal, but they came along when the output was copied,
+    piped or diffed, and made a short line as wide as the longest.
+    """
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        for line in Segment.split_lines(super().__rich_console__(console, options)):
+            while line and not line[-1].control and not line[-1].text.strip():
+                line.pop()
+            if line and not line[-1].control:
+                last = line[-1]
+                line[-1] = Segment(last.text.rstrip(), last.style)
+            yield from line
+            yield Segment.line()
+
+
 def listing(*headers: str) -> Table:
     """A borderless table with a bold header row. Every list RedScan prints is one."""
-    table = Table(box=None, header_style="rs.head", pad_edge=False, show_edge=False)
+    table = Listing(box=None, header_style="rs.head", pad_edge=False, show_edge=False)
     for header in headers:
         table.add_column(header, no_wrap=True)
     return table
@@ -57,7 +76,7 @@ def one_line(value: str | None, style: str = "") -> Text:
 
 def kv_table(rows: list[tuple[str, RenderableType]]) -> Table:
     """Label/value pairs, labels dimmed."""
-    table = Table.grid(padding=(0, 2))
+    table = Listing.grid(padding=(0, 2))
     table.add_column(style="rs.muted", no_wrap=True)
     table.add_column()
     for label, value in rows:
@@ -255,7 +274,7 @@ def severity_label(severity: str) -> Text:
 
 def findings_table(findings: list[Finding]) -> Table:
     """One block per finding: what, why, the fix, and its ATT&CK and CWE ids."""
-    table = Table.grid(padding=(0, 2))
+    table = Listing.grid(padding=(0, 2))
     table.add_column(no_wrap=True)
     table.add_column(no_wrap=True, justify="right")
     table.add_column()
@@ -323,16 +342,22 @@ def audit_panel(results: list[PortResult], findings: list[Finding]) -> Renderabl
     return Group(*pieces)
 
 
-def rules_panel(rules: Iterable[AuditRule]) -> RenderableType:
-    """Every audit rule, one per line: its id, how it rates on a LAN and online."""
-    table = listing("RULE", "LAN", "INTERNET", "TITLE", "REFS")
+def rules_panel(rules: Iterable[AuditRule], width: int = 120) -> RenderableType:
+    """Every audit rule, one per line: its id, how it rates on a LAN and online.
+
+    The ATT&CK and CWE ids only fit beside the titles on a wide terminal; on a narrow
+    one they would squeeze each title into a column a word wide.
+    """
+    refs = width >= 110
+    table = listing("RULE", "LAN", "INTERNET", "TITLE", *(["REFS"] if refs else []))
     table.columns[3].no_wrap = False
     for rule in rules:
-        table.add_row(Text(rule.id, style="rs.key"),
-                      Text(rule.lan, style=f"rs.sev.{rule.lan}"),
-                      Text(rule.wan, style=f"rs.sev.{rule.wan}"), rule.title,
-                      Text(" ".join(ref for ref in (rule.attack, rule.cwe) if ref) or "-",
-                           style="rs.muted"))
+        row = [Text(rule.id, style="rs.key"), Text(rule.lan, style=f"rs.sev.{rule.lan}"),
+               Text(rule.wan, style=f"rs.sev.{rule.wan}"), rule.title]
+        if refs:
+            row.append(Text(" ".join(ref for ref in (rule.attack, rule.cwe) if ref) or "-",
+                            style="rs.muted"))
+        table.add_row(*row)
     return table
 
 

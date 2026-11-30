@@ -749,7 +749,7 @@ def main(argv: list[str] | None = None) -> int:
     launched_bare = not argv
 
     if args.list_rules:
-        console.print(rules_panel(RULES.values()))
+        console.print(rules_panel(RULES.values(), console.width))
         return 0
 
     try:
