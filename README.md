@@ -86,7 +86,7 @@ redscan 10.0.0.5 -p web,mail          # groups: web, mail, db, remote, files
 redscan 10.0.0.5 -p full -x 9100,515  # everything except the printer ports
 redscan 10.0.0.5 -p 1-1024 --rate 50  # at most 50 new connections a second
 redscan 10.0.0.5 -q                   # just host:port lines, for scripts
-redscan web1 web2 10.0.0.7            # several hosts, one after another
+redscan web1 web2 10.0.0.7            # several hosts, eight at a time
 redscan -iL hosts.txt --json run.json # targets from a file
 redscan 192.168.1.0/24 -p top         # find the live hosts, then scan each
 redscan 10.0.0.5 -U                   # TCP, then the UDP services
@@ -168,10 +168,13 @@ findings that came or went.
 ### Several hosts
 
 Give more than one target, or a file of them with `-iL` (one or more per line, `#`
-starts a comment, `-` reads standard input), and RedScan scans each host in turn and
-ends with a line that sums up the run. A host that appears twice is scanned once. A
-target that can't be resolved is reported and skipped, and the exit code is then `2`
-unless something more important happened.
+starts a comment, `-` reads standard input), and RedScan scans up to eight hosts at a
+time, prints each host's report in the order the hosts were given, and ends with a line
+that sums up the run. The hosts scanned at once share `--workers` and `--rate`, so the
+run as a whole keeps to both. With `-P` or `--tcp-ping` the hosts go one at a time
+instead, so each one's ping replies can print as they arrive. A host that appears twice
+is scanned once. A target that can't be resolved is reported and skipped, and the exit
+code is then `2` unless something more important happened.
 
 A subnet with `-p` is swept first, and only the hosts that answered get port scanned.
 `--all-hosts` scans every address instead, for networks where hosts drop ping. A subnet
@@ -237,9 +240,9 @@ files are treated as untrusted input.
 | `-c, --count` | Pings to send, `0` for no limit (default `4`) |
 | `-i, --interval` | Seconds between pings (default `1.0`) |
 | `--tcp-ping PORT` | Ping a TCP port instead of using ICMP |
-| `-w, --workers` | Concurrent connections (default `400`) |
+| `-w, --workers` | Concurrent connections, shared by the hosts scanned at once (default `400`) |
 | `-t, --timeout` | Connect timeout per port, in seconds (default `0.6`) |
-| `--rate N` | At most N new connections a second (default: no limit) |
+| `--rate N` | At most N new connections a second, across every host (default: no limit) |
 | `--timeout-ms` | Ping timeout in milliseconds (default `1200`) |
 | `--no-banner` | Don't grab banners |
 | `--no-audit` | Don't inspect or audit the open ports: no TLS handshakes or HTTP requests, so no web versions or titles either |

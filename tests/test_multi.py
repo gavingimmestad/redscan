@@ -5,6 +5,8 @@ from __future__ import annotations
 import csv
 import io
 import json
+import threading
+import time
 import xml.etree.ElementTree as ET
 
 import pytest
@@ -12,7 +14,7 @@ from rich.console import Console
 
 from redscan import cli, compare, exports, ui
 from redscan.audit import Finding
-from redscan.net import Host, Pong, PortResult, Target
+from redscan.net import Host, Pong, PortResult, Target, address_order
 from redscan.theme import THEME
 
 A = Target(raw="a.lan", ip="10.0.0.1", hostname="a.lan")
@@ -138,7 +140,8 @@ def test_a_bad_subnet_among_targets_is_counted_not_fatal(monkeypatch):
 
 # --- The run ------------------------------------------------------------------
 
-def run(monkeypatch, argv, views: dict[str, ui.ScanView], findings=None, table=None):
+def run(monkeypatch, argv, views: dict[str, ui.ScanView], findings=None, table=None,
+        collect=None):
     console = make_console()
     fake_resolver(monkeypatch, table or {"a.lan": A, "10.0.0.2": B})
     monkeypatch.setattr(cli, "build_console", lambda *a, **k: console)
@@ -148,10 +151,16 @@ def run(monkeypatch, argv, views: dict[str, ui.ScanView], findings=None, table=N
         scanned.append(target.ip)
         return views[target.ip]
 
+    def fill(view, *args):                       # the same, for hosts scanned at once
+        scanned.append(view.target.ip)
+        vars(view).update(vars(views[view.target.ip]))
+
     monkeypatch.setattr(cli, "do_scan", scan)
+    monkeypatch.setattr(cli, "collect", collect or fill)
     monkeypatch.setattr(cli, "do_audit", lambda c, target, view, ignore=(): (findings or {})
                         .get(target.ip, []))
-    return cli.main(argv), scanned, console.export_text()
+    code = cli.main(argv)
+    return code, sorted(scanned, key=address_order), console.export_text()
 
 
 def test_every_host_is_scanned_and_the_run_is_summed_up(monkeypatch, tmp_path):
@@ -183,8 +192,62 @@ def test_one_unresolvable_target_still_scans_the_rest_and_exits_two(monkeypatch)
 def test_an_interrupted_host_ends_the_run(monkeypatch):
     views = {"10.0.0.1": view_of(A), "10.0.0.2": view_of(B)}
     views["10.0.0.1"].done = 3
-    code, scanned, _ = run(monkeypatch, ["a.lan", "10.0.0.2"], views)
-    assert code == 130 and scanned == ["10.0.0.1"]
+    code, _, out = run(monkeypatch, ["a.lan", "10.0.0.2"], views)
+    assert code == 130 and "Scan report for 10.0.0.1" in out and "10.0.0.2" not in out
+
+
+def test_hosts_are_scanned_at_once_and_reported_in_order(monkeypatch):
+    b_started = threading.Event()
+
+    def fill(view, *args):
+        if view.target.ip == "10.0.0.1":         # A only finishes once B has started
+            assert b_started.wait(5), "the hosts were scanned one after another"
+            time.sleep(0.05)                     # and after B has finished
+        else:
+            b_started.set()
+        vars(view).update(vars(view_of(view.target, 22)))
+
+    code, _, out = run(monkeypatch, ["a.lan", "10.0.0.2"], {}, collect=fill)
+    assert code == 0 and out.index("10.0.0.1") < out.index("Scan report for 10.0.0.2")
+
+
+def test_hosts_at_once_split_the_worker_and_rate_budgets(monkeypatch):
+    seen = []
+
+    def fill(view, ports, workers, timeout, grab, rate, *rest):
+        seen.append((workers, rate))
+        vars(view).update(vars(view_of(view.target)))
+
+    run(monkeypatch, ["a.lan", "10.0.0.2", "-w", "300", "--rate", "50"], {}, collect=fill)
+    assert seen == [(150, 25.0), (150, 25.0)]
+
+
+def test_ctrl_c_stops_hosts_scanned_at_once(monkeypatch):
+    def fill(view, *args):
+        stop = args[-1]
+        assert stop.wait(5)                      # every scan runs until it is told to stop
+        view.done = 1
+
+    real_wait, calls = cli.wait, []
+
+    def wait(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise KeyboardInterrupt
+        return real_wait(*args, **kwargs)
+
+    monkeypatch.setattr(cli, "wait", wait)
+    code, _, out = run(monkeypatch, ["a.lan", "10.0.0.2"], {}, collect=fill)
+    assert code == 130 and "interrupted" in out
+    assert "Stopped after 1 of" in out and "10.0.0.2" not in out
+
+
+def test_pinging_first_keeps_hosts_one_at_a_time(monkeypatch):
+    monkeypatch.setattr(cli, "do_ping", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "collect", lambda *a: pytest.fail("scanned at once"))
+    code, scanned, _ = run(monkeypatch, ["a.lan", "10.0.0.2", "-P"],
+                           {"10.0.0.1": view_of(A), "10.0.0.2": view_of(B)})
+    assert code == 0 and scanned == ["10.0.0.1", "10.0.0.2"]
 
 
 def test_a_subnet_with_ports_is_swept_then_scanned(monkeypatch):

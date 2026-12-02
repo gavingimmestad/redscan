@@ -6,7 +6,10 @@ import argparse
 import io
 import socket
 import sys
+import threading
 import time
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime
 from pathlib import Path
 
@@ -36,6 +39,7 @@ from .net import (
     resolve,
     scan_ports,
     tcp_ping,
+    warm_tls,
 )
 from .nuke import can_play, detonate
 from .exports import HostScan, export_hosts, export_pings, export_results, export_scans
@@ -63,6 +67,9 @@ from .ui import (
 # What `--nuke` drops the warhead on when not given a target. A documentation
 # address (RFC 5737), so a preview can never look like a statement about a real host.
 DEMO_TARGET = "203.0.113.7"
+
+# Hosts scanned at once. They split --workers and --rate, so the run keeps to both.
+HOST_LANES = 8
 
 MENU = [
     ("1", "Quick scan", "the 88 common ports, with banners and an audit"),
@@ -203,6 +210,82 @@ def do_scan(console: Console, target: Target, ports: list[int], workers: int,
             inspect_ports(target, view.open_ports)
     console.print(scan_summary(target, view))
     return view
+
+
+def collect(view: ScanView, ports: list[int], workers: int, timeout: float, grab: bool,
+            rate: float | None, inspect: bool, udp: bool, stop: threading.Event) -> None:
+    """do_scan's network half with no output, for a worker thread: fills in ``view``.
+
+    Setting ``stop`` cuts the port scan short and skips the UDP probes and inspection.
+    """
+    view.started = time.perf_counter()
+    results = scan_ports(view.target.ip, ports, workers=workers, timeout=timeout, grab=grab,
+                         rate=rate)
+    try:
+        for result in results:
+            if stop.is_set():
+                break
+            view.record(result)
+    finally:
+        results.close()
+        view.finished_at = time.perf_counter()
+    if stop.is_set() or not view.complete:
+        return
+    if udp:
+        view.udp = sorted(scan_udp(view.target.ip), key=lambda r: r.port)
+    if inspect and view.open_ports:
+        inspect_ports(view.target, view.open_ports)
+
+
+def scan_views(console: Console, targets: list[Target], ports: list[int],
+               args: argparse.Namespace) -> Iterator[ScanView]:
+    """Scan up to HOST_LANES hosts at once, yielding each host's view in target order.
+
+    The hosts split ``--workers`` and ``--rate`` between them. Ctrl+C stops every scan:
+    the host being waited on is yielded as it stands, cut short, and nothing after it.
+    Close the iterator when done with it, to take the progress line down.
+    """
+    lanes = min(HOST_LANES, len(targets))
+    views = [ScanView(target=target, total=len(ports), grab=not args.no_banner)
+             for target in targets]
+    stop = threading.Event()
+    warm_tls()
+    pool = ThreadPoolExecutor(max_workers=lanes)
+    futures = [pool.submit(collect, view, ports, max(1, args.workers // lanes), args.timeout,
+                           not args.no_banner, args.rate / lanes if args.rate else None,
+                           not args.no_audit, args.udp, stop) for view in views]
+    progress = make_progress()
+    task = progress.add_task("", total=len(views) * len(ports))
+    try:
+        with Live(progress, console=console, refresh_per_second=10, transient=True):
+            for view, future in zip(views, futures):
+                try:
+                    while not future.done():     # timed waits, so Ctrl+C gets through on Windows
+                        wait([future], timeout=0.1)
+                        progress.update(task, completed=sum(v.done for v in views),
+                                        description=f"scanning {plural(len(views), 'host')}, "
+                                                    f"{sum(f.done() for f in futures)} done")
+                except KeyboardInterrupt:
+                    stop.set()
+                    notice(console, "interrupted", "rs.warn")
+                    wait([future])
+                    yield view
+                    return
+                future.result()                  # a scan that crashed raises here
+                yield view
+    finally:
+        stop.set()
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
+def show_scan(console: Console, view: ScanView) -> None:
+    """What do_scan prints, for a view that ``collect`` filled in."""
+    if console.quiet:
+        for result in sorted(view.open_ports, key=lambda r: r.port):
+            say(endpoint(view.target.ip, result.port))
+        for result in view.udp_open:
+            say(f"{endpoint(view.target.ip, result.port)}/udp")
+    console.print(scan_summary(view.target, view))
 
 
 def do_audit(console: Console, target: Target, view: ScanView,
@@ -364,30 +447,44 @@ def gather_targets(console: Console, specs: list[str],
 def scan_hosts(console: Console, targets: list[Target], ports: list[int],
                args: argparse.Namespace,
                baselines: list[tuple[str | None, set[int]]] | None = None) -> list[HostScan]:
-    """Ping (if asked), scan, audit and compare each host in turn.
+    """Ping (if asked), scan, audit and compare each host, reporting them in order.
 
-    Stops after a host whose scan was interrupted. With more than one host, ends on a
-    line that sums the run up.
+    Several hosts are scanned at once unless each is pinged first, whose replies print
+    as they come. Stops after a host whose scan was interrupted. With more than one host,
+    ends on a line that sums the run up.
     """
     scans: list[HostScan] = []
     started = time.perf_counter()
-    for index, target in enumerate(targets):
-        if index:
-            console.print()
-        if args.ping or args.tcp_ping:
-            do_ping(console, target, args.count, args.interval, args.timeout_ms,
-                    port=args.tcp_ping, nuke=args.nuke)
-            console.print()
-        view = do_scan(console, target, ports, args.workers, args.timeout,
-                       not args.no_banner, args.rate, inspect=not args.no_audit, udp=args.udp)
-        findings = [] if args.no_audit else do_audit(console, target, view, args.ignore)
-        changes = None
-        if baselines is not None:
-            changes = do_compare(console, target, view, ports,
-                                 baseline_for(console, target, baselines, len(targets) == 1))
-        scans.append(HostScan(target, view, findings, changes))
-        if not view.complete:
-            break
+    pinging = args.ping or args.tcp_ping
+    views = scan_views(console, targets, ports, args) if len(targets) > 1 and not pinging \
+        else None
+    try:
+        for index, target in enumerate(targets):
+            if index:
+                console.print()
+            if views is not None:
+                view = next(views)
+                show_scan(console, view)
+            else:
+                if pinging:
+                    do_ping(console, target, args.count, args.interval, args.timeout_ms,
+                            port=args.tcp_ping, nuke=args.nuke)
+                    console.print()
+                view = do_scan(console, target, ports, args.workers, args.timeout,
+                               not args.no_banner, args.rate, inspect=not args.no_audit,
+                               udp=args.udp)
+            findings = [] if args.no_audit else do_audit(console, target, view, args.ignore)
+            changes = None
+            if baselines is not None:
+                changes = do_compare(console, target, view, ports,
+                                     baseline_for(console, target, baselines,
+                                                  len(targets) == 1))
+            scans.append(HostScan(target, view, findings, changes))
+            if not view.complete:
+                break
+    finally:
+        if views is not None:
+            views.close()
     if len(scans) > 1:
         console.print()
         console.print(run_summary([scan.view for scan in scans],

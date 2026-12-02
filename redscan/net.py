@@ -986,6 +986,16 @@ def inspect_ssh(ip: str, result: PortResult, hostname: str | None = None,
     result.ssh = ssh_algorithms(ip, result.port, timeout)
 
 
+def warm_tls() -> None:
+    """Build the TLS contexts before any thread needs one: catch_warnings is not thread-safe.
+
+    Call it from one thread before inspecting from several, as several hosts at once do.
+    """
+    with contextlib.suppress(ValueError):
+        for kind in ("any", "trust", "name", "legacy"):
+            _tls_context(kind)
+
+
 def inspect_ports(target: Target, results: Iterable[PortResult],
                   timeout: float = 3.0) -> None:
     """Inspect, concurrently, every open port we know how to talk to, and the ones
@@ -997,9 +1007,7 @@ def inspect_ports(target: Target, results: Iterable[PortResult],
     jobs += [(inspect_ssh, r) for r in results if speaks_ssh(r)]
     if not jobs:
         return
-    with contextlib.suppress(ValueError):    # warm the cache here: catch_warnings is not thread-safe
-        for kind in ("any", "trust", "name", "legacy"):
-            _tls_context(kind)
+    warm_tls()
     with ThreadPoolExecutor(max_workers=min(16, len(jobs))) as pool:
         try:
             list(pool.map(lambda job: job[0](target.ip, job[1], target.hostname, timeout),
