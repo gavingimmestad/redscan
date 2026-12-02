@@ -349,7 +349,7 @@ pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-606 tests. Some of them open real TCP and UDP sockets on loopback, IPv4 and IPv6.
+647 tests. Some of them open real TCP and UDP sockets on loopback, IPv4 and IPv6.
 
 ## Layout
 

@@ -1,5 +1,35 @@
 # Changelog
 
+## 2.2.0 - 2026-12-02
+
+Faster runs over several hosts, and two audit checks that confirm instead of guess.
+Nothing from 2.1.0 changes meaning, so scripts and exports keep working.
+
+### Added
+- **Data store logins**: Redis gets a `PING`, Memcached a `version` and MongoDB a
+  `listDatabases` (the database names are thrown away), each a request that needs a
+  login when one is set. One that does as asked is flagged `datastore-no-login` (`high`
+  on a LAN, `critical` on the internet) instead of the port-number guess
+  `unauthenticated-datastore`. One that asks for a login, or turns outside clients
+  away, is reported as `exposed-database`. The verdict is saved under `datastore` in
+  `--json`, and Memcached's reply fills in its version.
+- **End of life**: `eol-software` flags Apache httpd, nginx, PHP, OpenSSL and IIS
+  versions, read from `Server` and `X-Powered-By` headers, whose release branch no longer
+  gets security fixes upstream. The dates are built in (endoflife.date, 2026-12-02).
+  50 rules in all.
+
+### Changed
+- Several hosts are scanned at once, up to eight, and reported in the order they were
+  given. Together they keep to `--workers` and `--rate`. Three hosts with the top ports
+  took 1.7s instead of 4.0s. `-P` and `--tcp-ping` still go one host at a time.
+- A version of PHP 8.1 or older in `X-Powered-By` now also trips `eol-software`.
+
+### Fixed
+- `-q` printed nothing for open ports or live hosts when stdout was a terminal. It only
+  worked through a pipe.
+- CI runs the tests on Linux (Python 3.10 and 3.13) and macOS as well as Windows, and
+  on `feat/` branches.
+
 ## 2.1.0 - 2026-11-30
 
 The audit looks at more, and RedScan reaches more hosts. Nothing from 2.0.0 changes
