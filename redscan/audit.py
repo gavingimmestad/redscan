@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import date
 from typing import Iterable, Iterator
 
 from .net import PortResult, Target, clean
@@ -422,6 +423,78 @@ def _ssh_findings(port: int, ssh: dict, public: bool) -> Iterator[Finding]:
                               "the handshake unnoticed.")
 
 
+# --- End of life: software whose release branch no longer gets fixes ----------
+
+EOL_SOFTWARE = Rule(
+    "eol-software", "Software past its end of life", "low", "medium",
+    "Upgrade to a release branch that still gets security fixes.", "T1190", "CWE-1104",
+    "Its release branch no longer gets security fixes upstream.")
+
+# When each release branch stopped getting security fixes upstream: Apache, nginx, PHP
+# and OpenSSL from endoflife.date, IIS from the Windows Server release it shipped with
+# (IIS 10 spans 2016 to 2025, so it is never flagged). Future dates wait their turn.
+# shortcut: dated 2026-12-02, and a branch released since is never flagged; refresh it
+# from https://endoflife.date/api/<product>.json once a year.
+_END_OF_LIFE: dict[str, dict[str, str]] = {
+    "apache": {"2.2": "2017-07-11", "2.0": "2013-07-10", "1.3": "2010-02-03"},
+    "nginx": {"1.29": "2026-05-13", "1.28": "2026-04-14", "1.27": "2025-06-24",
+        "1.26": "2025-04-23", "1.25": "2024-05-29", "1.24": "2024-04-23",
+        "1.23": "2023-05-23", "1.22": "2023-04-11", "1.21": "2022-06-21",
+        "1.20": "2022-05-24", "1.19": "2021-05-25", "1.18": "2021-04-20",
+        "1.17": "2020-05-26", "1.16": "2020-04-20", "1.15": "2019-05-21",
+        "1.14": "2019-04-23", "1.13": "2018-06-05", "1.12": "2018-04-17",
+        "1.11": "2017-04-25", "1.10": "2017-04-12", "1.9": "2016-05-24",
+        "1.8": "2016-04-26", "1.7": "2015-04-28", "1.6": "2015-04-21", "1.5": "2014-04-24",
+        "1.4": "2014-04-24", "1.3": "2013-05-07", "1.2": "2013-04-24", "1.1": "2012-05-15",
+        "1.0": "2012-04-23"},
+    "php": {"8.6": "2030-12-31", "8.5": "2029-12-31", "8.4": "2028-12-31",
+        "8.3": "2027-12-31", "8.2": "2026-12-31", "8.1": "2025-12-31", "8.0": "2023-11-26",
+        "7.4": "2022-11-28", "7.3": "2021-12-06", "7.2": "2020-11-30", "7.1": "2019-12-01",
+        "7.0": "2019-01-10", "5.6": "2018-12-31", "5.5": "2016-07-21", "5.4": "2015-09-14",
+        "5.3": "2014-08-14", "5.2": "2011-01-06", "5.1": "2006-08-24", "5.0": "2005-09-05",
+        "4.4": "2008-08-07", "4.3": "2005-03-31", "4.2": "2002-09-06", "4.1": "2002-03-12",
+        "4.0": "2001-06-23"},
+    "openssl": {"4.1": "2027-11-23", "4.0": "2027-05-14", "3.6": "2026-11-01",
+        "3.5": "2030-04-08", "3.4": "2026-10-22", "3.3": "2026-04-09", "3.2": "2025-11-23",
+        "3.1": "2025-03-14", "3.0": "2026-09-07", "1.1.1": "2023-09-11",
+        "1.1.0": "2019-09-11", "1.0.2": "2019-12-31", "1.0.1": "2016-12-31",
+        "1.0.0": "2015-12-31", "0.9.8": "2015-12-31"},
+    "microsoft-iis": {"8.5": "2023-10-10", "8.0": "2023-10-10", "7.5": "2020-01-14",
+        "7.0": "2020-01-14", "6.0": "2015-07-14"},
+}
+_ANNOUNCED = re.compile(r"\b(Apache|nginx|PHP|OpenSSL|Microsoft-IIS)/(\d[\w.-]{0,30})",
+                        re.IGNORECASE)
+
+
+def _today() -> date:
+    return date.today()
+
+
+def _ended(product: str, version: str) -> tuple[str, str] | None:
+    """The branch ``version`` belongs to and the day it ended, if that day has come."""
+    branches = _END_OF_LIFE[product.lower()]
+    # "1.2" must not take "1.20.1"; of two that fit, the longer branch is the real one.
+    fits = [branch for branch in branches if re.match(re.escape(branch) + r"(?!\d)", version)]
+    if not fits:
+        return None
+    branch = max(fits, key=len)
+    return (branch, branches[branch]) if branches[branch] <= _today().isoformat() else None
+
+
+def _eol_findings(port: int, http: dict, public: bool) -> Iterator[Finding]:
+    headers = http.get("headers") or {}
+    said = " ".join(headers.get(name) or "" for name in ("server", "x-powered-by"))
+    ended = []
+    for product, version in dict.fromkeys(_ANNOUNCED.findall(said)):
+        hit = _ended(product, version)
+        if hit:
+            ended.append(f"{product} {version} (the {hit[0]} branch ended {hit[1]})")
+    if ended:
+        yield EOL_SOFTWARE.at(port, public,
+                              f"It announces {_listed(ended)}. Distributions often backport "
+                              "fixes without changing the number, so check the package.")
+
+
 # --- Data stores: whether a request that needs a login got through ---------------
 
 DATASTORE_NO_LOGIN = Rule(
@@ -520,4 +593,5 @@ def analyze(target: Target, results: Iterable[PortResult]) -> list[Finding]:
         if result.http:
             findings.extend(_http_findings(result.port, result.http,
                                            bool(result.tls), public))
+            findings.extend(_eol_findings(result.port, result.http, public))
     return sorted(findings, key=lambda f: (-SEVERITIES.index(f.severity), f.port, f.proto))

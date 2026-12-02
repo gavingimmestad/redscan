@@ -38,10 +38,11 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   `Server` headers (`OpenSSH 9.6p1`, `nginx 1.24.0`), and the title of every web page
   it finds.
 - Probes seven UDP services with `-U`: DNS, NTP, NetBIOS, SNMP, SSDP, mDNS and memcached.
-- Audits every open port against 49 rules. It checks TLS certificates, protocol versions
+- Audits every open port against 50 rules. It checks TLS certificates, protocol versions
   and ciphers, STARTTLS on mail and FTP, HTTP security headers and cookies, the key
   exchanges, ciphers, MACs and host keys SSH servers offer, whether Redis, Memcached
-  and MongoDB want a login, and banners from releases with known backdoors or bugs.
+  and MongoDB want a login, web servers and PHP past their end of life, and banners
+  from releases with known backdoors or bugs.
   Each finding has a severity, a fix, and MITRE ATT&CK and CWE ids.
 - Pings over ICMP or TCP, with loss, jitter, a latency chart and a TTL-based OS guess.
 - Scans several hosts in one run, from the command line, a file, or a subnet: it finds
@@ -290,6 +291,14 @@ After a scan, RedScan looks more closely at what answered:
 - **Banners** are checked for SSH protocol 1, OpenSSH releases affected by regreSSHion
   (CVE-2024-6387), and the backdoored vsftpd 2.3.4 and ProFTPD 1.3.3c. Version rules
   can't see distribution backports, so treat a hit as a reason to check the package.
+- **End of life**: a `Server` or `X-Powered-By` header that names Apache httpd, nginx,
+  PHP, OpenSSL or IIS on a release branch that no longer gets security fixes upstream
+  is flagged `eol-software`, with the day each branch ended (nginx 1.18 on
+  2021-04-20, PHP 7.4 on 2022-11-28, IIS 8.5 with Windows Server 2012 R2 on
+  2023-10-10). The dates come from [endoflife.date](https://endoflife.date) and are
+  built in, so nothing is looked up. A branch released after this version of RedScan is
+  never flagged. Distributions backport fixes too, so here also a hit means check the
+  package.
 - **SSH** servers list every algorithm they will use before anyone logs in. RedScan
   sends its version line, reads that list and hangs up. It flags SHA-1 key exchange,
   CBC, RC4, 3DES and Blowfish ciphers, MD5 and truncated MACs, DSA and SHA-1 RSA host

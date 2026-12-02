@@ -113,7 +113,7 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(ids(LAN, web(8080, 301, {"location": "https://example.test/"})), [])
         self.assertEqual(ids(LAN, web(8080, 400, {})), [])
         self.assertEqual(ids(LAN, web(8443, 200, ALL_HEADERS, TLS_OK)), [])
-        self.assertEqual(ids(LAN, web(8443, 200, ALL_HEADERS | {"x-powered-by": "PHP/8.1"},
+        self.assertEqual(ids(LAN, web(8443, 200, ALL_HEADERS | {"x-powered-by": "PHP/8.5"},
                                       TLS_OK)), ["http-version-disclosure"])
 
     def test_certificate_rules(self):
