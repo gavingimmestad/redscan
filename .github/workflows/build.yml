@@ -2,12 +2,41 @@ name: build
 
 on:
   push:
-    branches: [main]
+    branches: [main, "feat/**"]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
 jobs:
+  # The exe is Windows-only, but pipx installs run everywhere, so test there too.
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, python: "3.10" }   # the floor in pyproject.toml
+          - { os: ubuntu-latest, python: "3.13" }
+          - { os: macos-latest, python: "3.12" }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install
+        run: pip install . pytest
+
+      - name: Run the tests
+        run: python -m pytest -q
+
+      - name: Smoke test (installed command)
+        run: |
+          redscan --version
+          redscan 127.0.0.1 -p 22,80
+          redscan 127.0.0.1 --ping-only -c 2 -i 0.2
+
   windows-exe:
     runs-on: windows-latest
     permissions:
