@@ -513,4 +513,7 @@ def notice(console: Console, message: str, style: str = "rs.warn") -> None:
 
 def say(line: str) -> None:
     """A line of -q output: plain text on stdout, flushed so a pipe gets it at once."""
-    print(line, file=sys.stdout, flush=True)
+    # Under a Live display on a terminal, sys.stdout is Rich's proxy into the console,
+    # and a -q console is silent, so the line has to skip past the proxy.
+    stream = getattr(sys.stdout, "rich_proxied_file", sys.stdout)
+    print(line, file=stream, flush=True)

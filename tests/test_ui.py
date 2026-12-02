@@ -398,3 +398,11 @@ def test_the_rules_list_leaves_out_references_when_the_terminal_is_narrow():
         render(ui.rules_panel(RULES.values(), 160), 160)
     assert "REFS" not in narrow and "CWE-319" not in narrow
     assert "REFS" in wide and "CWE-319" in wide
+
+
+def test_quiet_lines_get_past_a_live_display_on_a_terminal(capsys):
+    # On a terminal Live swaps sys.stdout for a proxy into the console, which -q silences.
+    from rich.live import Live
+    with Live("scanning", console=Console(quiet=True, force_terminal=True), transient=True):
+        ui.say("10.0.0.5:22")
+    assert capsys.readouterr().out == "10.0.0.5:22\n"
