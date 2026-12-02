@@ -392,6 +392,7 @@ class PortResult:
     proto: str = "tcp"
     probe: dict | None = None   # what a UDP probe's reply said, for the audit
     ssh: dict | None = None     # the algorithms an SSH server offers, from inspect_ports
+    datastore: dict | None = None   # did Redis, Memcached or MongoDB need a login? inspect_ports
 
     @property
     def is_open(self) -> bool:
@@ -986,6 +987,84 @@ def inspect_ssh(ip: str, result: PortResult, hostname: str | None = None,
     result.ssh = ssh_algorithms(ip, result.port, timeout)
 
 
+# --- Data stores ----------------------------------------------------------------
+#
+# Redis, Memcached and MongoDB are often left with no login at all. Each gets one
+# request that needs a login when one is set, and only the verdict is kept: a PING,
+# memcached's version, and MongoDB's database list, whose names are thrown away.
+
+_MONGO_PORTS = {27017, 27018}
+DATASTORE_PORTS = {6379, 11211, *_MONGO_PORTS}
+_ASKED = {6379: "PING", 11211: "version"}
+
+
+def _mongo_request() -> bytes:
+    """An OP_MSG of ``{listDatabases: 1, nameOnly: true, $db: "admin"}``."""
+    body = (b"\x10listDatabases\x00" + struct.pack("<i", 1) + b"\x08nameOnly\x00\x01"
+            + b"\x02$db\x00" + struct.pack("<i", 6) + b"admin\x00")
+    msg = struct.pack("<I", 0) + b"\x00" + struct.pack("<i", len(body) + 5) + body + b"\x00"
+    return struct.pack("<iiii", 16 + len(msg), 1, 0, 2013) + msg    # 2013 is OP_MSG
+
+
+def _exchange(ip: str, port: int, request: bytes, complete, timeout: float) -> bytes:
+    """Send ``request``; read until ``complete(reply)``, a hang-up, 64 KB or the deadline."""
+    deadline = time.monotonic() + timeout
+    reply = b""
+    try:
+        with socket.create_connection((ip, port), timeout=timeout) as sock:
+            sock.sendall(request)
+            while not complete(reply) and len(reply) < 65536:
+                sock.settimeout(max(deadline - time.monotonic(), 0.01))
+                chunk = sock.recv(4096)
+                if not chunk:
+                    break
+                reply += chunk
+    except OSError:
+        pass
+    return reply
+
+
+def datastore_login(ip: str, port: int, timeout: float = 3.0) -> dict | None:
+    """Whether the data store on a port did as asked without a login.
+
+    ``{"open": True, ...}`` when it did, ``{"open": False, ...}`` when it wanted a login
+    or turned outside clients away, None when the reply settled nothing. ``asked`` and
+    ``reply`` say what was sent and what came back, cleaned for printing.
+    """
+    if port in _MONGO_PORTS:
+        reply = _exchange(ip, port, _mongo_request(),
+                          lambda r: len(r) >= 4 and len(r) >= struct.unpack_from("<i", r)[0],
+                          timeout)
+        at = reply.rfind(b"\x01ok\x00")              # the reply's top-level ok, a double
+        if at < 0 or len(reply) < at + 12:
+            return None
+        if struct.unpack_from("<d", reply, at + 4)[0] == 1:
+            return {"open": True, "asked": "listDatabases", "reply": "ok"}
+        if b"Unauthorized" in reply or b"requires authentication" in reply:
+            return {"open": False, "asked": "listDatabases", "reply": "Unauthorized"}
+        return None
+    if port not in _ASKED:
+        return None
+    raw = _exchange(ip, port, _ASKED[port].encode() + b"\r\n", lambda r: b"\n" in r, timeout)
+    line = clean(raw.decode("utf-8", errors="replace").partition("\n")[0])
+    verdict = {"asked": _ASKED[port], "reply": line}
+    if line == "+PONG" or line.startswith("VERSION "):
+        return {"open": True, **verdict}
+    if (line.startswith(("-NOAUTH", "-DENIED", "-ERR operation not permitted"))
+            or "unauthenticated" in line.lower()):
+        return {"open": False, **verdict}
+    return None
+
+
+def inspect_datastore(ip: str, result: PortResult, hostname: str | None = None,
+                      timeout: float = 3.0) -> None:
+    """Fill in ``result.datastore``, and memcached's version, for one open port."""
+    result.datastore = datastore_login(ip, result.port, timeout)
+    reply = (result.datastore or {}).get("reply", "")
+    if reply.startswith("VERSION ") and not result.version:   # clean() leaves a word after it
+        result.version = f"memcached {reply.split()[1]}"
+
+
 def warm_tls() -> None:
     """Build the TLS contexts before any thread needs one: catch_warnings is not thread-safe.
 
@@ -1005,6 +1084,7 @@ def inspect_ports(target: Target, results: Iterable[PortResult],
         r.port in HTTP_PORTS or r.port in TLS_PORTS or r.service in _STARTTLS
         or (r.banner or "").startswith("HTTP/") or unrecognised(r))]
     jobs += [(inspect_ssh, r) for r in results if speaks_ssh(r)]
+    jobs += [(inspect_datastore, r) for r in results if r.port in DATASTORE_PORTS]
     if not jobs:
         return
     warm_tls()

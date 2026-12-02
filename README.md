@@ -38,11 +38,11 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   `Server` headers (`OpenSSH 9.6p1`, `nginx 1.24.0`), and the title of every web page
   it finds.
 - Probes seven UDP services with `-U`: DNS, NTP, NetBIOS, SNMP, SSDP, mDNS and memcached.
-- Audits every open port against 48 rules. It checks TLS certificates, protocol versions
+- Audits every open port against 49 rules. It checks TLS certificates, protocol versions
   and ciphers, STARTTLS on mail and FTP, HTTP security headers and cookies, the key
-  exchanges, ciphers, MACs and host keys SSH servers offer, and banners from releases
-  with known backdoors or bugs. Each finding has a severity, a fix, and MITRE ATT&CK and
-  CWE ids.
+  exchanges, ciphers, MACs and host keys SSH servers offer, whether Redis, Memcached
+  and MongoDB want a login, and banners from releases with known backdoors or bugs.
+  Each finding has a severity, a fix, and MITRE ATT&CK and CWE ids.
 - Pings over ICMP or TCP, with loss, jitter, a latency chart and a TTL-based OS guess.
 - Scans several hosts in one run, from the command line, a file, or a subnet: it finds
   the live hosts first, then scans each one.
@@ -298,8 +298,17 @@ After a scan, RedScan looks more closely at what answered:
   HMAC-SHA1 and `umac-64` are not flagged, because stock OpenSSH offers both and
   neither can be forged in practice. A stock OpenSSH 9.x trips none of these. The
   offer is saved under `ssh` in `--json`.
+- **Data stores** on their usual ports get one request that needs a login when one is
+  set: Redis (6379) a `PING`, Memcached (11211) a `version`, and MongoDB (27017, 27018)
+  a `listDatabases`, whose database names are thrown away unread. One that does as asked
+  is flagged `datastore-no-login` (`high` on a LAN, `critical` on the internet) in place
+  of the guess that it often runs without one. One that asks for a login, or turns
+  outside clients away as Redis's protected mode does, is reported as an exposed
+  database. Any other reply leaves the guess as it was. The verdict is saved under
+  `datastore` in `--json`.
 
-The audit talks to SSH servers, to ports where TLS, HTTP or STARTTLS is expected, and to
+The audit talks to SSH servers, to Redis, Memcached and MongoDB, to ports where TLS, HTTP
+or STARTTLS is expected, and to
 open ports that sent no banner and that RedScan has no name for. Those get a TLS
 handshake and then a `GET /`, two seconds each at most, and are renamed `https`, `tls`
 or `http` when one of them works. Raw print ports (515 and 9100 to 9107) never get

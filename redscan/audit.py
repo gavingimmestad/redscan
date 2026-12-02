@@ -422,6 +422,25 @@ def _ssh_findings(port: int, ssh: dict, public: bool) -> Iterator[Finding]:
                               "the handshake unnoticed.")
 
 
+# --- Data stores: whether a request that needs a login got through ---------------
+
+DATASTORE_NO_LOGIN = Rule(
+    "datastore-no-login", "Data service works without a login", "high", "critical",
+    "Turn on authentication (requirepass or ACLs in Redis, authorization in MongoDB, SASL "
+    "in Memcached), then bind the service to a private interface.", "T1190", "CWE-306",
+    "Anyone who can reach it can read and change its data.")
+
+
+def _datastore_finding(port: int, facts: dict, public: bool) -> Finding:
+    """Confirmed: no login, or a login, in place of the port rule's 'often runs without'."""
+    said = f"It answered {facts['asked']} with {facts['reply']}"
+    if facts["open"]:
+        return DATASTORE_NO_LOGIN.at(port, public,
+                                     f"{said} without a login. {DATASTORE_NO_LOGIN.why}")
+    rule = RULES["exposed-database"]
+    return rule.at(port, public, f"{said}, so it wants a login. {rule.why}")
+
+
 # --- UDP: services that answered a probe ----------------------------------------
 
 UDP_RESOLVER = Rule(
@@ -486,7 +505,9 @@ def analyze(target: Target, results: Iterable[PortResult]) -> list[Finding]:
             findings.extend(_udp_findings(result, public))
             continue
         rule = PORT_RULES.get(result.port)
-        if rule:
+        if result.datastore:
+            findings.append(_datastore_finding(result.port, result.datastore, public))
+        elif rule:
             findings.append(rule.at(result.port, public))
         if result.banner:
             findings.extend(_banner_findings(result.port, result.banner, public))
