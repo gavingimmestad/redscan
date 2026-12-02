@@ -383,12 +383,14 @@ def test_pacer_spaces_starts_across_threads():
             starts.append(time.monotonic())
 
     threads = [threading.Thread(target=go) for _ in range(10)]
+    # Measured from before the first thread, not from the first append: a thread can be
+    # scheduled late after its slot, which shrank the spread and made this flaky.
+    began = time.monotonic()
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join()
-    starts.sort()
-    assert starts[-1] - starts[0] >= 9 * 0.005 * 0.9
+    assert max(starts) - began >= 9 * 0.005 * 0.9
 
 
 def test_a_rate_limited_scan_still_finds_everything_and_takes_its_time():
