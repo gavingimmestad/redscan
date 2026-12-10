@@ -1,5 +1,172 @@
 # Changelog
 
+## 2.3.0 - 2026-12-09
+
+The audit asks more services how they let people in, instead of guessing from the port
+number. It also looks for git repositories and `.env` files in web roots, reads database
+versions for end-of-life checks, and reads certificates for short keys and broken
+hashes. Diffs and baselines stop calling a port opened or closed when only one of the
+scans tried it. Nothing from 2.2.0 changes meaning, so scripts and exports keep working.
+
+### Added
+- **Elasticsearch and MQTT logins**: Elasticsearch (9200) gets a `GET /` over HTTPS,
+  then HTTP, and an MQTT broker (1883) a `CONNECT` with no user name and a random client
+  id. One that lets anyone in is flagged `datastore-no-login`. A broker that wants a
+  login is reported as `exposed-mqtt`, since that login crosses 1883 in the clear.
+  Elasticsearch and OpenSearch fill in their version.
+- **PostgreSQL logins**: PostgreSQL (5432) gets a startup message for `postgres` with no
+  password. Trust in pg_hba.conf, which lets it in, is flagged `datastore-no-login`, and
+  a password request confirms `exposed-database`. A server that lets it in also gives
+  its version, which `eol-software` checks.
+- **InfluxDB logins**: InfluxDB (8086) gets a `SHOW DATABASES`. An answer is flagged
+  `datastore-no-login`, as 1.x gives one unless `auth-enabled` is set, and a 401 is
+  reported as an exposed database. Every reply carries its version, which fills the
+  VERSION column.
+- **Kibana logins**: Kibana (5601) gets a search of its saved objects. One that answers
+  without a login, which opens Elasticsearch's data to anyone, is flagged
+  `datastore-no-login`.
+- **Prometheus logins**: Prometheus (9090) is asked for its build. One that answers
+  without a login, handing anyone its metrics and the targets it scrapes, is flagged
+  `datastore-no-login`, and its version fills the VERSION column.
+- **VNC with no password**: the security types a VNC server offers are read from any
+  port that introduces itself as `RFB`, and RedScan hangs up without picking one.
+  Offering None is flagged `vnc-no-password` in place of `exposed-vnc`.
+- **SMB**: the negotiate on 445, before any login, shows the dialect, whether signing is
+  required and whether SMBv1 is still taken: `smb-v1` and `smb-signing-not-required`.
+  When both are dealt with, `exposed-smb` says so instead of asking for them again.
+- **Anonymous FTP**: `ftp-anonymous`, when an FTP server lets `anonymous` log in.
+  RedScan says `QUIT` straight after and lists nothing.
+- **Open rsync modules**: `rsync-no-auth` when an rsync daemon answers `@RSYNCD: OK`
+  for a module it lists, instead of asking for a password. RedScan hangs up there,
+  before any file moves.
+- **ADB with no key**: `adb-no-auth`, in place of `exposed-adb`, when adbd answers a
+  connect without asking for a key. No key is sent, so no prompt reaches the device.
+- **Open X servers**: `x11-no-auth`, in place of `exposed-x11`, when an X server on 6000
+  takes a client that brings no credentials.
+- **IPMI**: `-U` asks 623/udp the capabilities question an IPMI client asks a BMC before
+  it logs in. A BMC that answers is flagged `exposed-ipmi`, since IPMI 2.0 hands out a
+  password hash for any valid user name (CVE-2013-4786), and one with anonymous logins
+  on, `ipmi-anonymous`.
+- **Docker**: 2375 gets a `GET /version` with no credentials. When the daemon answers,
+  `exposed-docker-api` quotes the engine and API version it gave, and the version fills
+  the VERSION column.
+- **Docker over TLS**: 2376 is asked `GET /version` over TLS with no client certificate.
+  A daemon started with `--tls` but not `--tlsverify` answers, and is flagged
+  `docker-api-no-client-cert`.
+- **Docker registries**: 5000 gets a `GET /v2/_catalog` with no credentials. A registry
+  that lists its repositories is flagged `registry-no-auth`: anyone can pull its images,
+  and with the stock registry's defaults push over them.
+- **FastCGI**: port 9000 is asked `FCGI_GET_VALUES`, which runs nothing. A FastCGI
+  server that answers, PHP-FPM most often, is flagged `fastcgi-exposed`: FastCGI has no
+  login, so anyone who reaches it can run code.
+- **Debuggers**: 9229 and 9222, where Node's `--inspect` and Chrome's remote debugging
+  listen, are asked `GET /json/version`. One that answers is flagged `debugger-exposed`,
+  since a debugger runs whatever code it is handed. Node's version fills the VERSION
+  column, and `eol-software` covers Node.js by major release.
+- **Open SOCKS proxies**: `socks-no-auth`, in place of `exposed-proxy`, when a SOCKS5
+  proxy on 1080 takes a greeting that offers no login. RedScan never asks it for a
+  connection.
+- **Remote Desktop without NLA**: `rdp-no-nla` when a server on 3389 goes ahead with a
+  client that offered TLS without Network Level Authentication. One that requires NLA
+  gets a note in `exposed-rdp` instead.
+- **NFS exports for everyone**: `nfs-world-export`, in place of `exposed-nfs`, when
+  mountd lists an export for every client, as `showmount -e` would show it. The
+  portmapper on 111 and mountd's own port are asked even when the scan left them out.
+- **Anonymous LDAP reads**: `ldap-anonymous-read` when a server on 389 or 636, or an
+  Active Directory global catalog, shows entries of its directory to a client that never
+  bound. RedScan asks for two entries at most, with no attributes, and keeps none of
+  them.
+- **Git repositories in the web root**: every web server gets one `GET /.git/HEAD`,
+  with the same Host header as its `GET /`. A body that is a git HEAD is flagged
+  `http-git-exposed`. Sites that answer every path with their home page don't count.
+- **.env files in the web root**: every web server also gets one `GET /.env`. A body
+  that reads as settings is flagged `http-dotenv-exposed`, `high` on a LAN and
+  `critical` on the internet. Only the names it sets are kept, never the values.
+- **Spring Boot actuators**: web servers are asked `GET /actuator`. One that lists
+  `heapdump`, `env`, `configprops`, `shutdown`, `gateway` or another endpoint that hands
+  out secrets or takes orders is flagged `spring-actuator-exposed`.
+- **Jupyter with no token**: a web server that looks like Jupyter (Tornado's `Server`
+  header, a redirect to `/tree` or `/lab`, or Jupyter in its title) is asked
+  `GET /api/kernels`. A list of kernels given without a token is flagged
+  `jupyter-no-token`, `high` on a LAN and `critical` on the internet.
+- **Grafana**: a web server that looks like Grafana is asked `GET /api/health` for its
+  version, which `eol-software` checks even behind nginx. 8.0.0 to 8.3.0, short of the
+  patch releases that fixed it, is flagged `grafana-file-read` for CVE-2021-43798, which
+  hands any file to anyone. Grafana is also asked for one dashboard with no login, and
+  `grafana-anonymous` flags anonymous access, through which anyone can query its data
+  sources.
+- **MySQL, MariaDB and MongoDB versions**: MySQL and MariaDB's from the greeting they
+  send on connect, which also names the service on any port, and MongoDB's from
+  `buildInfo`, which it answers before any login. `eol-software` now covers all three,
+  with dates from endoflife.date (MySQL 8.0 ended 2026-04-30, MongoDB 4.4 2024-02-29).
+- **SQL Server versions**: from its answer to a PRELOGIN, which comes before any login
+  (`SQL Server 2019 15.0.2000`). `eol-software` covers SQL Server too: 2016 ended
+  2026-07-14. Azure SQL, which always says 12.0.2000, is never flagged.
+- **RabbitMQ versions**: 5672 gets the AMQP 0-9-1 protocol header, and the version in
+  RabbitMQ's Connection.Start fills the VERSION column. RedScan hangs up before any
+  login. `eol-software` covers RabbitMQ by the end of its community support.
+- **DNS server versions**: 53 is asked for `version.bind`, which BIND, dnsmasq, unbound
+  and most others answer. dnsmasq before 2.83, the DNS server in many home routers, is
+  flagged `dnsmasq-vulnerable` for DNSpooq, and before 2.78 also for CVE-2017-14491.
+- **Backdoored Webmin**: `backdoored-release` also reads `Server` headers, and flags
+  Webmin 1.890 to 1.920 (`MiniServ/1.890`), whose SourceForge downloads carried a
+  backdoor (CVE-2019-15107): open to anyone in 1.890, and in the others wherever
+  changing expired passwords is turned on.
+- **Exim**: `exim-vulnerable` reads SMTP greetings, and flags Exim before 4.94.2 for
+  21Nails (CVE-2020-28007 to 28026), and 4.87 to 4.91 for the Return of the WIZard
+  (CVE-2019-10149) as well.
+- **Jenkins**: the `X-Jenkins` header is kept, and weekly releases before 2.442 or LTS
+  before 2.426.3 are flagged `jenkins-file-read` (CVE-2024-23897): their CLI reads any
+  file for anyone.
+- **Apache path traversal**: a `Server` header naming Apache 2.4.49 or 2.4.50 is flagged
+  `apache-path-traversal` (CVE-2021-41773, CVE-2021-42013): files outside the web root
+  for anyone, and commands where CGI is on.
+- **Boa**: `eol-software` flags a `Server` header naming Boa, the web server in many
+  cameras and DVRs, which has had no release since 0.94.14rc21 in 2005.
+- **Printers**: `exposed-printer` for LPD (515), IPP (631) and raw printing (9100 to
+  9107): `info` on a LAN, `high` on the internet. Nothing is sent to them.
+- **Cameras**: a camera on 554 is asked, with an RTSP `DESCRIBE` and no credentials, to
+  describe its stream. `rtsp-no-auth` (`medium` on a LAN, `high` on the internet) flags
+  one that does, and `exposed-rtsp` (`info` on a LAN, `high` on the internet) covers the
+  rest, saying so when the camera wants a login.
+- **ZooKeeper**: ZooKeeper (2181) gets a session with no login that asks
+  `getChildren /`, and is flagged `datastore-no-login` when it answers. `srvr`, the one
+  four-letter word it allows by default, gives its version, which `eol-software` checks:
+  3.7 and older have ended.
+- **Hadoop YARN and Apache Flink**: a web server on 8088 is asked for YARN's cluster
+  info, and one on 8081 or titled Apache Flink for Flink's config. An answer, with no
+  login, is flagged `job-api-no-auth` (`high` on a LAN, `critical` on the internet),
+  since either runs any job it is handed.
+- **Certificates**: `tls-weak-key` for RSA keys under 2048 bits and `tls-weak-signature`
+  for MD2, MD5 and SHA-1 signatures, unless the certificate signed itself. 84 rules in
+  all.
+- `--json` records the ports each scan tried, as `ports_queued` (`22,80,1000-2000`).
+- `--ignore` takes `rule@port`, `rule@host` and `rule@host:port` (`[::1]:22` for IPv6),
+  to accept a risk in one place without hiding the rule everywhere else. A host
+  matches by address, the name it was given, or its reverse DNS name.
+- Any export can go to standard output as `-` (`--json - | jq`). The report moves to
+  stderr, so the pipe carries only the export.
+
+### Changed
+- The default ports add 554, where cameras stream over RTSP, and 9222 and 9229, where
+  Chrome's remote debugging and Node's `--inspect` listen: 91 ports, up from 88.
+- `--diff` and `--baseline` leave out, and list, ports that only one of the two scans
+  tried, and findings on them, rather than calling them opened or closed. This needs
+  exports from 2.3.0; older ones compare as before.
+- Multi-host SARIF rates a rule by the worst host it turned up on. Before, a rule kept
+  the rating of the first host, so one rated low on a LAN host and high on a public one
+  read low in code scanning.
+- JSON, SARIF, JUnit, HTML and Markdown exports end their lines with LF on Windows too,
+  so the same scan writes the same bytes everywhere. CSV keeps CRLF, as RFC 4180 has it.
+
+### Fixed
+- `--rate` only paced the port scan. The audit's own connections, TLS handshakes, HTTP
+  requests and the login checks, then went out up to 16 at a time. They keep to it now.
+- `--rate` let connections start in bursts on Windows, whose monotonic clock only ticks
+  every 15.6 ms. It paces with `perf_counter` now.
+- A reply that one of the audit's readers or UDP probes tripped over ended the run with
+  a traceback, losing every host's report. Now only that one fact is lost.
+
 ## 2.2.0 - 2026-12-02
 
 Faster runs over several hosts, and two audit checks that confirm instead of guess.

@@ -197,20 +197,22 @@ A subnet with `-p` is swept first, and only the hosts that answered get port sca
 `--all-hosts` scans every address instead, for networks where hosts drop ping. A subnet
 on its own, with no `-p`, only lists its live hosts.
 
-With several hosts, `--json` writes `{"redscan": ..., "hosts": [...]}` with one entry per
-host in the single-host format, CSV gets a row per open port with a `host` column (it
-always has one), JUnit gets a test suite per host, SARIF one run with every result (a
-rule rated differently on two hosts takes the worse rating, and each result keeps its own
-level), and the HTML and Markdown reports a section per host. `--baseline` and `--diff` match hosts
-up by address. A host the baseline has never seen counts every open port as new.
+With several hosts, `--json` writes `{"redscan": ..., "hosts": [...]}` with one entry
+per host in the single-host format, CSV gets a row per open port with a `host` column
+(it always has one), JUnit gets a test suite per host, SARIF one run with every result
+(a rule rated differently on two hosts takes the worse rating, and each result keeps its
+own level), and the HTML and Markdown reports a section per host. `--baseline` and
+`--diff` match hosts up by address. A host the baseline has never seen counts every open
+port as new.
 
 ### Ping
 
 Replies print one per line, as with the system `ping`, followed by loss, min/avg/max
-latency, jitter, the TTL, and a braille chart of latency over time once there are ten
-or more replies. If a host that was answering misses three pings in a row, RedScan logs
+latency, jitter, the TTL, and a braille chart of latency over time once there are ten or
+more replies. If a host that was answering misses three pings in a row, RedScan logs
 that it went offline, and logs again when it comes back. One lost packet does not count,
-and neither does a host that never answered, which is more often a firewall than an outage.
+and neither does a host that never answered, which is more often a firewall than an
+outage.
 
 `--nuke` adds an ASCII detonation over the terminal when that happens. `redscan --nuke`
 on its own previews it without touching the network.
@@ -287,7 +289,8 @@ files are treated as untrusted input.
 
 Any export can be written to standard output by giving `-` as its file. The report then
 goes to stderr, so the pipe carries only the export. One export at a time can do this,
-and not with `-q`, which uses standard output itself.
+and not with `-q`, which uses standard output itself. Under `--watch` each pass writes
+its export again, so the pipe gets one per pass, which `jq` reads as a stream.
 
 Exit codes: `0` success, `1` a `--fail-on` or `--fail-on-change` gate tripped or an
 export failed, `2` bad input (unresolvable host, bad port list, unreadable baseline),
@@ -300,7 +303,11 @@ After a scan, RedScan looks more closely at what answered:
 - **Exposure rules** go by the service that normally lives on a port: Telnet, SMB, RDP,
   databases, data stores that often run without a login, the Docker API and so on. They
   report exposure, not a confirmed vulnerability. Severity depends on where the target
-  is: SMB on a LAN is `low`, SMB on the internet is `critical`.
+  is: SMB on a LAN is `low`, SMB on the internet is `critical`, and a printer (515, 631,
+  9100 to 9107) is `info` on a LAN, where it belongs, and `high` on the internet, where
+  printers get made to print spam. Where RedScan can ask the service itself (data
+  stores, VNC, NFS, ADB, X11, Docker and SOCKS, below), a confirmed answer that it lets
+  anyone in takes the place of the guess.
 - **TLS** is checked with a verifying handshake against this machine's trust store, then
   again capped at TLS 1.1 to catch deprecated protocols. RC4, DES, 3DES, NULL, EXPORT and
   anonymous suites, and keys under 128 bits, are flagged. So is a certificate with an
@@ -501,15 +508,16 @@ After a scan, RedScan looks more closely at what answered:
   names fills the VERSION column.
 
 The audit talks to SSH, VNC, SMB, RDP, FTP, rsync and X servers, to LDAP directories,
-NFS servers' mountd, adbd, the Docker API and SOCKS proxies, to Redis, Memcached,
-MongoDB, Elasticsearch and MQTT brokers, to ports where TLS, HTTP or STARTTLS is
-expected, and to open ports that sent no banner and that RedScan has no name for. Those
-get a TLS handshake and then a `GET /`, two seconds each at most, and are renamed
-`https`, `tls` or `http` when one of them works. Raw print ports (515 and 9100 to 9107)
-never get anything, since a printer there would print whatever arrived. `--no-audit`
-turns all of this off. The findings add up to a risk score from 0 to 100 (critical 40,
-high 18, medium 7, low 2, info 0), shown with the audit and saved in `--json` under
-`risk`.
+DNS servers, NFS servers' mountd, adbd, the Docker API, Docker registries, FastCGI
+servers, Node.js and Chrome debuggers, SOCKS proxies and RTSP cameras, to Redis,
+Memcached, MongoDB, Elasticsearch, Kibana, PostgreSQL, SQL Server, InfluxDB, Prometheus,
+ZooKeeper, and MQTT and AMQP brokers, to ports where TLS, HTTP or STARTTLS is expected,
+and to open ports that sent no banner and that RedScan has no name for. Those get a TLS
+handshake and then a `GET /`, two seconds each at most, and are renamed `https`, `tls`
+or `http` when one of them works. Raw print ports (515 and 9100 to 9107) never get
+anything, since a printer there would print whatever arrived. `--no-audit` turns all of
+this off. The findings add up to a risk score from 0 to 100 (critical 40, high 18,
+medium 7, low 2, info 0), shown with the audit and saved in `--json` under `risk`.
 
 ## Building the exe
 
@@ -535,13 +543,14 @@ pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-647 tests. Some of them open real TCP and UDP sockets on loopback, IPv4 and IPv6.
+1,137 tests. Some of them open real TCP and UDP sockets on loopback, IPv4 and IPv6.
 
 ## Layout
 
 ```
 redscan/
-  net.py      resolving, ICMP and TCP ping, the scanner, host discovery, TLS and HTTP probes
+  net.py      resolving, ICMP and TCP ping, the scanner, host discovery, and every probe
+              the audit makes over TCP
   udp.py      the UDP probes
   audit.py    the audit rules
   ui.py       tables and other output
