@@ -318,18 +318,19 @@ After a scan, RedScan looks more closely at what answered:
   history and whatever was ever committed to it can be downloaded, and is flagged
   `http-git-exposed` (`medium` on a LAN, `high` on the internet). Sites that answer
   every path with their home page don't count. The HEAD is saved as `git_head` under
-  `http` in `--json`. Last comes one `GET /.env`: a body that reads as settings
+  `http` in `--json`. After it, one `GET /.env`: a body that reads as settings
   (`DB_PASSWORD=...`) from its first line is flagged `http-dotenv-exposed` (`high` on a
   LAN, `critical` on the internet). Only the names it sets are kept, as `dotenv` under
-  `http`, never the values. A server that looks like Jupyter, by Tornado's `Server`
-  header, a redirect to `/tree` or `/lab`, or Jupyter in its title, is asked
-  `GET /api/kernels` as well. A list of kernels, given without a token, is flagged
-  `jupyter-no-token` (`high` on a LAN, `critical` on the internet): anyone there can run
-  code. One that looks like Grafana, by its title or a redirect to `/login`, is asked
-  `GET /api/health` for its version, which is saved as `app` under `http` and checked
-  for end of life even behind nginx. Grafana 8.0.0 to 8.3.0, short of the patch releases
-  that fixed it, is flagged `grafana-file-read` (CVE-2021-43798, `high` on a LAN,
-  `critical` on the internet): it hands any file to anyone.
+  `http`, never the values.
+- **Jupyter**: a web server that looks like Jupyter, by Tornado's `Server` header, a
+  redirect to `/tree` or `/lab`, or Jupyter in its title, is asked `GET /api/kernels` as
+  well. A list of kernels, given without a token, is flagged `jupyter-no-token` (`high`
+  on a LAN, `critical` on the internet): anyone there can run code.
+- **Grafana**: a web server that looks like Grafana, by its title or a redirect to
+  `/login`, is asked `GET /api/health` for its version, which is saved as `app` under
+  `http` and checked for end of life even behind nginx. Grafana 8.0.0 to 8.3.0, short of
+  the patch releases that fixed it, is flagged `grafana-file-read` (CVE-2021-43798,
+  `high` on a LAN, `critical` on the internet): it hands any file to anyone.
 - **Banners** are checked for SSH protocol 1, OpenSSH releases affected by regreSSHion
   (CVE-2024-6387), and the backdoored vsftpd 2.3.4 and ProFTPD 1.3.3c. A DNS server on
   53 is asked for `version.bind`, and dnsmasq before 2.83, the DNS server in many home
@@ -366,8 +367,8 @@ After a scan, RedScan looks more closely at what answered:
   opens Elasticsearch's data to anyone, and one that asks for a login settles nothing,
   since that is how Kibana should look. One that does as asked is flagged
   `datastore-no-login` (`high` on a LAN, `critical` on the internet) in place of the
-  guess that it often runs without one. One that asks for a login, or turns outside
-  clients away as Redis's protected mode does, is reported as an exposed database, or as
+  guess the port number made. One that asks for a login, or turns outside clients away
+  as Redis's protected mode does, is reported as an exposed database, or as
   `exposed-mqtt` for a broker, whose login crosses 1883 in the clear. Any other reply
   leaves the guess as it was. The verdict is saved under `datastore` in `--json`, and
   the version Elasticsearch, OpenSearch, Memcached, InfluxDB or a PostgreSQL that let it
