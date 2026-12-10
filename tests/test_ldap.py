@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import contextlib
 import socketserver
+import ssl
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -41,7 +43,7 @@ REFUSED = done(2, 1, b"000004DC: LdapErr: DSID-0C090A5C, comment: In order to pe
 
 
 def directory(request, root: bytes, search: bytes, heard: list | None = None,
-              split: bool = False) -> int:
+              split: bool = False, tls: bool = False) -> int:
     """An LDAP server on loopback: ``root`` answers a root DSE search, ``search`` the rest."""
     class Handler(socketserver.BaseRequestHandler):
         def handle(self):
@@ -58,6 +60,10 @@ def directory(request, root: bytes, search: bytes, heard: list | None = None,
 
     server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
     server.daemon_threads = True
+    if tls:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(Path(__file__).with_name("selfsigned.pem"))
+        server.socket = context.wrap_socket(server.socket, server_side=True)
     threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
     request.addfinalizer(server.server_close)
     request.addfinalizer(server.shutdown)
@@ -100,6 +106,17 @@ def test_the_searches_ask_for_two_entries_at_most_and_no_attributes(request):
 def test_a_server_that_names_no_directory_settles_nothing(request, root):
     port = directory(request, root, PEOPLE)
     assert net.ldap_anonymous("127.0.0.1", port, timeout=1.0) is None
+
+
+def test_ldaps_is_asked_the_same_over_tls(request, monkeypatch):
+    port = directory(request, ROOT_DSE, PEOPLE, tls=True)
+    monkeypatch.setattr(net, "LDAPS_PORTS", {port})
+    assert net.ldap_anonymous("127.0.0.1", port, timeout=1.0) == {
+        "base": "dc=example,dc=com", "open": True}
+
+
+def test_the_global_catalog_and_ldaps_are_asked_too():
+    assert {389, 3268} <= net.LDAP_PORTS and {636, 3269} <= net.LDAPS_PORTS
 
 
 def test_inspection_asks_the_ldap_port(request, monkeypatch):

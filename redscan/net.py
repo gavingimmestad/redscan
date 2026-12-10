@@ -1624,7 +1624,8 @@ def inspect_rsync(ip: str, result: PortResult, hostname: str | None = None,
 # is up to its access rules. RedScan asks for two at most, with no attributes, and keeps
 # only whether one other than the top came back.
 
-LDAP_PORTS = {389}
+LDAP_PORTS = {389, 3268}                  # 3268: Active Directory's global catalog
+LDAPS_PORTS = {636, 3269}                 # the same two, over TLS
 _LDAP_ENTRY, _LDAP_DONE = 0x64, 0x65      # SearchResultEntry, SearchResultDone
 
 
@@ -1666,7 +1667,10 @@ def _ldap_ask(ip: str, port: int, search: bytes, timeout: float) -> tuple[bytes,
         ops = _ldap_ops(reply)
         return ops is None or any(op[0] == _LDAP_DONE for op in ops)
 
-    reply = _exchange(ip, port, search, done, timeout)
+    def tls(address: tuple, timeout: float) -> ssl.SSLSocket:
+        return _tls_connect(address[0], address[1], "any", None, timeout)
+
+    reply = _exchange(ip, port, search, done, timeout, tls if port in LDAPS_PORTS else None)
     ops = _ldap_ops(reply)
     return (reply, ops) if ops and ops[-1][0] == _LDAP_DONE else None
 
@@ -1840,7 +1844,7 @@ def inspect_ports(target: Target, results: Iterable[PortResult],
     jobs += [(inspect_rdp, r) for r in results if r.port in RDP_PORTS]
     jobs += [(inspect_rsync, r) for r in results
              if r.port in RSYNC_PORTS or (r.banner or "").startswith("@RSYNCD:")]
-    jobs += [(inspect_ldap, r) for r in results if r.port in LDAP_PORTS]
+    jobs += [(inspect_ldap, r) for r in results if r.port in LDAP_PORTS | LDAPS_PORTS]
     jobs += [(inspect_nfs, r) for r in results if r.port in NFS_PORTS]
     if not jobs:
         return

@@ -368,12 +368,13 @@ After a scan, RedScan looks more closely at what answered:
   security, starts a session and shows its login screen to anyone, and is flagged
   `rdp-no-nla` (`medium` on a LAN, `high` on the internet). RedScan hangs up there. The
   answer is saved under `rdp` in `--json`.
-- **LDAP** on 389 is asked, without a bind, for its root DSE, which names the directory
-  and is public by design, then for two entries at most under that name, with no
-  attributes. A server that shows any entry below the top is flagged
-  `ldap-anonymous-read` (`medium` on a LAN, `high` on the internet) beside
-  `exposed-ldap`. Active Directory refuses by default; OpenLDAP with no access rules
-  does not. The answer is saved under `ldap` in `--json`, without the entries.
+- **LDAP** on 389 and 636 (over TLS), and Active Directory's global catalog on 3268 and
+  3269, is asked without a bind for its root DSE, which names the directory and is
+  public by design, then for two entries at most under that name, with no attributes. A
+  server that shows any entry below the top is flagged `ldap-anonymous-read` (`medium`
+  on a LAN, `high` on the internet), beside `exposed-ldap` on 389. Active Directory
+  refuses by default; OpenLDAP with no access rules does not. The answer is saved under
+  `ldap` in `--json`, without the entries.
 - **FTP**, on any port whose banner says FTP, is asked to log in as `anonymous`. On a
   yes RedScan says `QUIT` and leaves, without listing or fetching anything, and flags
   `ftp-anonymous` (`medium` on a LAN, `high` on the internet) beside `exposed-ftp`.
