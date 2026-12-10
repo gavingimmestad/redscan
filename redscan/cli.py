@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import io
+import ipaddress
 import socket
 import sys
 import threading
@@ -12,6 +14,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime
 from pathlib import Path
+from typing import NamedTuple
 
 from rich.console import Console
 from rich.live import Live
@@ -117,14 +120,49 @@ def port_list(spec: str, exclude: str | None = None) -> list[int]:
     return ports
 
 
-def rule_ids(text: str) -> list[str]:
+class Ignore(NamedTuple):
+    """An accepted risk: a rule everywhere, or only on one host, port or host's port."""
+
+    rule: str
+    host: str | None = None
+    port: int | None = None
+
+    def covers(self, finding: Finding, target: Target) -> bool:
+        names = {target.ip, target.raw.lower(), *(name.lower() for name in
+                                                   (target.hostname, target.reverse) if name)}
+        return (finding.id == self.rule and self.port in (None, finding.port)
+                and (self.host is None or self.host in names))
+
+
+def _ignore(item: str) -> Ignore:
+    """``rule``, ``rule@22``, ``rule@host``, ``rule@host:22`` or ``rule@[::1]:22``."""
+    rule, at, where = item.partition("@")
+    if rule not in RULES:
+        raise argparse.ArgumentTypeError(f"no such rule: {rule or item} (see --list-rules)")
+    if not at:
+        return Ignore(rule)
+    if where.isdigit():
+        return Ignore(rule, port=PORT_NUMBER(where))
+    host, port = where, None
+    if where.startswith("["):
+        host, _, rest = where[1:].partition("]")
+        port = rest[1:] if rest.startswith(":") else rest or None
+    elif where.count(":") == 1:                  # one colon: a port; more: bare IPv6
+        host, port = where.split(":")
+    if not host or port == "":
+        raise argparse.ArgumentTypeError(f"expected rule@port, rule@host or rule@host:port, "
+                                         f"got {item!r}")
+    with contextlib.suppress(ValueError):       # one spelling of each address: ::1, not 0::1
+        host = str(ipaddress.ip_address(host))
+    return Ignore(rule, host, None if port is None else PORT_NUMBER(port))
+
+
+def rule_ids(text: str) -> list[Ignore]:
     """An argparse type for audit rules. A typo must not pass for an accepted risk."""
-    ids = text.lower().replace(",", " ").split()
-    unknown = [rule for rule in ids if rule not in RULES]
-    if unknown or not ids:
-        raise argparse.ArgumentTypeError(
-            f"no such rule: {', '.join(unknown) or 'none given'} (see --list-rules)")
-    return ids
+    items = text.lower().replace(",", " ").split()
+    if not items:
+        raise argparse.ArgumentTypeError("no such rule: none given (see --list-rules)")
+    return [_ignore(item) for item in items]
 
 
 def build_console(color: str = "auto", quiet: bool = False) -> Console:
@@ -289,7 +327,7 @@ def show_scan(console: Console, view: ScanView) -> None:
 
 
 def do_audit(console: Console, target: Target, view: ScanView,
-             ignore: list[str] | tuple = ()) -> list[Finding]:
+             ignore: list[Ignore] | tuple = ()) -> list[Finding]:
     """Rule on what answered, leaving out the ``ignore`` rules.
 
     It judges what ``do_scan(inspect=True)`` found out; uninspected ports still get
@@ -298,12 +336,16 @@ def do_audit(console: Console, target: Target, view: ScanView,
     if not (view.open_ports or view.udp_open) or view.done < view.total:   # nothing, or Ctrl+C
         return []
     everything = analyze(target, view.open_ports + view.udp_open)
-    findings = [finding for finding in everything if finding.id not in ignore]
+
+    def ignored(finding: Finding) -> bool:
+        return any(entry.covers(finding, target) for entry in ignore)
+
+    findings = [finding for finding in everything if not ignored(finding)]
     console.print()
     console.print(audit_panel(view.open_ports, findings))
     count = len(everything) - len(findings)
     if count:        # silence here would read as a clean bill of health
-        hidden = sorted({finding.id for finding in everything if finding.id in ignore})
+        hidden = sorted({finding.id for finding in everything if ignored(finding)})
         notice(console, f"{count} finding{'' if count == 1 else 's'} ignored: "
                         f"{', '.join(hidden)}", "rs.warn")
     return findings
@@ -764,7 +806,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-audit", action="store_true",
                         help="skip the security audit of open ports")
     parser.add_argument("--ignore", metavar="RULES", type=rule_ids, default=[], action="extend",
-                        help="audit rules to leave out, by id, such as exposed-ssh,tls-self-signed")
+                        help="audit rules to leave out, by id, such as exposed-ssh,tls-self-signed; "
+                             "rule@port, rule@host or rule@host:port leaves one out there only")
     parser.add_argument("--list-rules", action="store_true",
                         help="show every audit rule and exit")
     parser.add_argument("--fail-on", metavar="SEVERITY", choices=SEVERITIES[::-1],

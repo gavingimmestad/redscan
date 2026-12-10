@@ -106,6 +106,7 @@ redscan --diff old.json new.json      # compare two saved scans, no network
 redscan 10.0.0.5 --watch 300          # rescan every 5 minutes, print what moved
 redscan 10.0.0.5 --html report.html   # a report page to send someone
 redscan 10.0.0.5 --fail-on high --sarif findings.sarif   # gate a pipeline
+redscan -iL hosts.txt --ignore tls-self-signed@10.0.0.7:8443   # accept one risk, one place
 redscan --list-rules                  # every audit rule and its id
 ```
 
@@ -253,7 +254,7 @@ files are treated as untrusted input.
 | `--timeout-ms` | Ping timeout in milliseconds (default `1200`) |
 | `--no-banner` | Don't grab banners |
 | `--no-audit` | Don't inspect or audit the open ports: no TLS handshakes or HTTP requests, so no web versions or titles either |
-| `--ignore RULES` | Audit rules to leave out of the output, the exports and `--fail-on` |
+| `--ignore RULES` | Audit rules to leave out of the output, the exports and `--fail-on`. `rule@port`, `rule@host` or `rule@host:port` (`[::1]:22` for IPv6) leaves a rule out there only. A host matches by address, by the name it was given or by its reverse DNS name |
 | `--list-rules` | List the audit rules and exit |
 | `--fail-on SEVERITY` | Exit 1 if a finding is at least `critical`, `high`, `medium`, `low` or `info` |
 | `--json`, `--csv` | Write the results. With `--ping-only`, every reply; with a subnet, the live hosts |
