@@ -39,15 +39,16 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   10.11.6`, `nginx 1.24.0`), and the title of every web page it finds.
 - Probes eight UDP services with `-U`: DNS, NTP, NetBIOS, SNMP, IPMI, SSDP, mDNS and
   memcached.
-- Audits every open port against 66 rules. It checks TLS certificates, protocol versions
+- Audits every open port against 67 rules. It checks TLS certificates, protocol versions
   and ciphers, STARTTLS on mail and FTP, HTTP security headers and cookies, git
   repositories left in the web root, the key exchanges, ciphers, MACs and host keys SSH
   servers offer, whether Redis, Memcached, MongoDB, Elasticsearch and MQTT brokers want
   a login, whether VNC wants a password, ADB a key, X11 credentials, and the Docker API
   and SOCKS proxies a login, SMBv1, SMB signing, NLA on Remote Desktop, LDAP directories
-  anyone can read, anonymous FTP, rsync modules anyone can copy, web servers, PHP, MySQL
-  and MariaDB past their end of life, and banners from releases with known backdoors or
-  bugs. Each finding has a severity, a fix, and MITRE ATT&CK and CWE ids.
+  anyone can read, anonymous FTP, rsync modules anyone can copy, NFS exports open to
+  every client, web servers, PHP, MySQL and MariaDB past their end of life, and banners
+  from releases with known backdoors or bugs. Each finding has a severity, a fix, and
+  MITRE ATT&CK and CWE ids.
 - Pings over ICMP or TCP, with loss, jitter, a latency chart and a TTL-based OS guess.
 - Scans several hosts in one run, from the command line, a file, or a subnet: it finds
   the live hosts first, then scans each one.
@@ -381,6 +382,12 @@ After a scan, RedScan looks more closely at what answered:
   on a LAN, `high` on the internet). RedScan hangs up at that answer, before any file
   moves. Modules left out of the list are not guessed at. The answers are saved under
   `rsync` in `--json`.
+- **NFS** on 2049 gets what `showmount -e` asks for: the portmapper on 111 is asked
+  where mountd listens, and mountd for the directories it exports and the clients each
+  one goes to. Those two ports are asked even when the scan left them out. An export to
+  every client (`*`, or no list at all) is flagged `nfs-world-export` (`high` on a LAN,
+  `critical` on the internet) in place of `exposed-nfs`. Nothing is mounted. The list
+  is saved under `nfs` in `--json`.
 - **ADB** on 5555 gets the connect message an `adb` client opens with. A device that
   answers with its own is flagged `adb-no-auth` (`high` on a LAN, `critical` on the
   internet) in place of `exposed-adb`. One that asks for a key keeps `exposed-adb`.
@@ -401,14 +408,15 @@ After a scan, RedScan looks more closely at what answered:
   answer is saved under `socks` in `--json`.
 
 The audit talks to SSH, VNC, SMB, RDP, FTP, rsync and X servers, to LDAP directories,
-adbd, the Docker API and SOCKS proxies, to Redis, Memcached, MongoDB, Elasticsearch and
-MQTT brokers, to ports where TLS, HTTP or STARTTLS is expected, and to open ports that
-sent no banner and that RedScan has no name for. Those get a TLS handshake and then a
-`GET /`, two seconds each at most, and are renamed `https`, `tls` or `http` when one of
-them works. Raw print ports (515 and 9100 to 9107) never get anything, since a printer
-there would print whatever arrived. `--no-audit` turns all of this off. The findings add
-up to a risk score from 0 to 100 (critical 40, high 18, medium 7, low 2, info 0), shown
-with the audit and saved in `--json` under `risk`.
+NFS servers' mountd, adbd, the Docker API and SOCKS proxies, to Redis, Memcached,
+MongoDB, Elasticsearch and MQTT brokers, to ports where TLS, HTTP or STARTTLS is
+expected, and to open ports that sent no banner and that RedScan has no name for. Those
+get a TLS handshake and then a `GET /`, two seconds each at most, and are renamed
+`https`, `tls` or `http` when one of them works. Raw print ports (515 and 9100 to 9107)
+never get anything, since a printer there would print whatever arrived. `--no-audit`
+turns all of this off. The findings add up to a risk score from 0 to 100 (critical 40,
+high 18, medium 7, low 2, info 0), shown with the audit and saved in `--json` under
+`risk`.
 
 ## Building the exe
 

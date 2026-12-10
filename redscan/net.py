@@ -404,6 +404,7 @@ class PortResult:
     rdp: dict | None = None     # does Remote Desktop require NLA? inspect_ports
     rsync: dict | None = None   # the modules an rsync daemon opens with no password
     ldap: dict | None = None    # does LDAP show its directory without a bind? inspect_ports
+    nfs: dict | None = None     # what an NFS server exports, and to whom, from inspect_ports
 
     @property
     def is_open(self) -> bool:
@@ -1700,6 +1701,98 @@ def inspect_ldap(ip: str, result: PortResult, hostname: str | None = None,
     result.ldap = ldap_anonymous(ip, result.port, timeout)
 
 
+# --- NFS ------------------------------------------------------------------------
+#
+# mountd tells anyone who asks which directories an NFS server exports and to which
+# clients: it is what showmount -e reads. RedScan asks the portmapper on 111 where
+# mountd listens, asks mountd for that list, and mounts nothing.
+
+NFS_PORTS = {2049}
+_PORTMAPPER = 111
+_EVERYONE = {"*", "0.0.0.0/0", "::/0", "(everyone)"}
+
+
+def _rpc_message(reply: bytes) -> bytes | None:
+    """The message in an ONC RPC record over TCP, once its last fragment is in."""
+    message, at = b"", 0
+    while len(reply) >= at + 4:
+        mark = struct.unpack_from(">I", reply, at)[0]
+        end = at + 4 + (mark & 0x7FFFFFFF)
+        if len(reply) < end:
+            return None
+        message += reply[at + 4:end]
+        if mark & 0x80000000:
+            return message
+        at = end
+    return None
+
+
+def _rpc_call(ip: str, port: int, program: int, version: int, procedure: int, args: bytes,
+              timeout: float) -> bytes | None:
+    """One RPC call with no credentials; the results, when the call was accepted."""
+    xid = secrets.randbits(32)
+    call = struct.pack(">6I4I", xid, 0, 2, program, version, procedure, 0, 0, 0, 0) + args
+    reply = _rpc_message(_exchange(ip, port, struct.pack(">I", 0x80000000 | len(call)) + call,
+                                   lambda r: _rpc_message(r) is not None, timeout))
+    # xid, REPLY, MSG_ACCEPTED, a verifier of any length, then SUCCESS
+    if not reply or len(reply) < 24 or struct.unpack(">III", reply[:12]) != (xid, 1, 0):
+        return None
+    at = 20 + (-(-struct.unpack_from(">I", reply, 16)[0] // 4) * 4)
+    if len(reply) < at + 4 or struct.unpack_from(">I", reply, at)[0] != 0:
+        return None
+    return reply[at + 4:]
+
+
+def _xdr_exports(data: bytes) -> list[tuple[str, list[str]]]:
+    """mountd's EXPORT reply: each directory, and the client groups it goes to."""
+    at = 0
+
+    def number() -> int:
+        nonlocal at
+        at += 4
+        return struct.unpack_from(">I", data, at - 4)[0]
+
+    def text() -> str:
+        nonlocal at
+        size = number()
+        value = data[at:at + size]
+        at += -(-size // 4) * 4
+        return clean(value.decode("utf-8", "replace"), 120)
+
+    exports = []
+    while number() == 1 and len(exports) < 64:
+        directory, groups = text(), []
+        while number() == 1:
+            groups.append(text())
+        exports.append((directory, groups))
+    return exports
+
+
+def nfs_exports(ip: str, timeout: float = 3.0) -> dict | None:
+    """The directories an NFS server exports, and those it exports to every client."""
+    found = _rpc_call(ip, _PORTMAPPER, 100000, 2, 3,            # PMAPPROC_GETPORT
+                      struct.pack(">4I", 100005, 3, 6, 0), timeout)   # mountd v3 over TCP
+    port = struct.unpack(">I", found[:4])[0] if found and len(found) >= 4 else 0
+    if not 0 < port < 65536:
+        return None
+    listing = _rpc_call(ip, port, 100005, 3, 5, b"", timeout)        # MOUNTPROC3_EXPORT
+    if listing is None:
+        return None
+    try:
+        exports = _xdr_exports(listing)
+    except struct.error:                     # cut short: judge none of it
+        return None
+    return {"exports": [directory for directory, _ in exports],
+            "open": [directory for directory, groups in exports
+                     if not groups or _EVERYONE & set(groups)]}
+
+
+def inspect_nfs(ip: str, result: PortResult, hostname: str | None = None,
+                timeout: float = 3.0) -> None:
+    """Fill in ``result.nfs`` for one open NFS port."""
+    result.nfs = nfs_exports(ip, timeout)
+
+
 def warm_tls() -> None:
     """Build the TLS contexts before any thread needs one: catch_warnings is not thread-safe.
 
@@ -1734,6 +1827,7 @@ def inspect_ports(target: Target, results: Iterable[PortResult],
     jobs += [(inspect_rsync, r) for r in results
              if r.port in RSYNC_PORTS or (r.banner or "").startswith("@RSYNCD:")]
     jobs += [(inspect_ldap, r) for r in results if r.port in LDAP_PORTS]
+    jobs += [(inspect_nfs, r) for r in results if r.port in NFS_PORTS]
     if not jobs:
         return
     warm_tls()

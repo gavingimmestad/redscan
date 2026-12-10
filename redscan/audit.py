@@ -612,6 +612,9 @@ def _confirmed(result: PortResult, public: bool) -> Finding | None:
     if result.x11 and result.x11["open"]:
         return X11_NO_AUTH.at(result.port, public, "It accepted a client that brought no "
                               f"credentials. {X11_NO_AUTH.why}")
+    if result.nfs and result.nfs["open"]:
+        return NFS_WORLD.at(result.port, public, f"mountd exports {_listed(result.nfs['open'])} "
+                                                 f"to every client. {NFS_WORLD.why}")
     if result.socks and result.socks["open"]:
         return SOCKS_NO_AUTH.at(result.port, public, "It took a SOCKS5 greeting that offered "
                                 f"no login. {SOCKS_NO_AUTH.why}")
@@ -640,6 +643,12 @@ RDP_NO_NLA = Rule(
     "Authentication'.", "T1021.001", "CWE-306",
     "Without it the server starts a session and draws its login screen for anyone, before "
     "any credentials: the ground pre-auth exploits such as BlueKeep (CVE-2019-0708) need.")
+NFS_WORLD = Rule(
+    "nfs-world-export", "NFS export open to every client", "high", "critical",
+    "Export each directory to the hosts that need it, by name or subnet and never to *, "
+    "and require Kerberos (sec=krb5p) where clients support it.", "T1039", "CWE-284",
+    "Any machine that reaches it can mount the directory and, over NFSv3, claim to be any "
+    "user but root on its files.")
 LDAP_ANONYMOUS = Rule(
     "ldap-anonymous-read", "LDAP directory readable without a login", "medium", "high",
     "Let anonymous clients do nothing but bind: 'by anonymous auth' in OpenLDAP's access "
