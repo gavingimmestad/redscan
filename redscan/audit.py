@@ -553,6 +553,15 @@ X11_NO_AUTH = Rule(
     "Whoever reaches this port can read every keystroke and capture the screen.")
 
 
+def _already_done(rule: Rule, result: PortResult) -> str:
+    """The port rule's reason, and what a check showed of its fix is in place already."""
+    smb = result.smb
+    if smb and smb["signing_required"] and smb["smb1"] is False:
+        return (f"{rule.why} This one requires signing and refuses SMBv1, so what is left "
+                "is who can reach it.")
+    return ""                                # Rule.at falls back to the reason alone
+
+
 def _confirmed(result: PortResult, public: bool) -> Finding | None:
     """What a service said about its own login, which stands in for its port rule."""
     if result.datastore:
@@ -662,7 +671,7 @@ def analyze(target: Target, results: Iterable[PortResult]) -> list[Finding]:
         if confirmed:
             findings.append(confirmed)
         elif rule:
-            findings.append(rule.at(result.port, public))
+            findings.append(rule.at(result.port, public, _already_done(rule, result)))
         if result.banner:
             findings.extend(_banner_findings(result.port, result.banner, public))
         if result.ssh:

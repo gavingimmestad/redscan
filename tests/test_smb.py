@@ -146,6 +146,16 @@ def test_smbv1_and_optional_signing_are_flagged_beside_the_exposure():
     assert details["smb-signing-not-required"].startswith("It negotiated SMB 3.0.2 without")
 
 
+def test_the_exposure_says_so_when_signing_and_smbv1_are_already_dealt_with():
+    def detail(facts: dict | None) -> str:
+        return audit.analyze(LAN, [PortResult(445, "open", "smb", smb=facts)])[0].detail
+    done = {"dialect": "3.1.1", "signing_required": True, "smb1": False}
+    assert detail(done).endswith("requires signing and refuses SMBv1, so what is left is "
+                                 "who can reach it.")
+    for facts in (None, {**done, "signing_required": False}, {**done, "smb1": True}):
+        assert "refuses SMBv1" not in detail(facts)
+
+
 def test_an_smbv1_only_server_says_nothing_about_signing():
     assert ids(LAN, {"dialect": None, "signing_required": None, "smb1": True}) == {
         "exposed-smb": "low", "smb-v1": "high"}
