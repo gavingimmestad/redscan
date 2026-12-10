@@ -7,7 +7,7 @@ from datetime import date
 import pytest
 from test_git_exposed import HOME, LAN, WAN, inspected, site
 
-from redscan import audit, net
+from redscan import audit
 from redscan.net import PortResult
 
 TO_LOGIN = (302, b"", b"Location: /login\r\nContent-Length: 0\r\n")
