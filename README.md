@@ -366,16 +366,20 @@ After a scan, RedScan looks more closely at what answered:
   answers Success, as one opened up with `xhost +` does, is flagged `x11-no-auth`
   (`high` on a LAN, `critical` on the internet) in place of `exposed-x11`. RedScan
   closes the connection at once. The answer is saved under `x11` in `--json`.
+- **Docker** on 2375 gets a `GET /version` with no credentials. A daemon that answers
+  is open to anyone who reaches it, and `exposed-docker-api` says so with the engine
+  and API version it gave, which fills the VERSION column too. The answer is saved
+  under `docker` in `--json`.
 
-The audit talks to SSH, VNC, SMB, FTP and X servers, to adbd, to Redis, Memcached, MongoDB, Elasticsearch and
-MQTT brokers, to ports where TLS, HTTP
-or STARTTLS is expected, and to
-open ports that sent no banner and that RedScan has no name for. Those get a TLS
-handshake and then a `GET /`, two seconds each at most, and are renamed `https`, `tls`
-or `http` when one of them works. Raw print ports (515 and 9100 to 9107) never get
-anything, since a printer there would print whatever arrived. `--no-audit` turns all of
-this off. The findings add up to a risk score from 0 to 100 (critical 40, high 18,
-medium 7, low 2, info 0), shown with the audit and saved in `--json` under `risk`.
+The audit talks to SSH, VNC, SMB, FTP and X servers, to adbd and the Docker API, to
+Redis, Memcached, MongoDB, Elasticsearch and MQTT brokers, to ports where TLS, HTTP or
+STARTTLS is expected, and to open ports that sent no banner and that RedScan has no name
+for. Those get a TLS handshake and then a `GET /`, two seconds each at most, and are
+renamed `https`, `tls` or `http` when one of them works. Raw print ports (515 and 9100
+to 9107) never get anything, since a printer there would print whatever arrived.
+`--no-audit` turns all of this off. The findings add up to a risk score from 0 to 100
+(critical 40, high 18, medium 7, low 2, info 0), shown with the audit and saved in
+`--json` under `risk`.
 
 ## Building the exe
 

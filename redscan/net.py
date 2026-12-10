@@ -399,6 +399,7 @@ class PortResult:
     ftp: dict | None = None     # does FTP let anonymous in? inspect_ports
     adb: dict | None = None     # does adbd want a key? inspect_ports
     x11: dict | None = None     # does an X server take any client? inspect_ports
+    docker: dict | None = None  # does the Docker API answer without credentials? inspect_ports
 
     @property
     def is_open(self) -> bool:
@@ -1313,10 +1314,10 @@ def _mqtt_connect() -> bytes:
     return b"\x10" + bytes([len(body)]) + body          # 0x02: clean session, nothing else
 
 
-def _elastic_root(ip: str, port: int, timeout: float) -> bytes:
-    """``GET /`` over TLS, which Elasticsearch 8 serves out of the box, then plain HTTP."""
+def _http_get(ip: str, port: int, path: str, timeout: float) -> bytes:
+    """``GET path`` over TLS, which Elasticsearch 8 serves out of the box, then plain HTTP."""
     host = f"[{ip.partition('%')[0]}]" if ":" in ip else ip
-    request = (f"GET / HTTP/1.1\r\nHost: {host}\r\nUser-Agent: RedScan\r\n"
+    request = (f"GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: RedScan\r\n"
                "Accept: application/json\r\nConnection: close\r\n\r\n").encode("ascii", "replace")
 
     def whole(reply: bytes) -> bool:
@@ -1379,7 +1380,7 @@ def datastore_login(ip: str, port: int, timeout: float = 3.0) -> dict | None:
         return {"open": reply[3] == 0, "asked": "CONNECT",
                 "reply": f"CONNACK {reply[3]} ({_CONNACK[reply[3]]})"}
     if port in _ELASTIC_PORTS:
-        reply = _elastic_root(ip, port, timeout)
+        reply = _http_get(ip, port, "/", timeout)
         status = re.match(rb"HTTP/\d\.\d (\d{3})", reply)
         body = reply.partition(b"\r\n\r\n")[2]
         if status and status[1] in (b"401", b"403"):
@@ -1417,6 +1418,40 @@ def inspect_datastore(ip: str, result: PortResult, hostname: str | None = None,
         result.version = result.datastore["version"]
 
 
+# --- Docker ---------------------------------------------------------------------
+
+DOCKER_PORTS = {2375}
+
+
+def docker_api(ip: str, port: int, timeout: float = 3.0) -> dict | None:
+    """What the Docker API on a port says to ``GET /version``, asked with no credentials.
+
+    ``{"open": True, "api": "1.47", "version": "Docker 27.3.1"}`` when it answered,
+    ``{"open": False}`` when it wanted a login, None when the reply settled nothing.
+    """
+    reply = _http_get(ip, port, "/version", timeout)
+    status = re.match(rb"HTTP/\d\.\d (\d{3})", reply)
+    if status and status[1] in (b"401", b"403"):
+        return {"open": False}
+    body = reply.partition(b"\r\n\r\n")[2]
+    api = re.search(rb'"ApiVersion"\s*:\s*"(\d[\d.]{0,9})"', body)
+    if not (status and status[1] == b"200" and api):
+        return None
+    facts = {"open": True, "api": api[1].decode()}
+    number = re.search(rb'"Version"\s*:\s*"(\d[\w.+~-]{0,40})"', body)   # the engine's is first
+    if number:
+        facts["version"] = f"{'Podman' if b'Podman' in body else 'Docker'} {number[1].decode()}"
+    return facts
+
+
+def inspect_docker(ip: str, result: PortResult, hostname: str | None = None,
+                   timeout: float = 3.0) -> None:
+    """Fill in ``result.docker``, and the engine's version when it gave one."""
+    result.docker = docker_api(ip, result.port, timeout)
+    if (result.docker or {}).get("version") and not result.version:
+        result.version = result.docker["version"]
+
+
 def warm_tls() -> None:
     """Build the TLS contexts before any thread needs one: catch_warnings is not thread-safe.
 
@@ -1445,6 +1480,7 @@ def inspect_ports(target: Target, results: Iterable[PortResult],
     jobs += [(inspect_adb, r) for r in results if r.port in ADB_PORTS]
     jobs += [(inspect_x11, r) for r in results if r.port in X11_PORTS]
     jobs += [(inspect_datastore, r) for r in results if r.port in DATASTORE_PORTS]
+    jobs += [(inspect_docker, r) for r in results if r.port in DOCKER_PORTS]
     if not jobs:
         return
     warm_tls()

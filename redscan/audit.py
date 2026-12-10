@@ -575,6 +575,11 @@ def _confirmed(result: PortResult, public: bool) -> Finding | None:
     if result.x11 and result.x11["open"]:
         return X11_NO_AUTH.at(result.port, public, "It accepted a client that brought no "
                               f"credentials. {X11_NO_AUTH.why}")
+    if result.docker and result.docker["open"]:
+        rule, engine = RULES["exposed-docker-api"], result.docker.get("version")
+        said = f"{engine}, API {result.docker['api']}" if engine else f"API {result.docker['api']}"
+        return rule.at(result.port, public, f"It answered GET /version with no credentials "
+                       f"({said}). {rule.why}")
     return None
 
 SMB_V1 = Rule(
