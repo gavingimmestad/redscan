@@ -45,15 +45,15 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   MITRE ATT&CK and CWE ids. It checks TLS certificates, protocols and ciphers, STARTTLS
   on mail and FTP, HTTP security headers and cookies, and the algorithms SSH servers
   offer. It asks services how they let people in: whether Redis, Memcached, MongoDB,
-  Elasticsearch, Kibana, PostgreSQL, InfluxDB, Prometheus and MQTT brokers want a login,
-  VNC a password, ADB a key, X11 credentials, Jupyter a token, and the Docker API,
-  Docker registries, Grafana, SOCKS proxies and RTSP cameras a login; SMBv1 and SMB
-  signing, NLA on Remote Desktop, LDAP directories anyone can read, anonymous FTP, rsync
-  modules and NFS exports open to anyone, and PHP-FPM, and Node.js or Chrome debuggers,
-  that answer anyone who reaches them. It looks for git repositories and `.env` files in
-  the web root and Spring Boot actuators that hand out memory or settings, and flags web
-  servers, PHP, Node.js, Grafana, RabbitMQ and databases past their end of life, and
-  releases with known backdoors or bugs.
+  Elasticsearch, Kibana, PostgreSQL, InfluxDB, Prometheus, ZooKeeper and MQTT brokers
+  want a login, VNC a password, ADB a key, X11 credentials, Jupyter a token, and the
+  Docker API, Docker registries, Grafana, SOCKS proxies and RTSP cameras a login; SMBv1
+  and SMB signing, NLA on Remote Desktop, LDAP directories anyone can read, anonymous
+  FTP, rsync modules and NFS exports open to anyone, and PHP-FPM, and Node.js or Chrome
+  debuggers, that answer anyone who reaches them. It looks for git repositories and
+  `.env` files in the web root and Spring Boot actuators that hand out memory or
+  settings, and flags web servers, PHP, Node.js, Grafana, RabbitMQ, ZooKeeper and
+  databases past their end of life, and releases with known backdoors or bugs.
 - Pings over ICMP or TCP, with loss, jitter, a latency chart and a TTL-based OS guess.
 - Scans several hosts in one run, from the command line, a file, or a subnet: it finds
   the live hosts first, then scans each one.
@@ -359,16 +359,17 @@ After a scan, RedScan looks more closely at what answered:
   package.
 - **End of life**: a `Server` or `X-Powered-By` header that names Apache httpd, nginx,
   PHP, OpenSSL, IIS or Boa, or a MySQL, MariaDB, MongoDB, PostgreSQL, SQL Server,
-  Grafana, Node.js or RabbitMQ version the scan read, on a release branch that no longer
-  gets security fixes upstream is flagged `eol-software`, with the day each branch ended
-  (nginx 1.18 on 2021-04-20, PHP 7.4 on 2022-11-28, IIS 8.5 with Windows Server 2012 R2
-  on 2023-10-10, MySQL 8.0 on 2026-04-30, SQL Server 2016 on 2026-07-14). RabbitMQ goes
-  by its community support, which ends each branch within a year of its release. Boa,
-  the web server in many cameras and DVRs, has had no release since 2005, so any Boa is
-  flagged. Azure SQL, which says it is 12.0.2000 (2014) whatever it runs, is never
-  flagged. The dates come from [endoflife.date](https://endoflife.date) and are built
-  in, so nothing is looked up. A branch released after this version of RedScan is never
-  flagged. Distributions backport fixes too, so here also a hit means check the package.
+  Grafana, Node.js, RabbitMQ or ZooKeeper version the scan read, on a release branch
+  that no longer gets security fixes upstream is flagged `eol-software`, with the day
+  each branch ended (nginx 1.18 on 2021-04-20, PHP 7.4 on 2022-11-28, IIS 8.5 with
+  Windows Server 2012 R2 on 2023-10-10, MySQL 8.0 on 2026-04-30, SQL Server 2016 on
+  2026-07-14). RabbitMQ goes by its community support, which ends each branch within a
+  year of its release. Boa, the web server in many cameras and DVRs, has had no release
+  since 2005, so any Boa is flagged. Azure SQL, which says it is 12.0.2000 (2014)
+  whatever it runs, is never flagged. The dates come from
+  [endoflife.date](https://endoflife.date) and are built in, so nothing is looked up. A
+  branch released after this version of RedScan is never flagged. Distributions backport
+  fixes too, so here also a hit means check the package.
 - **SSH** servers list every algorithm they will use before anyone logs in. RedScan
   sends its version line, reads that list and hangs up. It flags SHA-1 key exchange,
   CBC, RC4, 3DES and Blowfish ciphers, MD5 and truncated MACs, DSA and SHA-1 RSA host
@@ -390,15 +391,17 @@ After a scan, RedScan looks more closely at what answered:
   since that is how Kibana should look. Prometheus (9090) is asked for its build,
   `GET /api/v1/status/buildinfo`: one that answers without a login hands anyone its
   metrics and the targets it scrapes, a map of the network behind it, and one that asks
-  for a login settles nothing, since Cockpit, a login page, also takes 9090. One that
-  does as asked is flagged `datastore-no-login` (`high` on a LAN, `critical` on the
-  internet) in place of the guess the port number made. One that asks for a login, or
-  turns outside clients away as Redis's protected mode does, is reported as an exposed
+  for a login settles nothing, since Cockpit, a login page, also takes 9090. ZooKeeper
+  (2181) gets a session with no login that asks `getChildren /` and then closes, and
+  `srvr`, the one four-letter word it allows by default, for its version. One that does
+  as asked is flagged `datastore-no-login` (`high` on a LAN, `critical` on the internet)
+  in place of the guess the port number made. One that asks for a login, or turns
+  outside clients away as Redis's protected mode does, is reported as an exposed
   database, or as `exposed-mqtt` for a broker, whose login crosses 1883 in the clear.
   Any other reply leaves the guess as it was. The verdict is saved under `datastore` in
-  `--json`, and the version Elasticsearch, OpenSearch, Memcached, InfluxDB, Prometheus
-  or a PostgreSQL that let it in gives fills in the report's version column. MongoDB is
-  also asked `buildInfo`, which it answers before any login, for its version.
+  `--json`, and the version Elasticsearch, OpenSearch, Memcached, InfluxDB, Prometheus,
+  ZooKeeper or a PostgreSQL that let it in gives fills in the report's version column.
+  MongoDB is also asked `buildInfo`, which it answers before any login, for its version.
 - **VNC** servers list the ways they let a viewer in before anyone logs in. RedScan
   reads that list from any port that introduces itself as `RFB`, and hangs up without
   picking one, so no password is tried. A server that offers the type None is flagged

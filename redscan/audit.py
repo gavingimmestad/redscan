@@ -617,17 +617,19 @@ EOL_SOFTWARE = Rule(
     "Its release branch no longer gets security fixes upstream.")
 
 # When each release branch stopped getting security fixes upstream: Apache, nginx, PHP,
-# OpenSSL, MySQL, MariaDB, MongoDB, PostgreSQL, Grafana, Node.js and RabbitMQ (community
-# support) from endoflife.date, IIS from the Windows Server release it shipped with (IIS
-# 10 spans 2016 to 2025, so it is never flagged), SQL Server by release, ending with its
-# last service pack, and Boa, the web server in many cameras and DVRs, at its last
-# release (0.94.14rc21). Future dates wait their turn.
-# shortcut: dated 2026-12-02 (the databases, Grafana and Node.js 2026-12-09, RabbitMQ
-# 2026-12-10), and a branch released since is never flagged; refresh it from
+# OpenSSL, MySQL, MariaDB, MongoDB, PostgreSQL, Grafana, Node.js, RabbitMQ (community
+# support) and ZooKeeper from endoflife.date, IIS from the Windows Server release it
+# shipped with (IIS 10 spans 2016 to 2025, so it is never flagged), SQL Server by release,
+# ending with its last service pack, and Boa, the web server in many cameras and DVRs, at
+# its last release (0.94.14rc21). Future dates wait their turn.
+# shortcut: dated 2026-12-02 (the databases, Grafana and Node.js 2026-12-09, RabbitMQ and
+# ZooKeeper 2026-12-10), and a branch released since is never flagged; refresh it from
 # endoflife.date/api/<product>.json once a year.
 _END_OF_LIFE: dict[str, dict[str, str]] = {
     "apache": {"2.2": "2017-07-11", "2.0": "2013-07-10", "1.3": "2010-02-03"},
     "boa": {"0.94": "2005-02-23", "0.93": "2005-02-23", "0.92": "2005-02-23"},
+    "zookeeper": {"3.8": "2027-05-24", "3.7": "2024-01-19", "3.6": "2022-12-30",
+        "3.5": "2022-06-01", "3.4": "2020-06-01"},
     "nginx": {"1.29": "2026-05-13", "1.28": "2026-04-14", "1.27": "2025-06-24",
         "1.26": "2025-04-23", "1.25": "2024-05-29", "1.24": "2024-04-23",
         "1.23": "2023-05-23", "1.22": "2023-04-11", "1.21": "2022-06-21",
@@ -720,8 +722,8 @@ _END_OF_LIFE: dict[str, dict[str, str]] = {
 }
 # A product as a header names it (nginx/1.18.0) or as the VERSION column does (MySQL 8.0.36)
 _ANNOUNCED = re.compile(r"\b(Apache|nginx|PHP|OpenSSL|Microsoft-IIS|Boa|MySQL|MariaDB|MongoDB"
-                        r"|PostgreSQL|SQL Server|Grafana|Node\.js|RabbitMQ)[/ ](\d[\w.-]{0,30})",
-                        re.IGNORECASE)
+                        r"|PostgreSQL|SQL Server|Grafana|Node\.js|RabbitMQ|ZooKeeper)"
+                        r"[/ ](\d[\w.-]{0,30})", re.IGNORECASE)
 
 
 def _today() -> date:
@@ -759,8 +761,8 @@ DATASTORE_NO_LOGIN = Rule(
     "Turn on authentication (requirepass or ACLs in Redis, authorization in MongoDB, SASL "
     "in Memcached, security in Elasticsearch, allow_anonymous false in Mosquitto, "
     "scram-sha-256 in place of trust in PostgreSQL's pg_hba.conf, auth-enabled in InfluxDB, "
-    "basic_auth_users in Prometheus's web config file), then bind the service to a private "
-    "interface.", "T1190", "CWE-306",
+    "basic_auth_users in Prometheus's web config file, enforce.auth.enabled in ZooKeeper), "
+    "then bind the service to a private interface.", "T1190", "CWE-306",
     "Anyone who can reach it can read and change its data.")
 MQTT_EXPOSED = Rule(
     "exposed-mqtt", "MQTT broker exposed", "low", "high",

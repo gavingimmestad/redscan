@@ -1439,8 +1439,8 @@ def inspect_x11(ip: str, result: PortResult, hostname: str | None = None,
 # is kept: a PING, memcached's version, MongoDB's database list (the names are thrown
 # away), Elasticsearch's GET / and an MQTT CONNECT with no user name. PostgreSQL gets a
 # startup message for its usual superuser, and says whether it wants a password,
-# InfluxDB a SHOW DATABASES, Kibana a search of its saved objects and Prometheus a
-# look at its build.
+# InfluxDB a SHOW DATABASES, Kibana a search of its saved objects, Prometheus a look at
+# its build and ZooKeeper a session that lists the children of /.
 
 _MONGO_PORTS = {27017, 27018}
 _ELASTIC_PORTS = {9200}
@@ -1449,8 +1449,9 @@ _POSTGRES_PORTS = {5432}
 _INFLUX_PORTS = {8086}
 _KIBANA_PORTS = {5601}
 _PROMETHEUS_PORTS = {9090}
+_ZOOKEEPER_PORTS = {2181}
 DATASTORE_PORTS = {6379, 11211, *_MONGO_PORTS, *_ELASTIC_PORTS, *_MQTT_PORTS, *_POSTGRES_PORTS,
-                   *_INFLUX_PORTS, *_KIBANA_PORTS, *_PROMETHEUS_PORTS}
+                   *_INFLUX_PORTS, *_KIBANA_PORTS, *_PROMETHEUS_PORTS, *_ZOOKEEPER_PORTS}
 _ASKED = {6379: "PING", 11211: "version"}
 _CONNACK = {0: "accepted", 4: "bad user name or password", 5: "not authorized"}
 
@@ -1579,6 +1580,8 @@ def datastore_login(ip: str, port: int, timeout: float = 3.0) -> dict | None:
         return kibana_login(ip, port, timeout)
     if port in _PROMETHEUS_PORTS:
         return prometheus_login(ip, port, timeout)
+    if port in _ZOOKEEPER_PORTS:
+        return zookeeper_login(ip, port, timeout)
     if port not in _ASKED:
         return None
     raw = _exchange(ip, port, _ASKED[port].encode() + b"\r\n", lambda r: b"\n" in r, timeout)
@@ -1680,6 +1683,46 @@ def kibana_login(ip: str, port: int, timeout: float = 3.0) -> dict | None:
         return {"open": True, "asked": "GET /api/saved_objects/_find",
                 "reply": "its saved objects"}
     return None
+
+
+# ZooKeeper frames each request and reply behind a big-endian length. One write opens a
+# session with no login, asks getChildren("/") on it, and closes it again rather than
+# leave it to expire.
+_ZK_ASK = (struct.pack(">iiqiqi16s?", 45, 0, 0, 10000, 0, 16, b"", False)   # ConnectRequest
+           + struct.pack(">iiii1s?", 14, 1, 8, 1, b"/", False)     # xid 1, op 8: getChildren
+           + struct.pack(">iii", 8, 2, -11))                      # xid 2, op -11: closeSession
+_ZK_REFUSED = {-102: "NoAuth", -115: "AuthFailed", -124: "SessionClosedRequireSaslAuth"}
+
+
+def _zk_frames(reply: bytes) -> list[bytes]:
+    """The whole length-prefixed frames at the start of ``reply``."""
+    frames, at = [], 0
+    while len(reply) >= at + 4:
+        size = int.from_bytes(reply[at:at + 4], "big")
+        if len(reply) < at + 4 + size:
+            break
+        frames.append(reply[at + 4:at + 4 + size])
+        at += 4 + size
+    return frames
+
+
+def zookeeper_login(ip: str, port: int, timeout: float = 3.0) -> dict | None:
+    """Whether ZooKeeper lists the children of / for a session that brought no login, and
+    the version it gives ``srvr``, the one four-letter word it allows by default."""
+    frames = _zk_frames(_exchange(ip, port, _ZK_ASK, lambda r: len(_zk_frames(r)) >= 2,
+                                  timeout))
+    if len(frames) < 2 or len(frames[0]) < 36 or len(frames[1]) < 16:
+        return None
+    xid, _, err = struct.unpack_from(">iqi", frames[1])
+    if xid != 1 or (err and err not in _ZK_REFUSED):
+        return None
+    facts = {"open": not err, "asked": "getChildren /",
+             "reply": _ZK_REFUSED.get(err, "its root's children")}
+    version = re.match(rb"Zookeeper version: (\d+\.\d+\.\d+)",
+                       _exchange(ip, port, b"srvr", lambda r: b"\n" in r, timeout))
+    if version:
+        facts["version"] = f"ZooKeeper {version[1].decode()}"
+    return facts
 
 
 def inspect_datastore(ip: str, result: PortResult, hostname: str | None = None,
