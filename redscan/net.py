@@ -567,12 +567,14 @@ class Pacer:
 
     def __init__(self, rate: float) -> None:
         self.gap = 1 / rate
-        self.next = time.monotonic()
+        # perf_counter, not monotonic: on Windows monotonic ticks every 15.6 ms, which
+        # is three slots at --rate 200, so starts bunched up between ticks.
+        self.next = time.perf_counter()
         self.lock = threading.Lock()
 
     def wait(self) -> None:
         with self.lock:
-            now = time.monotonic()
+            now = time.perf_counter()
             slot = max(self.next, now)
             self.next = slot + self.gap
         time.sleep(slot - now)

@@ -380,12 +380,13 @@ def test_pacer_spaces_starts_across_threads():
     def go():
         pacer.wait()
         with lock:
-            starts.append(time.monotonic())
+            starts.append(time.perf_counter())
 
     threads = [threading.Thread(target=go) for _ in range(10)]
     # Measured from before the first thread, not from the first append: a thread can be
     # scheduled late after its slot, which shrank the spread and made this flaky.
-    began = time.monotonic()
+    # perf_counter: Windows' monotonic clock only moves every 15.6 ms.
+    began = time.perf_counter()
     for thread in threads:
         thread.start()
     for thread in threads:
@@ -395,10 +396,10 @@ def test_pacer_spaces_starts_across_threads():
 
 def test_a_rate_limited_scan_still_finds_everything_and_takes_its_time():
     ports = [free_port() for _ in range(8)]
-    started = time.monotonic()
+    started = time.perf_counter()
     results = list(net.scan_ports("127.0.0.1", ports, timeout=0.3, grab=False, rate=40))
     assert sorted(r.port for r in results) == sorted(ports)
-    assert time.monotonic() - started >= 7 / 40 * 0.9
+    assert time.perf_counter() - started >= 7 / 40 * 0.9
 
 
 def test_a_rate_limit_trims_the_worker_pool(monkeypatch):
