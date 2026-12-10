@@ -37,8 +37,9 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   on 4180 shows up as `http` and gets audited. Reads product versions from banners and
   `Server` headers (`OpenSSH 9.6p1`, `nginx 1.24.0`), and the title of every web page
   it finds.
-- Probes seven UDP services with `-U`: DNS, NTP, NetBIOS, SNMP, SSDP, mDNS and memcached.
-- Audits every open port against 59 rules. It checks TLS certificates, protocol versions
+- Probes eight UDP services with `-U`: DNS, NTP, NetBIOS, SNMP, IPMI, SSDP, mDNS and
+  memcached.
+- Audits every open port against 61 rules. It checks TLS certificates, protocol versions
   and ciphers, STARTTLS on mail and FTP, HTTP security headers and cookies, the key
   exchanges, ciphers, MACs and host keys SSH servers offer, whether Redis, Memcached,
   MongoDB, Elasticsearch and MQTT brokers want a login, whether VNC wants a password,
@@ -143,7 +144,7 @@ replies, so there is no OS guess for them.
 ### UDP
 
 UDP has no handshake, so a UDP port only shows as open when the service replies. `-U`
-asks seven services a question each of them answers, once and then once more if the
+asks eight services a question each of them answers, once and then once more if the
 first goes unanswered:
 
 | Port | Service | Question |
@@ -152,6 +153,7 @@ first goes unanswered:
 | 123 | NTP | a client time request |
 | 137 | NetBIOS | a node status query, which returns the machine's names |
 | 161 | SNMP | a v2c read of `sysDescr` with the community string `public` |
+| 623 | IPMI | Get Channel Authentication Capabilities, which a client asks a BMC before it logs in |
 | 1900 | SSDP | an `ssdp:all` search |
 | 5353 | mDNS | a unicast query for the services on offer |
 | 11211 | memcached | `version` |
@@ -159,11 +161,13 @@ first goes unanswered:
 An ICMP port-unreachable means `closed`, and silence means `open|filtered`, because a
 firewall dropping the packet and nothing listening look the same from outside. The
 report lists the UDP services that answered after the TCP ports, with a tally of the
-rest. Six audit rules cover them: a DNS server that resolves for anyone, SNMP that
-answers to `public`, and SSDP, memcached, NetBIOS and mDNS that answer at all. Facing
-the internet, each of these is a DDoS reflector, an information leak or both. On a LAN
-most of them are normal and rate `info`. SNMP with `public` and memcached over UDP
-still rate `medium` there.
+rest. Eight audit rules cover them: a DNS server that resolves for anyone, SNMP that
+answers to `public`, SSDP, memcached, NetBIOS and mDNS that answer at all, and a BMC
+that answers IPMI (`exposed-ipmi`) or lets anyone log in with no name or password
+(`ipmi-anonymous`). Facing the internet, each of these is a DDoS reflector, an
+information leak or worse. On a LAN most of them are normal and rate `info`. SNMP with
+`public`, memcached over UDP and IPMI still rate `medium` there, and anonymous IPMI
+`high`.
 
 UDP results are saved under `udp` in `--json` and as rows with `proto` set to `udp` in
 CSV. Baselines and diffs compare TCP ports only, though `--diff` still reports UDP
@@ -240,7 +244,7 @@ files are treated as untrusted input.
 |---|---|
 | `-p, --ports` | `22,80,443`, `1-1024`, a group (`top`, `full`, `web`, `mail`, `db`, `remote`, `files`), or a mix. Default `top` |
 | `-x, --exclude` | Ports to leave out, same syntax |
-| `-U, --udp` | Probe the seven UDP services as well |
+| `-U, --udp` | Probe the eight UDP services as well |
 | `-iL FILE` | Read more targets from a file, `-` for standard input |
 | `-6, --ipv6` | Scan names over IPv6. Without it a name with both kinds of address is scanned over IPv4 |
 | `--all-hosts` | With a subnet, scan every address instead of only the ones that answer ping |

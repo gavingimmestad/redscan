@@ -767,8 +767,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-x", "--exclude", metavar="PORTS",
                         help="ports to leave out, same syntax as --ports")
     parser.add_argument("-U", "--udp", action="store_true",
-                        help="also probe UDP services: DNS, NTP, NetBIOS, SNMP, SSDP, mDNS "
-                             "and memcached")
+                        help="also probe UDP services: DNS, NTP, NetBIOS, SNMP, SSDP, IPMI, "
+                             "mDNS and memcached")
     parser.add_argument("-P", "--ping", action="store_true",
                         help="ping the target before scanning")
     parser.add_argument("--ping-only", action="store_true",

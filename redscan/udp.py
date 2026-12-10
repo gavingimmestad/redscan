@@ -7,7 +7,8 @@ the packet look the same from here.
 
 Every question is a harmless read: a DNS lookup of example.com, an NTP time request,
 an SNMP read of the system description, a NetBIOS name query, an SSDP search, an mDNS
-service listing and a memcached ``version``.
+service listing, a memcached ``version`` and the capabilities question an IPMI client
+asks a BMC before it logs in.
 """
 
 from __future__ import annotations
@@ -162,6 +163,36 @@ def memcached_reply(data: bytes, txid: int) -> dict | None:
     return {"banner": f"VERSION {version}", "version": f"memcached {version}"}
 
 
+# --- IPMI (623) --------------------------------------------------------------------
+
+# Get Channel Authentication Capabilities, outside any session: what every IPMI client
+# asks a BMC first. The RMCP header, an IPMI 1.5 session header with no auth, then the
+# message to the BMC (0x20) about the current channel (0x8E: 0x0E, plus 0x80 for the
+# IPMI 2.0 answer) at administrator level, with both checksums.
+_IPMI_ASK = bytes.fromhex("0600ff07" "00000000000000000009" "2018c88100388e04b5")
+
+
+def ipmi_query(txid: int) -> bytes:
+    return _IPMI_ASK
+
+
+def ipmi_reply(data: bytes, txid: int) -> dict | None:
+    if len(data) < 14 or data[:4] != b"\x06\x00\xff\x07":
+        return None
+    start = 14 + (16 if data[4] else 0)      # an auth code sits after the session id, if any
+    # rqAddr, netFn, checksum, rsAddr, rqSeq, command, completion code, channel, then
+    # the auth types, the login status and the extended capabilities
+    message = data[start:]
+    if len(message) < 11 or message[5] != 0x38 or message[6] != 0:
+        return None
+    auth, login, extended = message[8], message[9], message[10]
+    ipmi2 = bool(auth & 0x80 and extended & 0x02)
+    anonymous = bool(login & 0x01)           # no user name and no password
+    return {"banner": f"IPMI {'2.0' if ipmi2 else '1.5'}"
+                      + (", anonymous login enabled" if anonymous else ""),
+            "ipmi2": ipmi2, "anonymous": anonymous}
+
+
 Probe = tuple[str, Callable[[int], bytes], Callable[[bytes, int], dict | None]]
 UDP_PROBES: dict[int, Probe] = {
     53: ("domain", dns_query, dns_reply),
@@ -169,6 +200,7 @@ UDP_PROBES: dict[int, Probe] = {
     137: ("netbios-ns", netbios_query, netbios_reply),
     161: ("snmp", snmp_query, snmp_reply),
     1900: ("ssdp", ssdp_query, ssdp_reply),
+    623: ("ipmi", ipmi_query, ipmi_reply),
     5353: ("mdns", mdns_query, mdns_reply),
     11211: ("memcached", memcached_query, memcached_reply),
 }

@@ -635,18 +635,32 @@ MDNS_EXPOSED = Rule(
     "Block 5353/udp at the edge; mDNS is meant for the local link only.", "T1590", "CWE-200",
     "It lists the services the machine offers, and can be used as a DDoS reflector.")
 
+IPMI_EXPOSED = Rule(
+    "exposed-ipmi", "IPMI answers on 623/udp", "medium", "critical",
+    "Keep the BMC on an isolated management network or behind a VPN; IPMI cannot be made "
+    "safe on a shared one.", "T1110.002", "CWE-522",
+    "The BMC behind it runs the server below its operating system, and IPMI 2.0 hands a "
+    "password hash to anyone who names a valid user, to crack offline (CVE-2013-4786).")
+IPMI_ANONYMOUS = Rule(
+    "ipmi-anonymous", "IPMI allows anonymous logins", "high", "critical",
+    "Turn off the anonymous (null) user on the BMC and give every account a strong password.",
+    "T1078.001", "CWE-306",
+    "Anyone who reaches the BMC can log in to it with no user name and no password.")
+
 _UDP_RULES = {161: SNMP_PUBLIC, 1900: SSDP_EXPOSED, 11211: MEMCACHED_UDP,
-              137: NETBIOS_EXPOSED, 5353: MDNS_EXPOSED}
+              137: NETBIOS_EXPOSED, 5353: MDNS_EXPOSED, 623: IPMI_EXPOSED}
 
 
 def _udp_findings(result: PortResult, public: bool) -> Iterator[Finding]:
     facts = result.probe or {}
     if result.port == 53 and facts.get("recursion"):
         yield UDP_RESOLVER.at(53, public, proto="udp")
+    if result.port == 623 and facts.get("anonymous"):
+        yield IPMI_ANONYMOUS.at(623, public, proto="udp")
     rule = _UDP_RULES.get(result.port)
     if rule:
         detail = rule.why
-        if result.banner and result.port in (137, 161):
+        if result.banner and result.port in (137, 161, 623):
             detail = f"{rule.why} It answered: {result.banner}."
         yield rule.at(result.port, public, detail, proto="udp")
 
