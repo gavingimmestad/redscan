@@ -183,8 +183,9 @@ on its own, with no `-p`, only lists its live hosts.
 
 With several hosts, `--json` writes `{"redscan": ..., "hosts": [...]}` with one entry per
 host in the single-host format, CSV gets a row per open port with a `host` column (it
-always has one), JUnit gets a test suite per host, SARIF one run with every result, and
-the HTML and Markdown reports a section per host. `--baseline` and `--diff` match hosts
+always has one), JUnit gets a test suite per host, SARIF one run with every result (a
+rule rated differently on two hosts takes the worse rating, and each result keeps its own
+level), and the HTML and Markdown reports a section per host. `--baseline` and `--diff` match hosts
 up by address. A host the baseline has never seen counts every open port as new.
 
 ### Ping

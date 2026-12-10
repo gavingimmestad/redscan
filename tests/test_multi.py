@@ -318,6 +318,17 @@ def test_sarif_of_several_hosts_is_one_run_with_every_result():
             for r in run_["results"]] == ["10.0.0.1/tcp/23", "10.0.0.2/tcp/23"]
 
 
+@pytest.mark.parametrize("first,second", [("low", "high"), ("high", "low")])
+def test_sarif_rates_a_rule_by_the_worst_host_it_turned_up_on(first, second):
+    log = exports.sarif_logs([exports.HostScan(A, view_of(A, 23), [finding(23, first)]),
+                              exports.HostScan(B, view_of(B, 23), [finding(23, second)])])
+    run_ = log["runs"][0]
+    assert [r["properties"]["security-severity"] for r in run_["tool"]["driver"]["rules"]] == \
+        ["8.0"]
+    assert [r["level"] for r in run_["results"]] == [exports.SARIF_LEVEL[first],
+                                                     exports.SARIF_LEVEL[second]]
+
+
 def test_markdown_of_several_hosts_has_a_summary_and_a_section_each():
     text = exports.markdown_page(two_hosts(), audited=True)
     assert text.startswith("# RedScan report: 2 hosts\n")

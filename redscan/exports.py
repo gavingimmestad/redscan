@@ -58,7 +58,24 @@ SARIF_SCORE = {"critical": "9.5", "high": "8.0", "medium": "5.5", "low": "3.0", 
 
 def sarif_log(target: Target, findings: list[Finding]) -> dict:
     """Findings as a SARIF 2.1.0 log, the format code-scanning dashboards ingest."""
-    rules = {finding.id: finding for finding in findings}   # one severity per rule per target
+    return _sarif([(target, findings)])
+
+
+def sarif_logs(scans: list[HostScan]) -> dict:
+    """Several hosts' findings as one SARIF run."""
+    return _sarif([(scan.target, scan.findings) for scan in scans])
+
+
+def _sarif(hosts: list[tuple[Target, list[Finding]]]) -> dict:
+    # SARIF gives a rule one severity, and code scanning sorts alerts by it, so a rule
+    # that is low on a LAN host and high on a public one must read high. Each result
+    # keeps its own level.
+    rules: dict[str, Finding] = {}
+    for _, findings in hosts:
+        for finding in findings:
+            held = rules.get(finding.id)
+            if held is None or SEVERITIES.index(finding.severity) > SEVERITIES.index(held.severity):
+                rules[finding.id] = finding
     return {
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "version": "2.1.0",
@@ -100,7 +117,7 @@ def sarif_log(target: Target, findings: list[Finding]) -> dict:
                 }],
                 "partialFingerprints": {
                     "redscan/v1": f"{finding.id}/{target.ip}/{finding.port}"},
-            } for finding in findings],
+            } for target, findings in hosts for finding in findings],
         }],
     }
 
@@ -170,18 +187,6 @@ def junit_reports(scans: list[HostScan], fail_on: str | None = None) -> str:
     for count in ("tests", "failures", "errors"):
         root.set(count, str(sum(int(suite.get(count)) for suite in root)))
     return _xml(root)
-
-
-def sarif_logs(scans: list[HostScan]) -> dict:
-    """Several hosts' findings as one SARIF run."""
-    logs = [sarif_log(scan.target, scan.findings) for scan in scans]
-    log, runs = logs[0], [entry["runs"][0] for entry in logs]
-    # shortcut: a rule keeps the severity of the first host it turned up on, so a rule
-    # rated low on a LAN host and high on a public one shows as low; split runs if needed.
-    rules = {rule["id"]: rule for run in runs for rule in run["tool"]["driver"]["rules"]}
-    log["runs"][0]["tool"]["driver"]["rules"] = list(rules.values())
-    log["runs"][0]["results"] = [result for run in runs for result in run["results"]]
-    return log
 
 
 def scan_payload(scan: HostScan, audited: bool) -> dict:
