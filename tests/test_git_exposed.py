@@ -34,7 +34,8 @@ def site(request, pages: dict, fallback: tuple | None = None, tls: bool = False,
                     hosts.append(re.search(rb"\r\nHost: ([^\r]*)", asked)[1].decode())
                 status, body, extra = pages.get(line[1].decode(), fallback) or \
                     (404, b"not found", b"")
-                self.request.sendall(b"HTTP/1.1 %d X\r\nContent-Type: text/html\r\n" % status
+                first = b"HTTP/1.1 %d X" % status if isinstance(status, int) else status
+                self.request.sendall(first + b"\r\nContent-Type: text/html\r\n"
                                      + (extra or b"Content-Length: %d\r\n" % len(body))
                                      + b"\r\n" + body)
 
@@ -84,11 +85,19 @@ def test_other_shapes_of_head_count_too(request, head, body, extra):
     assert inspected(port).http["git_head"] == head
 
 
+def test_a_status_line_with_no_reason_phrase_still_counts(request):
+    port = site(request, {"/": (200, HOME, b""),
+                          "/.git/HEAD": (b"HTTP/1.1 200", b"ref: refs/heads/dev\n", b"")})
+    assert inspected(port).http["git_head"] == "ref: refs/heads/dev"
+
+
 @pytest.mark.parametrize("pages, fallback", [
     ({"/": (200, HOME, b"")}, None),                                   # 404
     ({"/": (200, HOME, b"")}, (200, HOME, b"")),                       # every path is home
     ({"/": (200, HOME, b""), "/.git/HEAD": (403, b"ref: refs/heads/main\n", b"")}, None),
     ({"/": (200, HOME, b""), "/.git/HEAD": (200, b"<p>ref: refs/heads/main</p>", b"")}, None),
+    ({"/": (200, HOME, b"")},                     # a page that shows a commit id on a line
+     (200, b"<pre>build\n0123456789abcdef0123456789abcdef01234567\n</pre>", b"")),
 ])
 def test_anything_that_is_not_a_head_is_not_a_repository(request, pages, fallback):
     result = inspected(site(request, pages, fallback))

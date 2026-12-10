@@ -58,6 +58,7 @@ def test_the_request_offers_tls_and_nothing_else():
     (confirm(3, 4), None),        # INCONSISTENT_FLAGS says nothing about NLA
     (b"SSH-2.0-OpenSSH_9.6\r\n", None),
     (confirm(2, 1)[:9], None),
+    (confirm(3, 5)[:15], None),   # cut off before the answer: not the same as no answer
 ])
 def test_what_the_server_answers(request, reply, required):
     heard = []

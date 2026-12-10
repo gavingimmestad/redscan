@@ -943,7 +943,9 @@ def inspect_port(ip: str, result: PortResult, hostname: str | None = None,
             result.http["git_head"] = head
 
 
-_GIT_HEAD = re.compile(rb"(?m)^(ref: refs/[\w./-]{1,100}|[0-9a-f]{40}|[0-9a-f]{64})[ \t\r]*$")
+# The whole of a HEAD file, after a chunk size when the reply is chunked.
+_GIT_HEAD = re.compile(rb"(?:[0-9a-fA-F]{1,8}\r\n)?"
+                       rb"(ref: refs/[\w./-]{1,100}|[0-9a-f]{40}|[0-9a-f]{64})[ \t\r]*(?:\n|\Z)")
 
 
 def git_head(ip: str, port: int, hostname: str | None, over_tls: bool,
@@ -954,9 +956,9 @@ def git_head(ip: str, port: int, hostname: str | None, over_tls: bool,
     of sites answer 200 with their home page whatever the path.
     """
     reply = _http_get(ip, port, "/.git/HEAD", timeout, hostname, over_tls)
-    if not re.match(rb"HTTP/\d\.\d 200 ", reply):
+    if not re.match(rb"HTTP/\d\.\d 200\b", reply):
         return None
-    head = _GIT_HEAD.search(reply.partition(b"\r\n\r\n")[2][:300])
+    head = _GIT_HEAD.match(reply.partition(b"\r\n\r\n")[2])
     return head[1].decode() if head else None
 
 
@@ -1522,9 +1524,10 @@ def rdp_nla(ip: str, port: int, timeout: float = 3.0) -> bool | None:
     """
     reply = _exchange(ip, port, _RDP_ASK,
                       lambda r: len(r) >= 4 and len(r) >= int.from_bytes(r[2:4], "big"), timeout)
-    if len(reply) < 11 or reply[0] != 3 or reply[5] != 0xD0:      # TPKT, Connection Confirm
+    size = int.from_bytes(reply[2:4], "big")                       # the TPKT's own length
+    if len(reply) < max(size, 11) or reply[0] != 3 or reply[5] != 0xD0:   # Connection Confirm
         return None
-    if len(reply) < 19:
+    if size < 19:
         return False                         # no negotiation: the old RDP security only
     kind, value = reply[11], int.from_bytes(reply[15:19], "little")
     if kind == 0x02:                         # RDP_NEG_RSP: it took TLS
