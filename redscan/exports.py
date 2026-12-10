@@ -17,7 +17,7 @@ from rich.text import Text
 
 from . import __version__
 from .audit import SEVERITIES, Finding
-from .net import Host, PingStats, Pong, Target, address_order, clean, endpoint
+from .net import Host, PingStats, Pong, Target, address_order, clean, endpoint, port_spec
 from .theme import THEME
 from .ui import (
     ScanView,
@@ -191,6 +191,7 @@ def scan_payload(scan: HostScan, audited: bool) -> dict:
         "target": asdict(scan.target),
         "scanned": view.done,
         "queued": view.total,
+        **({"ports_queued": port_spec(view.ports)} if view.ports else {}),
         "elapsed_seconds": round(view.elapsed, 3),
         "counts": {
             "open": len(view.open_ports),

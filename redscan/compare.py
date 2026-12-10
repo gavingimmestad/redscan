@@ -10,8 +10,12 @@ from rich.console import Console
 from rich.text import Text
 
 from .audit import SEVERITIES, Finding
-from .net import PortResult, Target, address_order, clean
+from .net import PortResult, Target, address_order, clean, parse_ports
 from .ui import ScanView, changes_panel, findings_table, notice
+
+# A host from an earlier export: its address, the ports open then, and the ports that
+# scan tried (None for an export from before 2.3.0, which only kept a count).
+Baseline = tuple[str | None, set[int], set[int] | None]
 
 
 def _remote(value: object, limit: int = 1000) -> str:
@@ -41,8 +45,10 @@ def _export_entry(data: dict) -> dict:
     ip = data.get("target", {}).get("ip")
     ip = str(ipaddress.ip_address(ip)) if isinstance(ip, str) else None
     scanned, queued = data.get("scanned"), data.get("queued")
+    covered = data.get("ports_queued")      # missing from exports before 2.3.0
+    covered = set(parse_ports(covered)) if isinstance(covered, str) and covered.strip() else None
     return {"ip": ip, "ports": ports, "findings": findings,
-            "complete": scanned == queued, "queued": queued}
+            "complete": scanned == queued, "queued": queued, "covered": covered}
 
 
 def load_exports(console: Console, path: str, what: str = "") -> list[dict] | None:
@@ -65,32 +71,33 @@ def load_exports(console: Console, path: str, what: str = "") -> list[dict] | No
     return None
 
 
-def load_baseline(console: Console, path: str) -> list[tuple[str | None, set[int]]] | None:
-    """Each host's address and open ports from an earlier ``--json`` export.
+def load_baseline(console: Console, path: str) -> list[Baseline] | None:
+    """Each host's address, open ports and scanned ports from an earlier ``--json`` export.
 
     Read before the scan, so a typo in the path costs a second, not a full sweep.
     Returns None, having said why, when the file is not a RedScan export.
     """
     exports = load_exports(console, path, "baseline ")
-    return None if exports is None else [(entry["ip"], set(entry["ports"])) for entry in exports]
+    return None if exports is None else [(entry["ip"], set(entry["ports"]), entry["covered"])
+                                         for entry in exports]
 
 
-def baseline_for(console: Console, target: Target, baselines: list[tuple[str | None, set[int]]],
-                 alone: bool) -> tuple[str | None, set[int]]:
+def baseline_for(console: Console, target: Target, baselines: list[Baseline],
+                 alone: bool) -> Baseline:
     """The baseline entry to hold ``target`` up against.
 
     Matched by address. One host then and one host now are compared whatever their
     addresses (do_compare says so when they differ). A host the baseline never saw
     starts from nothing, so every port open on it counts as new.
     """
-    for ip, ports in baselines:
-        if ip == target.ip:
-            return ip, ports
+    for entry in baselines:
+        if entry[0] == target.ip:
+            return entry
     if alone and len(baselines) == 1:
         return baselines[0]
     notice(console, f"{target.ip} is not in the baseline, so every open port on it counts as new",
            "rs.warn")
-    return target.ip, set()
+    return target.ip, set(), None
 
 
 def do_diff(console: Console, old_path: str, new_path: str) -> dict | None:
@@ -109,7 +116,7 @@ def do_diff(console: Console, old_path: str, new_path: str) -> dict | None:
     else:
         before = {entry["ip"]: entry for entry in old}
         after = {entry["ip"]: entry for entry in new}
-        nothing = {"ports": {}, "findings": [], "complete": True, "queued": None}
+        nothing = {"ports": {}, "findings": [], "complete": True, "queued": None, "covered": None}
         pairs = [(before.get(ip, nothing | {"ip": ip}), after.get(ip, nothing | {"ip": ip}))
                  for ip in sorted(set(before) | set(after), key=address_order)]
     total: dict = {"opened": [], "closed": [], "new_findings": [], "resolved_findings": []}
@@ -129,26 +136,38 @@ def _diff_host(console: Console, old: dict, new: dict, alone: bool) -> dict:
     """What moved on one host between two exports."""
     if alone and old["ip"] != new["ip"]:
         notice(console, f"these are two different hosts: {old['ip']} and {new['ip']}", "rs.warn")
+    # Exports from 2.3.0 on say which ports they tried; older ones only how many.
+    both = old["covered"] is not None and new["covered"] is not None
     if not (old["complete"] and new["complete"]):
         notice(console, "one of the scans was cut short, so a missing port may never have "
                         "been tried", "rs.warn")
-    elif None not in (old["queued"], new["queued"]) and old["queued"] != new["queued"]:
-        # shortcut: exports record how many ports were scanned, not which; compare
-        # like with like until the export says which ports it covered.
+    elif not both and None not in (old["queued"], new["queued"]) \
+            and old["queued"] != new["queued"]:
         notice(console, f"the scans tried {old['queued']:,} and {new['queued']:,} ports, so a "
                         "port missing from one may not have been scanned", "rs.warn")
-    opened = sorted(set(new["ports"]) - set(old["ports"]))
-    closed = sorted(set(old["ports"]) - set(new["ports"]))
+    opened = set(new["ports"]) - set(old["ports"])
+    closed = set(old["ports"]) - set(new["ports"])
+    # A port only one scan tried neither opened nor closed, as far as anyone knows.
+    unseen = (opened - old["covered"]) | (closed - new["covered"]) if both else set()
+    opened, closed = sorted(opened - unseen), sorted(closed - unseen)
     console.print(changes_panel([new["ports"][port] for port in opened], closed,
                                 "Changes between the scans"))
+    if unseen:
+        notice(console, "left out, as only one of the scans tried them: "
+                        + ", ".join(map(str, sorted(unseen))), "rs.warn")
 
-    def key(finding: Finding) -> tuple[str, int]:
-        return finding.id, finding.port
+    def key(finding: Finding) -> tuple[str, int, str]:
+        return finding.id, finding.port, finding.proto
+
+    def tried(port: int, proto: str) -> bool:
+        return not both or proto != "tcp" or (port in old["covered"] and port in new["covered"])
 
     before = {key(finding) for finding in old["findings"]}
     after = {key(finding) for finding in new["findings"]}
-    appeared = [finding for finding in new["findings"] if key(finding) not in before]
-    resolved = sorted(before - after, key=lambda pair: (pair[1], pair[0]))
+    appeared = [finding for finding in new["findings"]
+                if key(finding) not in before and tried(finding.port, finding.proto)]
+    resolved = sorted(((rule, port) for rule, port, proto in before - after
+                       if tried(port, proto)), key=lambda pair: (pair[1], pair[0]))
     if appeared:
         console.print()
         console.print(Text(f"New findings: {len(appeared):,}", style="rs.head"))
@@ -163,17 +182,22 @@ def _diff_host(console: Console, old: dict, new: dict, alone: bool) -> dict:
 
 
 def do_compare(console: Console, target: Target, view: ScanView, ports: list[int],
-               baseline: tuple[str | None, set[int]]) -> dict | None:
+               baseline: Baseline) -> dict | None:
     """Show what changed since the baseline. Only ports scanned both times count."""
     if view.done < view.total:
         notice(console, "the scan was cut short, so there is nothing to compare", "rs.warn")
         return None
-    ip, before = baseline
+    ip, before, covered = baseline
     if ip and ip != target.ip:
         notice(console, f"the baseline was recorded against {ip}, not {target.ip}", "rs.warn")
     now = {result.port: result for result in view.open_ports}
-    changes = {"opened": sorted(set(now) - before),
+    opened = set(now) - before
+    unseen = opened - covered if covered is not None else set()
+    changes = {"opened": sorted(opened - unseen),
                "closed": sorted((before & set(ports)) - set(now))}
     console.print()
     console.print(changes_panel([now[port] for port in changes["opened"]], changes["closed"]))
+    if unseen:
+        notice(console, "open now, but the baseline never tried them: "
+                        + ", ".join(map(str, sorted(unseen))), "rs.warn")
     return changes

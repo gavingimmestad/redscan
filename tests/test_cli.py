@@ -407,7 +407,7 @@ def write_baseline(tmp_path, *ports: int, ip: str = "10.0.0.5"):
 
 def test_a_baseline_round_trips_through_the_json_export(tmp_path):
     assert compare.load_baseline(make_console(), write_baseline(tmp_path, 22, 80)) == [
-        ("10.0.0.5", {22, 80})]
+        ("10.0.0.5", {22, 80}, None)]
 
 
 @pytest.mark.parametrize("content", ["not json", "[]", '{"open_ports": [{"port": 0}]}',
@@ -431,7 +431,7 @@ def test_compare_only_counts_ports_scanned_both_times():
     console = make_console(160)
     # 8080 was open before but is outside this scan's port list, so it is not "closed".
     changes = compare.do_compare(console, TARGET, scanned(22, 443), [22, 80, 443],
-                             ("10.0.0.5", {22, 80, 8080}))
+                             ("10.0.0.5", {22, 80, 8080}, None))
     assert changes == {"opened": [443], "closed": [80]}
     out = console.export_text()
     assert "1 opened, 1 closed" in out
@@ -439,21 +439,21 @@ def test_compare_only_counts_ports_scanned_both_times():
 
 def test_compare_with_no_changes_says_so():
     console = make_console(160)
-    assert compare.do_compare(console, TARGET, scanned(22), [22], (None, {22})) == {
+    assert compare.do_compare(console, TARGET, scanned(22), [22], (None, {22}, None)) == {
         "opened": [], "closed": []}
     assert ": none" in console.export_text()
 
 
 def test_compare_warns_when_the_baseline_was_another_host():
     console = make_console(200)
-    compare.do_compare(console, TARGET, scanned(22), [22], ("10.0.0.9", {22}))
+    compare.do_compare(console, TARGET, scanned(22), [22], ("10.0.0.9", {22}, None))
     assert "recorded against 10.0.0.9" in console.export_text()
 
 
 def test_an_interrupted_scan_is_not_compared():
     view = scanned(22)
     view.total += 5
-    assert compare.do_compare(make_console(200), TARGET, view, [22], (None, {80})) is None
+    assert compare.do_compare(make_console(200), TARGET, view, [22], (None, {80}, None)) is None
 
 
 def test_main_compares_and_records_the_changes(monkeypatch, tmp_path):
@@ -825,6 +825,51 @@ def test_diff_warns_about_other_hosts_and_other_port_lists(tmp_path):
     compare.do_diff(console, old, new)
     out = console.export_text()
     assert "two different hosts" in out and "tried 10 and 20 ports" in out
+
+
+def export_of(tmp_path, name: str, queued: list[int], *open_ports: int, findings=()):
+    """An export from 2.3.0 on, which says which ports it tried."""
+    view = scanned(*open_ports, total=len(queued))
+    view.ports = queued
+    path = tmp_path / name
+    exports.export_results(make_console(200), TARGET, view, str(path), None,
+                           findings=list(findings))
+    return str(path)
+
+
+def test_an_export_says_which_ports_it_tried(tmp_path):
+    path = export_of(tmp_path, "a.json", [80, 22, 23, 24], 22)
+    assert json.loads((tmp_path / "a.json").read_text(encoding="utf-8"))["ports_queued"] == \
+        "22-24,80"
+    assert compare.load_baseline(make_console(), path) == [("10.0.0.5", {22}, {22, 23, 24, 80})]
+
+
+def test_diff_leaves_out_ports_only_one_scan_tried(tmp_path):
+    old = export_of(tmp_path, "old.json", list(range(1, 101)), 22, 80)
+    new = export_of(tmp_path, "new.json", list(range(50, 1001)), 80, 443,
+                    findings=[issue("exposed-database", "low", 443)])
+    console = make_console(220)
+    diff = compare.do_diff(console, old, new)
+    # 22 was open before, but the new scan never tried it; 443 is the other way round.
+    assert (diff["opened"], diff["closed"], diff["new_findings"]) == ([], [], [])
+    out = console.export_text()
+    assert "only one of the scans tried them: 22, 443" in out
+    assert "ports, so a port missing" not in out      # the count warning is for old exports
+
+
+def test_diff_still_reports_what_moved_where_the_scans_overlap(tmp_path):
+    old = export_of(tmp_path, "old.json", list(range(1, 101)), 22)
+    new = export_of(tmp_path, "new.json", list(range(1, 1001)), 22, 80, 443)
+    diff = compare.do_diff(make_console(220), old, new)
+    assert (diff["opened"], diff["closed"]) == ([80], [])
+
+
+def test_compare_leaves_out_ports_the_baseline_never_tried():
+    console = make_console(200)
+    changes = compare.do_compare(console, TARGET, scanned(22, 443), [22, 80, 443],
+                                 ("10.0.0.5", {22}, {22, 80}))
+    assert changes == {"opened": [], "closed": []}
+    assert "the baseline never tried them: 443" in console.export_text()
 
 
 def test_diff_treats_the_files_as_untrusted(tmp_path):

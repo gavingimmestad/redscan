@@ -19,7 +19,7 @@ from rich.text import Text
 
 from . import __version__
 from .audit import RULES, SEVERITIES, Finding, analyze
-from .compare import baseline_for, do_compare, do_diff, load_baseline
+from .compare import Baseline, baseline_for, do_compare, do_diff, load_baseline
 from .net import (
     PORT_GROUPS,
     SWEEP_WORKERS,
@@ -169,7 +169,7 @@ def do_scan(console: Console, target: Target, ports: list[int], workers: int,
     can show web servers' versions and page titles and the audit has something to
     judge. A scan cut short is reported as it stands.
     """
-    view = ScanView(target=target, total=len(ports), grab=grab)
+    view = ScanView(target=target, total=len(ports), grab=grab, ports=ports)
     progress = make_progress()
     task = progress.add_task(f"scanning {target.ip}", total=len(ports))
     last_draw = 0.0
@@ -246,7 +246,7 @@ def scan_views(console: Console, targets: list[Target], ports: list[int],
     Close the iterator when done with it, to take the progress line down.
     """
     lanes = min(HOST_LANES, len(targets))
-    views = [ScanView(target=target, total=len(ports), grab=not args.no_banner)
+    views = [ScanView(target=target, total=len(ports), grab=not args.no_banner, ports=ports)
              for target in targets]
     stop = threading.Event()
     warm_tls()
@@ -446,7 +446,7 @@ def gather_targets(console: Console, specs: list[str],
 
 def scan_hosts(console: Console, targets: list[Target], ports: list[int],
                args: argparse.Namespace,
-               baselines: list[tuple[str | None, set[int]]] | None = None) -> list[HostScan]:
+               baselines: list[Baseline] | None = None) -> list[HostScan]:
     """Ping (if asked), scan, audit and compare each host, reporting them in order.
 
     Several hosts are scanned at once unless each is pinged first, whose replies print
@@ -517,7 +517,7 @@ def report_pass(console: Console, number: int, scans: list[HostScan]) -> None:
 
 def do_watch(console: Console, targets: list[Target], ports: list[int],
              args: argparse.Namespace,
-             baselines: list[tuple[str | None, set[int]]] | None = None) -> int:
+             baselines: list[Baseline] | None = None) -> int:
     """Scan the same hosts every ``args.watch`` seconds and say what moved between passes.
 
     The first pass prints the full report (compared with ``baselines`` if given); later
@@ -554,8 +554,8 @@ def do_watch(console: Console, targets: list[Target], ports: list[int],
                                            for scan in scans):
                 notice(console, "ports changed: exiting 1", "rs.bad")
                 return 1
-            previous = [(scan.target.ip, {result.port for result in scan.view.open_ports})
-                        for scan in scans]
+            previous = [(scan.target.ip, {result.port for result in scan.view.open_ports},
+                         set(ports)) for scan in scans]
             if passes == 1:
                 console.print()
                 notice(console, f"watching: a pass every {args.watch:g}s, Ctrl+C to stop",

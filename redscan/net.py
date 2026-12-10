@@ -1192,6 +1192,17 @@ def parse_ports(spec: str) -> list[int]:
     return sorted(found)
 
 
+def port_spec(ports: Iterable[int]) -> str:
+    """Ports written the way parse_ports reads them back: '22,80,1000-2000'."""
+    spans: list[list[int]] = []
+    for port in sorted(set(ports)):
+        if spans and port == spans[-1][1] + 1:
+            spans[-1][1] = port
+        else:
+            spans.append([port, port])
+    return ",".join(str(lo) if lo == hi else f"{lo}-{hi}" for lo, hi in spans)
+
+
 def guess_os(ttl: int | None) -> str:
     """A rough OS hint from the reply TTL.
 

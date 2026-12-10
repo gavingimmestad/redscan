@@ -341,22 +341,22 @@ def write(tmp_path, name, scans):
 
 def test_a_multi_host_baseline_is_matched_by_address(tmp_path):
     baselines = compare.load_baseline(make_console(), write(tmp_path, "b.json", two_hosts()))
-    assert baselines == [("10.0.0.1", {22, 23}), ("10.0.0.2", {80})]
+    assert baselines == [("10.0.0.1", {22, 23}, None), ("10.0.0.2", {80}, None)]
     console = make_console()
-    assert compare.baseline_for(console, B, baselines, alone=False) == ("10.0.0.2", {80})
+    assert compare.baseline_for(console, B, baselines, alone=False) == ("10.0.0.2", {80}, None)
 
 
 def test_a_host_missing_from_the_baseline_counts_every_port_as_new(tmp_path):
     console = make_console()
     stranger = Target("10.0.0.9", "10.0.0.9")
-    assert compare.baseline_for(console, stranger, [("10.0.0.1", {22})], alone=False) == \
-        ("10.0.0.9", set())
+    assert compare.baseline_for(console, stranger, [("10.0.0.1", {22}, None)], alone=False) == \
+        ("10.0.0.9", set(), None)
     assert "not in the baseline" in console.export_text()
 
 
 def test_one_host_against_one_host_compares_even_if_the_address_moved():
-    assert compare.baseline_for(make_console(), B, [("10.0.0.1", {22})], alone=True) == \
-        ("10.0.0.1", {22})
+    assert compare.baseline_for(make_console(), B, [("10.0.0.1", {22}, None)], alone=True) == \
+        ("10.0.0.1", {22}, None)
 
 
 def test_diff_of_several_hosts_matches_them_up(tmp_path):

@@ -159,6 +159,7 @@ class ScanView:
     done: int = 0
     finished_at: float | None = None
     udp: list[PortResult] = field(default_factory=list)     # every UDP probe, open or not
+    ports: list[int] = field(default_factory=list)          # the TCP ports queued, for exports
 
     def record(self, result: PortResult) -> None:
         self.done += 1

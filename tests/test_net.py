@@ -293,6 +293,17 @@ def test_port_specs_parse(spec, expected):
     assert net.parse_ports(spec) == expected
 
 
+@pytest.mark.parametrize("ports", [[22], [443, 22, 80, 22], list(range(1, 1025)) + [3306, 8080],
+                                   list(net.TOP_PORTS), list(range(1, 65536))])
+def test_a_port_spec_reads_back_as_the_same_ports(ports):
+    assert net.parse_ports(net.port_spec(ports)) == sorted(set(ports))
+
+
+def test_a_port_spec_folds_runs_into_ranges():
+    assert net.port_spec([80, 22, 23, 24, 443, 444]) == "22-24,80,443-444"
+    assert net.port_spec(range(1, 65536)) == "1-65535"
+
+
 def test_top_and_full_are_what_they_say():
     assert net.parse_ports("top") == list(net.TOP_PORTS) and len(net.TOP_PORTS) == 88
     assert net.parse_ports("") == list(net.TOP_PORTS)

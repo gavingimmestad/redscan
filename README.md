@@ -203,8 +203,11 @@ on its own previews it without touching the network.
 Save a scan with `--json`, and later runs with `--baseline` report the ports that are
 newly open and the ones that were open and no longer are. Only ports scanned both times
 count, so a full-sweep baseline compared with a top-ports scan won't report thousands of
-closed ports. A scan cut short is not compared. With `--json` as well, the changes are
-recorded under `changes_since_baseline`. `--fail-on-change` exits 1 if anything moved:
+closed ports, and a port open now that the baseline never tried is listed apart rather
+than called new. Exports record the ports they tried under `ports_queued` (as
+`1-1024,3306`); one from before 2.3.0 only has the count. A scan cut short is not
+compared. With `--json` as well, the changes are recorded under `changes_since_baseline`.
+`--fail-on-change` exits 1 if anything moved:
 
 ```bash
 redscan 10.0.0.5 -p full --baseline known-good.json --fail-on-change || notify-me
@@ -222,7 +225,8 @@ redscan 10.0.0.0/28 -p top --watch 600 --fail-on-change || notify-me
 ```
 
 `--diff OLD NEW` compares two exports you already have, ports and findings both, without
-sending a packet. With `--fail-on`, only findings that are new in `NEW` count, so a
+sending a packet. Ports, and findings on them, that only one of the two scans tried are
+left out and listed. With `--fail-on`, only findings that are new in `NEW` count, so a
 pipeline can accept a known `exposed-ssh` and still fail the day Redis turns up. Export
 files are treated as untrusted input.
 

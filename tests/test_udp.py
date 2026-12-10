@@ -325,7 +325,8 @@ def test_a_baseline_ignores_udp_and_a_diff_keeps_udp_findings(tmp_path):
     found = audit.analyze(LAN, view.open_ports + view.udp_open)
     path = tmp_path / "a.json"
     exports.export_results(Console(file=io.StringIO()), LAN, view, str(path), None, findings=found)
-    assert compare.load_baseline(Console(file=io.StringIO()), str(path)) == [("10.0.0.5", {22})]
+    assert compare.load_baseline(Console(file=io.StringIO()), str(path)) == [
+        ("10.0.0.5", {22}, None)]
     exported = compare.load_exports(Console(file=io.StringIO()), str(path))[0]["findings"]
     assert ("udp-open-resolver", "udp") in {(f.id, f.proto) for f in exported}
 
