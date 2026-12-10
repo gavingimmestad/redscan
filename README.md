@@ -39,14 +39,14 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   it finds.
 - Probes eight UDP services with `-U`: DNS, NTP, NetBIOS, SNMP, IPMI, SSDP, mDNS and
   memcached.
-- Audits every open port against 62 rules. It checks TLS certificates, protocol versions
+- Audits every open port against 63 rules. It checks TLS certificates, protocol versions
   and ciphers, STARTTLS on mail and FTP, HTTP security headers and cookies, the key
   exchanges, ciphers, MACs and host keys SSH servers offer, whether Redis, Memcached,
   MongoDB, Elasticsearch and MQTT brokers want a login, whether VNC wants a password,
-  ADB a key, X11 credentials, and the Docker API and SOCKS proxies a login, SMBv1 and
-  SMB signing, anonymous FTP, web servers and PHP past their end of life, and banners
-  from releases with known backdoors or bugs. Each finding has a severity, a fix, and
-  MITRE ATT&CK and CWE ids.
+  ADB a key, X11 credentials, and the Docker API and SOCKS proxies a login, SMBv1, SMB
+  signing, NLA on Remote Desktop, anonymous FTP, web servers and PHP past their end of
+  life, and banners from releases with known backdoors or bugs. Each finding has a
+  severity, a fix, and MITRE ATT&CK and CWE ids.
 - Pings over ICMP or TCP, with loss, jitter, a latency chart and a TTL-based OS guess.
 - Scans several hosts in one run, from the command line, a file, or a subnet: it finds
   the live hosts first, then scans each one.
@@ -351,9 +351,14 @@ After a scan, RedScan looks more closely at what answered:
   SMB 2.0.2 to 3.1.1, to see the dialect and whether the server requires signing, and
   once offering only SMBv1. `smb-v1` (`high` on a LAN, `critical` on the internet) and
   `smb-signing-not-required` (`medium`, `high`), the opening for relaying logins, sit
-  beside `exposed-smb`. Windows 11 24H2 requires signing by default; older Windows
-  and many NAS boxes do not. The answers are saved under `smb` in
-  `--json`.
+  beside `exposed-smb`. Windows 11 24H2 requires signing by default; older Windows and
+  many NAS boxes do not. The answers are saved under `smb` in `--json`.
+- **RDP** on 3389 gets the connection request every Remote Desktop client opens with,
+  offering TLS without Network Level Authentication. A server that requires NLA turns
+  it down, which `exposed-rdp` notes. One that goes ahead, or only knows the old RDP
+  security, starts a session and shows its login screen to anyone, and is flagged
+  `rdp-no-nla` (`medium` on a LAN, `high` on the internet). RedScan hangs up there. The
+  answer is saved under `rdp` in `--json`.
 - **FTP**, on any port whose banner says FTP, is asked to log in as `anonymous`. On a
   yes RedScan says `QUIT` and leaves, without listing or fetching anything, and flags
   `ftp-anonymous` (`medium` on a LAN, `high` on the internet) beside `exposed-ftp`.
@@ -377,9 +382,9 @@ After a scan, RedScan looks more closely at what answered:
   internet or in to the networks behind it. RedScan never asks it for a connection. The
   answer is saved under `socks` in `--json`.
 
-The audit talks to SSH, VNC, SMB, FTP and X servers, to adbd, the Docker API and SOCKS
-proxies, to Redis, Memcached, MongoDB, Elasticsearch and MQTT brokers, to ports where
-TLS, HTTP or STARTTLS is expected, and to open ports that sent no banner and that
+The audit talks to SSH, VNC, SMB, RDP, FTP and X servers, to adbd, the Docker API and
+SOCKS proxies, to Redis, Memcached, MongoDB, Elasticsearch and MQTT brokers, to ports
+where TLS, HTTP or STARTTLS is expected, and to open ports that sent no banner and that
 RedScan has no name for. Those get a TLS handshake and then a `GET /`, two seconds each
 at most, and are renamed `https`, `tls` or `http` when one of them works. Raw print
 ports (515 and 9100 to 9107) never get anything, since a printer there would print

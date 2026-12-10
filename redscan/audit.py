@@ -565,6 +565,8 @@ def _already_done(rule: Rule, result: PortResult) -> str:
     if smb and smb["signing_required"] and smb["smb1"] is False:
         return (f"{rule.why} This one requires signing and refuses SMBv1, so what is left "
                 "is who can reach it.")
+    if result.rdp and result.rdp["nla"]:
+        return f"{rule.why} This one requires NLA, so only a valid login gets a session."
     return ""                                # Rule.at falls back to the reason alone
 
 
@@ -602,6 +604,13 @@ SMB_SIGNING_OFF = Rule(
     "Require signing: the policy 'Microsoft network server: Digitally sign communications "
     "(always)' on Windows, server signing = mandatory in Samba.", "T1557.001", "CWE-294",
     "Without signing, a login caught anywhere on the network can be relayed to this server.")
+RDP_NO_NLA = Rule(
+    "rdp-no-nla", "Remote Desktop does not require NLA", "medium", "high",
+    "Require Network Level Authentication: System Properties > Remote on Windows, or the "
+    "policy 'Require user authentication for remote connections by using Network Level "
+    "Authentication'.", "T1021.001", "CWE-306",
+    "Without it the server starts a session and draws its login screen for anyone, before "
+    "any credentials: the ground pre-auth exploits such as BlueKeep (CVE-2019-0708) need.")
 FTP_ANONYMOUS = Rule(
     "ftp-anonymous", "FTP lets anyone log in as anonymous", "medium", "high",
     "Turn anonymous logins off (anonymous_enable=NO in vsftpd). If the server is there to "
@@ -706,6 +715,9 @@ def analyze(target: Target, results: Iterable[PortResult]) -> list[Finding]:
             findings.extend(_ssh_findings(result.port, result.ssh, public))
         if result.smb:
             findings.extend(_smb_findings(result.port, result.smb, public))
+        if result.rdp and result.rdp["nla"] is False:
+            findings.append(RDP_NO_NLA.at(result.port, public, "Offered TLS without NLA, it "
+                                          f"went ahead. {RDP_NO_NLA.why}"))
         if result.ftp and result.ftp["anonymous"]:
             findings.append(FTP_ANONYMOUS.at(result.port, public, "It took USER anonymous "
                                              f"with 230, logged in. {FTP_ANONYMOUS.why}"))

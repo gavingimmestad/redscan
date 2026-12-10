@@ -401,6 +401,7 @@ class PortResult:
     x11: dict | None = None     # does an X server take any client? inspect_ports
     docker: dict | None = None  # does the Docker API answer without credentials? inspect_ports
     socks: dict | None = None   # does a SOCKS5 proxy go on without a login? inspect_ports
+    rdp: dict | None = None     # does Remote Desktop require NLA? inspect_ports
 
     @property
     def is_open(self) -> bool:
@@ -1477,6 +1478,44 @@ def inspect_socks(ip: str, result: PortResult, hostname: str | None = None,
     result.socks = None if accepted is None else {"open": accepted}
 
 
+# --- RDP ------------------------------------------------------------------------
+
+RDP_PORTS = {3389}
+# An X.224 Connection Request carrying an RDP Negotiation Request for TLS alone
+# (PROTOCOL_SSL), with no cookie: the first message of every RDP connection.
+_RDP_ASK = bytes.fromhex("03000013" "0ee000000000" "00" "01000800" "01000000")
+
+
+def rdp_nla(ip: str, port: int, timeout: float = 3.0) -> bool | None:
+    """Whether a Remote Desktop server requires NLA, a login before any session.
+
+    Offered TLS without NLA, a server that requires NLA turns it down and says so
+    (True). One that takes it, or only speaks the old RDP security, gives anyone a
+    session and its login screen first (False). None when the answer is not RDP's.
+    """
+    reply = _exchange(ip, port, _RDP_ASK,
+                      lambda r: len(r) >= 4 and len(r) >= int.from_bytes(r[2:4], "big"), timeout)
+    if len(reply) < 11 or reply[0] != 3 or reply[5] != 0xD0:      # TPKT, Connection Confirm
+        return None
+    if len(reply) < 19:
+        return False                         # no negotiation: the old RDP security only
+    kind, value = reply[11], int.from_bytes(reply[15:19], "little")
+    if kind == 0x02:                         # RDP_NEG_RSP: it took TLS
+        return False
+    if kind == 0x03 and value in (2, 3):     # RDP_NEG_FAILURE: TLS not allowed, no certificate
+        return False
+    if kind == 0x03 and value in (5, 6):     # HYBRID_REQUIRED, SSL_WITH_USER_AUTH_REQUIRED
+        return True
+    return None
+
+
+def inspect_rdp(ip: str, result: PortResult, hostname: str | None = None,
+                timeout: float = 3.0) -> None:
+    """Fill in ``result.rdp`` for one open Remote Desktop port."""
+    required = rdp_nla(ip, result.port, timeout)
+    result.rdp = None if required is None else {"nla": required}
+
+
 def warm_tls() -> None:
     """Build the TLS contexts before any thread needs one: catch_warnings is not thread-safe.
 
@@ -1507,6 +1546,7 @@ def inspect_ports(target: Target, results: Iterable[PortResult],
     jobs += [(inspect_datastore, r) for r in results if r.port in DATASTORE_PORTS]
     jobs += [(inspect_docker, r) for r in results if r.port in DOCKER_PORTS]
     jobs += [(inspect_socks, r) for r in results if r.port in SOCKS_PORTS]
+    jobs += [(inspect_rdp, r) for r in results if r.port in RDP_PORTS]
     if not jobs:
         return
     warm_tls()
