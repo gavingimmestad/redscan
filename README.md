@@ -251,7 +251,7 @@ files are treated as untrusted input.
 | `--tcp-ping PORT` | Ping a TCP port instead of using ICMP |
 | `-w, --workers` | Concurrent connections, shared by the hosts scanned at once (default `400`) |
 | `-t, --timeout` | Connect timeout per port, in seconds (default `0.6`) |
-| `--rate N` | At most N new connections a second, across every host (default: no limit) |
+| `--rate N` | At most N new connections a second, across every host, the audit's own included (default: no limit) |
 | `--timeout-ms` | Ping timeout in milliseconds (default `1200`) |
 | `--no-banner` | Don't grab banners |
 | `--no-audit` | Don't inspect or audit the open ports: no TLS handshakes or HTTP requests, so no web versions or titles either |

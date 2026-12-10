@@ -178,7 +178,8 @@ def test_the_scan_inspects_before_it_reports_and_only_when_asked(monkeypatch):
         yield PortResult(80, "open", "http", 1.0)
 
     monkeypatch.setattr(cli, "scan_ports", one_open_port)
-    monkeypatch.setattr(cli, "inspect_ports", lambda target, ports: inspected.append(ports))
+    monkeypatch.setattr(cli, "inspect_ports",
+                        lambda target, ports, rate=None: inspected.append(ports))
     console = Console(file=io.StringIO(), theme=THEME, width=120)
     cli.do_scan(console, TARGET, [80], 10, 0.1, True)
     assert inspected == []

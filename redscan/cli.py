@@ -247,7 +247,7 @@ def do_scan(console: Console, target: Target, ports: list[int], workers: int,
     if inspect and view.open_ports and view.complete:
         with console.status(f"inspecting {len(view.open_ports):,} open "
                             f"port{'' if len(view.open_ports) == 1 else 's'}"):
-            inspect_ports(target, view.open_ports)
+            inspect_ports(target, view.open_ports, rate=rate)
     console.print(scan_summary(target, view))
     return view
 
@@ -274,7 +274,7 @@ def collect(view: ScanView, ports: list[int], workers: int, timeout: float, grab
     if udp:
         view.udp = sorted(scan_udp(view.target.ip), key=lambda r: r.port)
     if inspect and view.open_ports:
-        inspect_ports(view.target, view.open_ports)
+        inspect_ports(view.target, view.open_ports, rate=rate)
 
 
 def scan_views(console: Console, targets: list[Target], ports: list[int],

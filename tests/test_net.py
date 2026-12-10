@@ -405,6 +405,27 @@ def test_pacer_spaces_starts_across_threads():
     assert max(starts) - began >= 9 * 0.005 * 0.9
 
 
+@pytest.mark.parametrize("rate", [20.0, None])
+def test_the_audit_keeps_to_the_rate_as_well(monkeypatch, rate):
+    starts = []
+    lock = threading.Lock()
+
+    def refused(address, timeout=None):
+        with lock:
+            starts.append(time.perf_counter())
+        raise ConnectionRefusedError
+
+    monkeypatch.setattr(net.socket, "create_connection", refused)
+    redis = [net.PortResult(6379, "open", "redis") for _ in range(6)]   # a connection each
+    began = time.perf_counter()
+    net.inspect_ports(net.Target(raw="127.0.0.1", ip="127.0.0.1"), redis, 1.0, rate=rate)
+    assert len(starts) == 6
+    if rate:
+        assert max(starts) - began >= 5 * 0.05 * 0.9
+    else:
+        assert max(starts) - min(starts) < 0.2
+
+
 def test_a_rate_limited_scan_still_finds_everything_and_takes_its_time():
     ports = [free_port() for _ in range(8)]
     started = time.perf_counter()

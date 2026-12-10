@@ -704,11 +704,23 @@ def _ask_for_tls(sock: socket.socket, service: str, timeout: float) -> None:
             raise (StartTLSRefused if refused else OSError)(f"{service} answered {answer[1]!r}")
 
 
+# The --rate pacer for the inspection running on this thread, set by inspect_ports.
+_pacing = threading.local()
+
+
+def _connect(address: tuple, timeout: float) -> socket.socket:
+    """socket.create_connection, held to --rate when inspect_ports was given one."""
+    pacer = getattr(_pacing, "pacer", None)
+    if pacer:
+        pacer.wait()
+    return socket.create_connection(address, timeout=timeout)
+
+
 def _tls_connect(ip: str, port: int, kind: str, hostname: str | None,
                  timeout: float, service: str = "") -> ssl.SSLSocket:
     """Connect and handshake. The timeout bounds each step, not each packet."""
     context = _tls_context(kind)             # before the socket: a failure here leaks nothing
-    sock = socket.create_connection((ip, port), timeout=timeout)
+    sock = _connect((ip, port), timeout=timeout)
     try:
         if service in _STARTTLS:
             _ask_for_tls(sock, service, timeout)
@@ -950,7 +962,7 @@ def _inspect_port(ip: str, result: PortResult, hostname: str | None, timeout: fl
             if not verdict and not upgrades and (result.port in HTTP_PORTS or guessing
                                                  or (result.banner or "").startswith("HTTP/")):
                 with contextlib.suppress(OSError):
-                    with socket.create_connection((ip, result.port), timeout=timeout) as sock:
+                    with _connect((ip, result.port), timeout=timeout) as sock:
                         result.http = http_probe(sock, host, timeout)
                 _note_version(result)
             return
@@ -1032,7 +1044,7 @@ def ssh_algorithms(ip: str, port: int, timeout: float = 3.0) -> dict | None:
         buffer += chunk
 
     try:
-        with socket.create_connection((ip, port), timeout=timeout) as sock:
+        with _connect((ip, port), timeout=timeout) as sock:
             sock.sendall(SSH_IDENT)
             # A server may send other lines before its version string (RFC 4253, 4.2).
             while True:
@@ -1077,7 +1089,7 @@ def vnc_security(ip: str, port: int, timeout: float = 3.0) -> list[int] | None:
     """The RFB security types a VNC server offers, or None when it never got that far."""
     deadline = time.monotonic() + timeout
     try:
-        with socket.create_connection((ip, port), timeout=timeout) as sock:
+        with _connect((ip, port), timeout=timeout) as sock:
             def take(count: int) -> bytes:
                 data = b""
                 while len(data) < count:
@@ -1187,7 +1199,7 @@ def ftp_anonymous(ip: str, port: int, timeout: float = 3.0) -> bool | None:
     Nothing is listed or fetched: on a yes, RedScan says QUIT and leaves.
     """
     try:
-        with socket.create_connection((ip, port), timeout=timeout) as sock:
+        with _connect((ip, port), timeout=timeout) as sock:
             if _say(sock, b"", _CODE, "ftp", timeout)[1] != b"220":
                 return None
             code = _say(sock, b"USER anonymous\r\n", _CODE, "ftp", timeout)[1]
@@ -1315,7 +1327,7 @@ def _elastic_root(ip: str, port: int, timeout: float) -> bytes:
     def tls(address: tuple, timeout: float) -> ssl.SSLSocket:
         return _tls_connect(address[0], address[1], "any", None, timeout)
 
-    for connect in (tls, socket.create_connection):
+    for connect in (tls, _connect):
         reply = _exchange(ip, port, request, whole, timeout, connect)
         if reply.startswith(b"HTTP/"):
             return reply
@@ -1328,7 +1340,7 @@ def _exchange(ip: str, port: int, request: bytes, complete, timeout: float,
     deadline = time.monotonic() + timeout
     reply = b""
     try:
-        with (connect or socket.create_connection)((ip, port), timeout=timeout) as sock:
+        with (connect or _connect)((ip, port), timeout=timeout) as sock:
             sock.sendall(request)
             while not complete(reply) and len(reply) < 65536:
                 sock.settimeout(max(deadline - time.monotonic(), 0.01))
@@ -1416,9 +1428,12 @@ def warm_tls() -> None:
 
 
 def inspect_ports(target: Target, results: Iterable[PortResult],
-                  timeout: float = 3.0) -> None:
+                  timeout: float = 3.0, rate: float | None = None) -> None:
     """Inspect, concurrently, every open port we know how to talk to, and the ones
-    nothing is known about, in case they speak TLS or HTTP."""
+    nothing is known about, in case they speak TLS or HTTP.
+
+    ``rate`` caps the new connections a second, as it does for the scan before it.
+    """
     results = [r for r in results if r.is_open]
     jobs = [(inspect_port, r) for r in results if (
         r.port in HTTP_PORTS or r.port in TLS_PORTS or r.service in _STARTTLS
@@ -1433,10 +1448,15 @@ def inspect_ports(target: Target, results: Iterable[PortResult],
     if not jobs:
         return
     warm_tls()
+    pacer = Pacer(rate) if rate else None
+
+    def run(job) -> None:
+        _pacing.pacer = pacer                # what _connect waits on, on this thread
+        job[0](target.ip, job[1], target.hostname, timeout)
+
     with ThreadPoolExecutor(max_workers=min(16, len(jobs))) as pool:
         try:
-            list(pool.map(lambda job: job[0](target.ip, job[1], target.hostname, timeout),
-                          jobs))
+            list(pool.map(run, jobs))
         finally:
             pool.shutdown(wait=False, cancel_futures=True)
 
