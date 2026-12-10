@@ -39,15 +39,15 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   it finds.
 - Probes eight UDP services with `-U`: DNS, NTP, NetBIOS, SNMP, IPMI, SSDP, mDNS and
   memcached.
-- Audits every open port against 65 rules. It checks TLS certificates, protocol versions
+- Audits every open port against 66 rules. It checks TLS certificates, protocol versions
   and ciphers, STARTTLS on mail and FTP, HTTP security headers and cookies, git
   repositories left in the web root, the key exchanges, ciphers, MACs and host keys SSH
   servers offer, whether Redis, Memcached, MongoDB, Elasticsearch and MQTT brokers want
   a login, whether VNC wants a password, ADB a key, X11 credentials, and the Docker API
-  and SOCKS proxies a login, SMBv1, SMB signing, NLA on Remote Desktop, anonymous FTP,
-  rsync modules anyone can copy, web servers and PHP past their end of life, and banners
-  from releases with known backdoors or bugs. Each finding has a severity, a fix, and
-  MITRE ATT&CK and CWE ids.
+  and SOCKS proxies a login, SMBv1, SMB signing, NLA on Remote Desktop, LDAP directories
+  anyone can read, anonymous FTP, rsync modules anyone can copy, web servers and PHP
+  past their end of life, and banners from releases with known backdoors or bugs. Each
+  finding has a severity, a fix, and MITRE ATT&CK and CWE ids.
 - Pings over ICMP or TCP, with loss, jitter, a latency chart and a TTL-based OS guess.
 - Scans several hosts in one run, from the command line, a file, or a subnet: it finds
   the live hosts first, then scans each one.
@@ -365,6 +365,12 @@ After a scan, RedScan looks more closely at what answered:
   security, starts a session and shows its login screen to anyone, and is flagged
   `rdp-no-nla` (`medium` on a LAN, `high` on the internet). RedScan hangs up there. The
   answer is saved under `rdp` in `--json`.
+- **LDAP** on 389 is asked, without a bind, for its root DSE, which names the directory
+  and is public by design, then for two entries at most under that name, with no
+  attributes. A server that shows any entry below the top is flagged
+  `ldap-anonymous-read` (`medium` on a LAN, `high` on the internet) beside
+  `exposed-ldap`. Active Directory refuses by default; OpenLDAP with no access rules
+  does not. The answer is saved under `ldap` in `--json`, without the entries.
 - **FTP**, on any port whose banner says FTP, is asked to log in as `anonymous`. On a
   yes RedScan says `QUIT` and leaves, without listing or fetching anything, and flags
   `ftp-anonymous` (`medium` on a LAN, `high` on the internet) beside `exposed-ftp`.
@@ -394,15 +400,15 @@ After a scan, RedScan looks more closely at what answered:
   internet or in to the networks behind it. RedScan never asks it for a connection. The
   answer is saved under `socks` in `--json`.
 
-The audit talks to SSH, VNC, SMB, RDP, FTP, rsync and X servers, to adbd, the Docker API
-and SOCKS proxies, to Redis, Memcached, MongoDB, Elasticsearch and MQTT brokers, to
-ports where TLS, HTTP or STARTTLS is expected, and to open ports that sent no banner and
-that RedScan has no name for. Those get a TLS handshake and then a `GET /`, two seconds
-each at most, and are renamed `https`, `tls` or `http` when one of them works. Raw print
-ports (515 and 9100 to 9107) never get anything, since a printer there would print
-whatever arrived. `--no-audit` turns all of this off. The findings add up to a risk
-score from 0 to 100 (critical 40, high 18, medium 7, low 2, info 0), shown with the
-audit and saved in `--json` under `risk`.
+The audit talks to SSH, VNC, SMB, RDP, FTP, rsync and X servers, to LDAP directories,
+adbd, the Docker API and SOCKS proxies, to Redis, Memcached, MongoDB, Elasticsearch and
+MQTT brokers, to ports where TLS, HTTP or STARTTLS is expected, and to open ports that
+sent no banner and that RedScan has no name for. Those get a TLS handshake and then a
+`GET /`, two seconds each at most, and are renamed `https`, `tls` or `http` when one of
+them works. Raw print ports (515 and 9100 to 9107) never get anything, since a printer
+there would print whatever arrived. `--no-audit` turns all of this off. The findings add
+up to a risk score from 0 to 100 (critical 40, high 18, medium 7, low 2, info 0), shown
+with the audit and saved in `--json` under `risk`.
 
 ## Building the exe
 

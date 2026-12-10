@@ -620,6 +620,12 @@ RDP_NO_NLA = Rule(
     "Authentication'.", "T1021.001", "CWE-306",
     "Without it the server starts a session and draws its login screen for anyone, before "
     "any credentials: the ground pre-auth exploits such as BlueKeep (CVE-2019-0708) need.")
+LDAP_ANONYMOUS = Rule(
+    "ldap-anonymous-read", "LDAP directory readable without a login", "medium", "high",
+    "Let anonymous clients do nothing but bind: 'by anonymous auth' in OpenLDAP's access "
+    "rules, and anonymous operations left off (dsHeuristics) in Active Directory.",
+    "T1087.002", "CWE-306",
+    "Anyone can list the users, groups and machines in it, the map an attacker starts from.")
 RSYNC_NO_AUTH = Rule(
     "rsync-no-auth", "rsync module open without a password", "medium", "high",
     "Give each module auth users and a secrets file, or hosts allow for the hosts that "
@@ -736,6 +742,10 @@ def analyze(target: Target, results: Iterable[PortResult]) -> list[Finding]:
         if result.ftp and result.ftp["anonymous"]:
             findings.append(FTP_ANONYMOUS.at(result.port, public, "It took USER anonymous "
                                              f"with 230, logged in. {FTP_ANONYMOUS.why}"))
+        if result.ldap and result.ldap["open"]:
+            findings.append(LDAP_ANONYMOUS.at(result.port, public, "Without a bind, it showed "
+                                              f"entries under {result.ldap['base']}. "
+                                              f"{LDAP_ANONYMOUS.why}"))
         if result.rsync and result.rsync["open"]:
             findings.append(RSYNC_NO_AUTH.at(result.port, public, "Without a password it opened "
                                              f"{', '.join(result.rsync['open'])}. "

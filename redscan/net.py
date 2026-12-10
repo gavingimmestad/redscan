@@ -403,6 +403,7 @@ class PortResult:
     socks: dict | None = None   # does a SOCKS5 proxy go on without a login? inspect_ports
     rdp: dict | None = None     # does Remote Desktop require NLA? inspect_ports
     rsync: dict | None = None   # the modules an rsync daemon opens with no password
+    ldap: dict | None = None    # does LDAP show its directory without a bind? inspect_ports
 
     @property
     def is_open(self) -> bool:
@@ -1590,6 +1591,104 @@ def inspect_rsync(ip: str, result: PortResult, hostname: str | None = None,
     result.rsync = rsync_modules(ip, result.port, timeout)
 
 
+# --- LDAP -----------------------------------------------------------------------
+#
+# Asked without a bind, an LDAP server hands anyone its root DSE, which names the
+# directory: that is by design. Whether it then shows entries of the directory itself
+# is up to its access rules. RedScan asks for two at most, with no attributes, and keeps
+# only whether one other than the top came back.
+
+LDAP_PORTS = {389}
+_LDAP_ENTRY, _LDAP_DONE = 0x64, 0x65      # SearchResultEntry, SearchResultDone
+
+
+def _ber(tag: int, content: bytes) -> bytes:
+    if len(content) < 0x80:
+        return bytes([tag, len(content)]) + content
+    size = len(content).to_bytes((len(content).bit_length() + 7) // 8, "big")
+    return bytes([tag, 0x80 | len(size)]) + size + content
+
+
+def _ldap_search(message: int, base: bytes, scope: int, limit: int,
+                 attributes: tuple[bytes, ...]) -> bytes:
+    """A SearchRequest for (objectClass=*) under ``base``, never following aliases."""
+    search = (_ber(0x04, base) + _ber(0x0A, bytes([scope])) + _ber(0x0A, b"\x00")
+              + _ber(0x02, bytes([limit])) + _ber(0x02, b"\x00") + _ber(0x01, b"\x00")
+              + _ber(0x87, b"objectClass")
+              + _ber(0x30, b"".join(_ber(0x04, name) for name in attributes)))
+    return _ber(0x30, _ber(0x02, bytes([message])) + _ber(0x63, search))
+
+
+def _ldap_ops(reply: bytes) -> list[tuple[int, int, int]] | None:
+    """The operation in each whole LDAPMessage of ``reply``; None when it is not LDAP."""
+    ops, at = [], 0
+    with contextlib.suppress(IndexError):    # a message cut short: keep what came before
+        while at < len(reply):
+            tag, start, end = _der(reply, at)
+            if tag != 0x30:
+                return None
+            if end > len(reply):
+                break
+            ops.append(_der_children(reply, start, end)[1])
+            at = end
+    return ops
+
+
+def _ldap_ask(ip: str, port: int, search: bytes, timeout: float) -> tuple[bytes, list] | None:
+    """Send one search; the reply and its operations, when it ends in a SearchResultDone."""
+    def done(reply: bytes) -> bool:
+        ops = _ldap_ops(reply)
+        return ops is None or any(op[0] == _LDAP_DONE for op in ops)
+
+    reply = _exchange(ip, port, search, done, timeout)
+    ops = _ldap_ops(reply)
+    return (reply, ops) if ops and ops[-1][0] == _LDAP_DONE else None
+
+
+def ldap_anonymous(ip: str, port: int, timeout: float = 3.0) -> dict | None:
+    """Whether an LDAP server shows entries of its directory to a client that never bound.
+
+    ``{"base": "dc=example,dc=com", "open": True}`` when it does, ``"open": False`` when
+    it refused or showed nothing past the top, None when it named no directory.
+    """
+    asked = _ldap_ask(ip, port, _ldap_search(1, b"", 0, 0, (b"namingContexts",
+                                                             b"defaultNamingContext")), timeout)
+    if not asked:
+        return None
+    reply, ops = asked
+    named: dict[bytes, list[bytes]] = {}
+    try:
+        for tag, start, end in ops:
+            if tag == _LDAP_ENTRY:
+                attributes = _der_children(reply, start, end)[1]
+                for _, at, stop in _der_children(reply, attributes[1], attributes[2]):
+                    kind, values = _der_children(reply, at, stop)[:2]
+                    named[reply[kind[1]:kind[2]].lower()] = [
+                        reply[s:e] for _, s, e in _der_children(reply, values[1], values[2])]
+    except IndexError:
+        return None
+    base = (named.get(b"defaultnamingcontext") or named.get(b"namingcontexts") or [b""])[0]
+    if not base:
+        return None
+    asked = _ldap_ask(ip, port, _ldap_search(2, base, 2, 2, (b"1.1",)), timeout)
+    if not asked:
+        return None
+    reply, ops = asked
+    try:
+        names = {reply[s:e].lower() for tag, start, end in ops if tag == _LDAP_ENTRY
+                 for _, s, e in _der_children(reply, start, end)[:1]}       # objectName
+    except IndexError:
+        return None
+    return {"base": clean(base.decode("utf-8", "replace"), 120),
+            "open": bool(names - {base.lower()})}
+
+
+def inspect_ldap(ip: str, result: PortResult, hostname: str | None = None,
+                 timeout: float = 3.0) -> None:
+    """Fill in ``result.ldap`` for one open LDAP port."""
+    result.ldap = ldap_anonymous(ip, result.port, timeout)
+
+
 def warm_tls() -> None:
     """Build the TLS contexts before any thread needs one: catch_warnings is not thread-safe.
 
@@ -1623,6 +1722,7 @@ def inspect_ports(target: Target, results: Iterable[PortResult],
     jobs += [(inspect_rdp, r) for r in results if r.port in RDP_PORTS]
     jobs += [(inspect_rsync, r) for r in results
              if r.port in RSYNC_PORTS or (r.banner or "").startswith("@RSYNCD:")]
+    jobs += [(inspect_ldap, r) for r in results if r.port in LDAP_PORTS]
     if not jobs:
         return
     warm_tls()
