@@ -475,7 +475,8 @@ EOL_SOFTWARE = Rule(
 # When each release branch stopped getting security fixes upstream: Apache, nginx, PHP,
 # OpenSSL, MySQL, MariaDB, MongoDB and PostgreSQL from endoflife.date, IIS from the
 # Windows Server release it shipped with (IIS 10 spans 2016 to 2025, so it is never
-# flagged). Future dates wait their turn.
+# flagged), SQL Server by release, ending with its last service pack. Future dates
+# wait their turn.
 # shortcut: dated 2026-12-02 (the databases 2026-12-09), and a branch released since is
 # never flagged; refresh it from endoflife.date/api/<product>.json once a year.
 _END_OF_LIFE: dict[str, dict[str, str]] = {
@@ -544,10 +545,14 @@ _END_OF_LIFE: dict[str, dict[str, str]] = {
         "7.3": "2007-11-27", "7.2": "2007-02-04", "7.1": "2006-04-13",
         "7.0": "2005-05-08", "6.5": "2004-06-09", "6.4": "2003-10-30",
         "6.3": "2003-03-01"},
+    "sql server": {"2025": "2036-01-06", "2022": "2033-01-11", "2019": "2030-01-08",
+        "2017": "2027-10-12", "2016": "2026-07-14", "2014": "2024-07-09",
+        "2012": "2022-07-12", "2008": "2019-07-09", "2005": "2016-04-12",
+        "2000": "2013-04-09"},
 }
 # A product as a header names it (nginx/1.18.0) or as the VERSION column does (MySQL 8.0.36)
 _ANNOUNCED = re.compile(r"\b(Apache|nginx|PHP|OpenSSL|Microsoft-IIS|MySQL|MariaDB|MongoDB"
-                        r"|PostgreSQL)[/ ](\d[\w.-]{0,30})", re.IGNORECASE)
+                        r"|PostgreSQL|SQL Server)[/ ](\d[\w.-]{0,30})", re.IGNORECASE)
 
 
 def _today() -> date:

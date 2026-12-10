@@ -1915,6 +1915,46 @@ def inspect_nfs(ip: str, result: PortResult, hostname: str | None = None,
     result.nfs = nfs_exports(ip, timeout)
 
 
+# --- SQL Server -----------------------------------------------------------------
+#
+# SQL Server answers a client's PRELOGIN, before any login, with its own version.
+
+MSSQL_PORTS = {1433}
+# PRELOGIN: VERSION, ENCRYPTION, INSTOPT, THREADID and MARS, all zero or empty.
+_PRELOGIN = bytes.fromhex("1201002f00000100" "00001a0006" "0100200001" "0200210001"
+                          "0300220004" "0400260001" "ff" "000000000000" "00" "00" "00000000"
+                          "00")
+_MSSQL_YEARS = {(8, 0): "2000", (9, 0): "2005", (10, 0): "2008", (10, 50): "2008 R2",
+                (11, 0): "2012", (12, 0): "2014", (13, 0): "2016", (14, 0): "2017",
+                (15, 0): "2019", (16, 0): "2022", (17, 0): "2025"}
+
+
+def mssql_version(ip: str, port: int, timeout: float = 3.0) -> str | None:
+    """``SQL Server 2019 15.0.2000``, from the reply to a PRELOGIN."""
+    reply = _exchange(ip, port, _PRELOGIN,
+                      lambda r: len(r) >= 8 and len(r) >= int.from_bytes(r[2:4], "big"), timeout)
+    if len(reply) < 8 or reply[0] != 0x04:                       # a tabular result
+        return None
+    payload = reply[8:int.from_bytes(reply[2:4], "big")]
+    for at in range(0, len(payload) - 4, 5):
+        token, start, size = payload[at], *struct.unpack_from(">HH", payload, at + 1)
+        if token == 0xFF:
+            break
+        if token == 0 and size >= 6 and len(payload) >= start + 6:
+            major, minor, build = struct.unpack_from(">BBH", payload, start)
+            year = _MSSQL_YEARS.get((major, minor))
+            if (major, minor, build) == (12, 0, 2000):  # Azure SQL says this, whatever it runs
+                year = None
+            return f"SQL Server {year + ' ' if year else ''}{major}.{minor}.{build}"
+    return None
+
+
+def inspect_mssql(ip: str, result: PortResult, hostname: str | None = None,
+                  timeout: float = 3.0) -> None:
+    """Fill in ``result.version`` for one open SQL Server port."""
+    result.version = result.version or mssql_version(ip, result.port, timeout)
+
+
 def warm_tls() -> None:
     """Build the TLS contexts before any thread needs one: catch_warnings is not thread-safe.
 
@@ -1950,6 +1990,7 @@ def inspect_ports(target: Target, results: Iterable[PortResult],
              if r.port in RSYNC_PORTS or (r.banner or "").startswith("@RSYNCD:")]
     jobs += [(inspect_ldap, r) for r in results if r.port in LDAP_PORTS | LDAPS_PORTS]
     jobs += [(inspect_nfs, r) for r in results if r.port in NFS_PORTS]
+    jobs += [(inspect_mssql, r) for r in results if r.port in MSSQL_PORTS]
     if not jobs:
         return
     warm_tls()

@@ -35,8 +35,9 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
 - Grabs banners and names services by what they say, so SSH on 2222 shows up as `ssh`. A
   silent port it has no name for is asked whether it speaks TLS or HTTP, so a web app on
   4180 shows up as `http` and gets audited. Reads product versions from banners, the
-  greeting MySQL and MariaDB send, and `Server` headers (`OpenSSH 9.6p1`, `MariaDB
-  10.11.6`, `nginx 1.24.0`), and the title of every web page it finds.
+  greeting MySQL and MariaDB send, SQL Server's answer to a PRELOGIN, and `Server`
+  headers (`OpenSSH 9.6p1`, `MariaDB 10.11.6`, `SQL Server 2019 15.0.2000`,
+  `nginx 1.24.0`), and the title of every web page it finds.
 - Probes eight UDP services with `-U`: DNS, NTP, NetBIOS, SNMP, IPMI, SSDP, mDNS and
   memcached.
 - Audits every open port against 69 rules. It checks TLS certificates, protocol versions
@@ -327,14 +328,15 @@ After a scan, RedScan looks more closely at what answered:
   (CVE-2024-6387), and the backdoored vsftpd 2.3.4 and ProFTPD 1.3.3c. Version rules
   can't see distribution backports, so treat a hit as a reason to check the package.
 - **End of life**: a `Server` or `X-Powered-By` header that names Apache httpd, nginx,
-  PHP, OpenSSL or IIS, or a MySQL, MariaDB, MongoDB or PostgreSQL version the scan read,
-  on a release branch that no longer gets security fixes upstream is flagged
-  `eol-software`, with the day each branch ended (nginx 1.18 on 2021-04-20, PHP 7.4 on
-  2022-11-28, IIS 8.5 with Windows Server 2012 R2 on 2023-10-10, MySQL 8.0 on
-  2026-04-30). The dates come from [endoflife.date](https://endoflife.date) and are
-  built in, so nothing is looked up. A branch released after this version of RedScan is
-  never flagged. Distributions backport fixes too, so here also a hit means check the
-  package.
+  PHP, OpenSSL or IIS, or a MySQL, MariaDB, MongoDB, PostgreSQL or SQL Server version
+  the scan read, on a release branch that no longer gets security fixes upstream is
+  flagged `eol-software`, with the day each branch ended (nginx 1.18 on 2021-04-20, PHP
+  7.4 on 2022-11-28, IIS 8.5 with Windows Server 2012 R2 on 2023-10-10, MySQL 8.0 on
+  2026-04-30, SQL Server 2016 on 2026-07-14). Azure SQL, which says it is 12.0.2000
+  (2014) whatever it runs, is never flagged. The dates come from
+  [endoflife.date](https://endoflife.date) and are built in, so nothing is looked up. A
+  branch released after this version of RedScan is never flagged. Distributions backport
+  fixes too, so here also a hit means check the package.
 - **SSH** servers list every algorithm they will use before anyone logs in. RedScan
   sends its version line, reads that list and hangs up. It flags SHA-1 key exchange,
   CBC, RC4, 3DES and Blowfish ciphers, MD5 and truncated MACs, DSA and SHA-1 RSA host
