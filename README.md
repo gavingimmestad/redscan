@@ -41,16 +41,17 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   web page it finds.
 - Probes eight UDP services with `-U`: DNS, NTP, NetBIOS, SNMP, IPMI, SSDP, mDNS and
   memcached.
-- Audits every open port against 70 rules. It checks TLS certificates, protocol versions
+- Audits every open port against 71 rules. It checks TLS certificates, protocol versions
   and ciphers, STARTTLS on mail and FTP, HTTP security headers and cookies, git
   repositories and `.env` files left in the web root, the key exchanges, ciphers, MACs
   and host keys SSH servers offer, whether Redis, Memcached, MongoDB, Elasticsearch,
   PostgreSQL, InfluxDB and MQTT brokers want a login, whether VNC wants a password, ADB
-  a key, X11 credentials, Jupyter a token, and the Docker API and SOCKS proxies a login,
-  SMBv1, SMB signing, NLA on Remote Desktop, LDAP directories anyone can read, anonymous
-  FTP, rsync modules anyone can copy, NFS exports open to every client, web servers, PHP
-  and databases past their end of life, and banners from releases with known backdoors
-  or bugs. Each finding has a severity, a fix, and MITRE ATT&CK and CWE ids.
+  a key, X11 credentials, Jupyter a token, and the Docker API, Docker registries and
+  SOCKS proxies a login, SMBv1, SMB signing, NLA on Remote Desktop, LDAP directories
+  anyone can read, anonymous FTP, rsync modules anyone can copy, NFS exports open to
+  every client, web servers, PHP and databases past their end of life, and banners from
+  releases with known backdoors or bugs. Each finding has a severity, a fix, and MITRE
+  ATT&CK and CWE ids.
 - Pings over ICMP or TCP, with loss, jitter, a latency chart and a TTL-based OS guess.
 - Scans several hosts in one run, from the command line, a file, or a subnet: it finds
   the live hosts first, then scans each one.
@@ -420,6 +421,12 @@ After a scan, RedScan looks more closely at what answered:
   is open to anyone who reaches it, and `exposed-docker-api` says so with the engine
   and API version it gave, which fills the VERSION column too. The answer is saved
   under `docker` in `--json`.
+- **Docker registries** on 5000 are asked for their catalog, `GET /v2/_catalog`, with no
+  credentials. One that lists its repositories is flagged `registry-no-auth` (`high` on
+  a LAN, `critical` on the internet): anyone can pull its images, and with the stock
+  registry's defaults push over them. The first 20 names are saved under `registry` in
+  `--json`. A reply without the registry's own header, such as AirPlay's on a Mac,
+  settles nothing.
 - **SOCKS** on 1080 gets a SOCKS5 greeting that offers no login and nothing else. A
   proxy that takes it is flagged `socks-no-auth` (`medium` on a LAN, `critical` on the
   internet) in place of `exposed-proxy`: anyone could relay through it, out to the

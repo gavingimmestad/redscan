@@ -405,6 +405,7 @@ class PortResult:
     rsync: dict | None = None   # the modules an rsync daemon opens with no password
     ldap: dict | None = None    # does LDAP show its directory without a bind? inspect_ports
     nfs: dict | None = None     # what an NFS server exports, and to whom, from inspect_ports
+    registry: dict | None = None    # does a Docker registry list images without a login?
 
     @property
     def is_open(self) -> bool:
@@ -2031,6 +2032,38 @@ def inspect_dns(ip: str, result: PortResult, hostname: str | None = None,
     result.version = result.version or dns_version(ip, result.port, timeout)
 
 
+# --- Container registries -------------------------------------------------------
+#
+# A Docker registry with no auth configured, as the stock registry image runs, lets
+# anyone pull its images and push over them. Its catalog says which it is.
+
+REGISTRY_PORTS = {5000}
+
+
+def registry_catalog(ip: str, port: int, hostname: str | None = None,
+                     timeout: float = 3.0) -> dict | None:
+    """Whether a Docker registry lists its repositories, at most 20, without a login."""
+    head, _, body = _http_get(ip, port, "/v2/_catalog?n=20", timeout,
+                              hostname).partition(b"\r\n\r\n")
+    status = re.match(rb"HTTP/\d\.\d (\d{3})", head)
+    if not (status and re.search(rb"(?im)^Docker-Distribution-Api-Version:", head)):
+        return None                              # not a registry: AirPlay also takes 5000
+    if status[1] in (b"401", b"403"):
+        return {"open": False}
+    listed = re.search(rb'"repositories"\s*:\s*\[([^\]]*)\]', body)
+    if status[1] != b"200" or not listed:
+        return None
+    names = re.findall(rb'"([^"\\]{1,100})"', listed[1])[:20]
+    return {"open": True,
+            "repositories": [clean(name.decode("utf-8", "replace"), 100) for name in names]}
+
+
+def inspect_registry(ip: str, result: PortResult, hostname: str | None = None,
+                     timeout: float = 3.0) -> None:
+    """Fill in ``result.registry`` for one open registry port."""
+    result.registry = registry_catalog(ip, result.port, hostname, timeout)
+
+
 def warm_tls() -> None:
     """Build the TLS contexts before any thread needs one: catch_warnings is not thread-safe.
 
@@ -2068,6 +2101,7 @@ def inspect_ports(target: Target, results: Iterable[PortResult],
     jobs += [(inspect_nfs, r) for r in results if r.port in NFS_PORTS]
     jobs += [(inspect_mssql, r) for r in results if r.port in MSSQL_PORTS]
     jobs += [(inspect_dns, r) for r in results if r.port in DNS_PORTS]
+    jobs += [(inspect_registry, r) for r in results if r.port in REGISTRY_PORTS]
     if not jobs:
         return
     warm_tls()

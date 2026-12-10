@@ -716,6 +716,12 @@ NFS_WORLD = Rule(
     "and require Kerberos (sec=krb5p) where clients support it.", "T1039", "CWE-284",
     "Any machine that reaches it can mount the directory and, over NFSv3, claim to be any "
     "user but root on its files.")
+REGISTRY_OPEN = Rule(
+    "registry-no-auth", "Container registry open without a login", "high", "critical",
+    "Configure authentication on the registry (htpasswd or a token service) and serve it "
+    "over TLS.", "T1525", "CWE-306",
+    "Anyone who reaches it can pull its images, and with the registry's defaults push "
+    "over them, so whatever deploys from it runs their code.")
 LDAP_ANONYMOUS = Rule(
     "ldap-anonymous-read", "LDAP directory readable without a login", "medium", "high",
     "Let anonymous clients do nothing but bind: 'by anonymous auth' in OpenLDAP's access "
@@ -842,6 +848,11 @@ def analyze(target: Target, results: Iterable[PortResult]) -> list[Finding]:
             findings.append(LDAP_ANONYMOUS.at(result.port, public, "Without a bind, it showed "
                                               f"entries under {result.ldap['base']}. "
                                               f"{LDAP_ANONYMOUS.why}"))
+        if result.registry and result.registry["open"]:
+            names = result.registry["repositories"]
+            listed = f"repositories {_listed(names)}" if names else "an empty catalog"
+            findings.append(REGISTRY_OPEN.at(result.port, public, "Without a login it listed "
+                                             f"{listed}. {REGISTRY_OPEN.why}"))
         if result.rsync and result.rsync["open"]:
             findings.append(RSYNC_NO_AUTH.at(result.port, public, "Without a password it opened "
                                              f"{', '.join(result.rsync['open'])}. "
