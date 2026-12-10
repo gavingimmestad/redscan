@@ -520,6 +520,14 @@ def _datastore_finding(port: int, facts: dict, public: bool) -> Finding:
     return rule.at(port, public, f"{said}, so it wants a login. {rule.why}")
 
 
+VNC_NO_PASSWORD = Rule(
+    "vnc-no-password", "VNC lets anyone in without a password", "high", "critical",
+    "Set a VNC password or require the system login, and reach VNC over SSH or a VPN "
+    "rather than an open port.", "T1021.005", "CWE-306",
+    "Whoever reaches this port sees the screen and works the keyboard and mouse.")
+_RFB_NONE = 1           # the RFB security type that asks for nothing
+
+
 # --- UDP: services that answered a probe ----------------------------------------
 
 UDP_RESOLVER = Rule(
@@ -586,6 +594,10 @@ def analyze(target: Target, results: Iterable[PortResult]) -> list[Finding]:
         rule = PORT_RULES.get(result.port)
         if result.datastore:
             findings.append(_datastore_finding(result.port, result.datastore, public))
+        elif result.vnc and _RFB_NONE in result.vnc["security"]:   # stands in for exposed-vnc
+            findings.append(VNC_NO_PASSWORD.at(
+                result.port, public, "It offered the security type None, so a viewer "
+                                     f"connects without a password. {VNC_NO_PASSWORD.why}"))
         elif rule:
             findings.append(rule.at(result.port, public))
         if result.banner:

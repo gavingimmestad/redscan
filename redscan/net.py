@@ -394,6 +394,7 @@ class PortResult:
     probe: dict | None = None   # what a UDP probe's reply said, for the audit
     ssh: dict | None = None     # the algorithms an SSH server offers, from inspect_ports
     datastore: dict | None = None   # did a data store or MQTT broker need a login? inspect_ports
+    vnc: dict | None = None     # the RFB security types a VNC server offers, from inspect_ports
 
     @property
     def is_open(self) -> bool:
@@ -990,6 +991,58 @@ def inspect_ssh(ip: str, result: PortResult, hostname: str | None = None,
     result.ssh = ssh_algorithms(ip, result.port, timeout)
 
 
+# --- VNC ------------------------------------------------------------------------
+#
+# A VNC server lists the ways it lets a viewer in before anyone logs in. RedScan reads
+# that list and hangs up without picking one, so no password is ever tried.
+
+def speaks_vnc(result: PortResult) -> bool:
+    """An open port that introduced itself as RFB, or the VNC port without a banner."""
+    banner = result.banner or ""
+    if banner:
+        return banner.startswith("RFB ")
+    return result.is_open and result.proto == "tcp" and result.service == "vnc"
+
+
+def vnc_security(ip: str, port: int, timeout: float = 3.0) -> list[int] | None:
+    """The RFB security types a VNC server offers, or None when it never got that far."""
+    deadline = time.monotonic() + timeout
+    try:
+        with socket.create_connection((ip, port), timeout=timeout) as sock:
+            def take(count: int) -> bytes:
+                data = b""
+                while len(data) < count:
+                    if time.monotonic() >= deadline:
+                        raise OSError("no RFB reply in time")
+                    sock.settimeout(max(deadline - time.monotonic(), 0.01))
+                    chunk = sock.recv(count - len(data))
+                    if not chunk:
+                        raise OSError("closed mid-handshake")
+                    data += chunk
+                return data
+
+            version = re.match(rb"RFB (\d{3})\.(\d{3})\n", take(12))
+            if not version:
+                return None
+            offered = int(version[1]), int(version[2])
+            if offered < (3, 7):             # 3.3: the server picks one type itself
+                sock.sendall(b"RFB 003.003\n")
+                (kind,) = struct.unpack(">I", take(4))
+                return [kind] if kind else None          # 0: refused, a reason follows
+            sock.sendall(b"RFB 003.008\n" if offered >= (3, 8) else b"RFB 003.007\n")
+            count = take(1)[0]
+            return list(take(count)) if count else None  # 0: refused, a reason follows
+    except OSError:
+        return None
+
+
+def inspect_vnc(ip: str, result: PortResult, hostname: str | None = None,
+                timeout: float = 3.0) -> None:
+    """Fill in ``result.vnc`` for one open VNC port."""
+    security = vnc_security(ip, result.port, timeout)
+    result.vnc = {"security": security} if security else None
+
+
 # --- Data stores ----------------------------------------------------------------
 #
 # Redis, Memcached, MongoDB, Elasticsearch and MQTT brokers are often left with no login
@@ -1147,6 +1200,7 @@ def inspect_ports(target: Target, results: Iterable[PortResult],
         r.port in HTTP_PORTS or r.port in TLS_PORTS or r.service in _STARTTLS
         or (r.banner or "").startswith("HTTP/") or unrecognised(r))]
     jobs += [(inspect_ssh, r) for r in results if speaks_ssh(r)]
+    jobs += [(inspect_vnc, r) for r in results if speaks_vnc(r)]
     jobs += [(inspect_datastore, r) for r in results if r.port in DATASTORE_PORTS]
     if not jobs:
         return
