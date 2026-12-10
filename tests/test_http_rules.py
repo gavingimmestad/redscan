@@ -88,4 +88,4 @@ def test_the_prompt_header_is_kept_from_a_real_response():
 
 def test_both_rules_are_listed():
     assert {"http-basic-auth-cleartext", "http-directory-listing"} <= set(audit.RULES)
-    assert len(audit.RULES) == 77
+    assert len(audit.RULES) == 78

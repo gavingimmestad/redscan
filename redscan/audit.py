@@ -269,6 +269,27 @@ HTTP_DOTENV = Rule(
     "every password and key it held.", "T1552.001", "CWE-538",
     "It holds the application's settings, which usually means its database password and "
     "API keys.")
+JENKINS_FILE_READ = Rule(
+    "jenkins-file-read", "Jenkins version whose CLI reads any file (CVE-2024-23897)",
+    "high", "critical",
+    "Upgrade Jenkins to 2.442 or LTS 2.426.3, or later; until then, turn its CLI off.",
+    "T1190", "CWE-22",
+    "Its CLI expands @file arguments, so anyone can read the first lines of any file on the "
+    "controller, and whoever may read Jenkins whole files, its keys and secrets among them.")
+_JENKINS = re.compile(r"(\d+)\.(\d+)(?:\.(\d+))?(?![\d.])")
+
+
+def _jenkins_findings(port: int, version: str, public: bool) -> Iterator[Finding]:
+    """Jenkins by its X-Jenkins header: weekly releases before 2.442, LTS before 2.426.3."""
+    found = _JENKINS.match(version)
+    if not found:
+        return
+    parts = tuple(int(part) for part in found.groups() if part)
+    if parts < ((2, 426, 3) if len(parts) == 3 else (2, 442)):
+        yield JENKINS_FILE_READ.at(port, public, f"Its X-Jenkins header says {found[0]}. "
+                                                 f"{JENKINS_FILE_READ.why}")
+
+
 HTTP_ACTUATOR = Rule(
     "spring-actuator-exposed", "Spring Boot actuator open to anyone", "high", "critical",
     "Expose health alone (management.endpoints.web.exposure.include=health), or move the "
@@ -334,6 +355,7 @@ def _http_findings(port: int, http: dict, over_tls: bool, public: bool) -> Itera
         names = _listed([clean(name, 60) for name in http["dotenv"]])
         yield HTTP_DOTENV.at(port, public, f"GET /.env answered with settings for {names}. "
                                            f"{HTTP_DOTENV.why}")
+    yield from _jenkins_findings(port, headers.get("x-jenkins", ""), public)
     risky = [name for name in http.get("actuator") or () if name in _ACTUATOR_RISKY]
     if risky:
         yield HTTP_ACTUATOR.at(port, public, f"GET /actuator listed {_listed(risky)}. "
