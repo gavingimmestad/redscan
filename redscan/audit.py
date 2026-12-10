@@ -320,6 +320,13 @@ HTTP_ACTUATOR = Rule(
 # The actuator endpoints that leak secrets or take orders; the rest only describe the app.
 _ACTUATOR_RISKY = {"heapdump", "env", "configprops", "logfile", "threaddump", "httptrace",
                    "httpexchanges", "sessions", "jolokia", "gateway", "shutdown"}
+JOB_API_OPEN = Rule(
+    "job-api-no-auth", "Hadoop YARN or Apache Flink runs jobs for anyone", "high", "critical",
+    "Turn on Kerberos (SPNEGO) for YARN's web endpoints, or put Flink's REST API behind a "
+    "proxy that wants a login, since it has none of its own, and keep both off the internet.",
+    "T1190", "CWE-306",
+    "Anyone who reaches it can submit a job, which runs their code on the cluster; botnets "
+    "scan for these to mine cryptocurrency.")
 GRAFANA_ANONYMOUS = Rule(
     "grafana-anonymous", "Grafana lets anyone in without a login", "medium", "high",
     "Turn [auth.anonymous] off in grafana.ini, and share the dashboards meant for everyone "
@@ -390,6 +397,9 @@ def _http_findings(port: int, http: dict, over_tls: bool, public: bool) -> Itera
     if risky:
         yield HTTP_ACTUATOR.at(port, public, f"GET /actuator listed {_listed(risky)}. "
                                              f"{HTTP_ACTUATOR.why}")
+    if http.get("job_api"):
+        yield JOB_API_OPEN.at(port, public, f"{http['job_api']} answered its REST API without "
+                                            f"a login. {JOB_API_OPEN.why}")
     if http.get("grafana_anonymous"):
         yield GRAFANA_ANONYMOUS.at(port, public, "GET /api/search listed dashboards without a "
                                                  f"login. {GRAFANA_ANONYMOUS.why}")

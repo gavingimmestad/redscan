@@ -41,7 +41,7 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   `dnsmasq 2.80`, `nginx 1.24.0`), and the title of every web page it finds.
 - Probes eight UDP services with `-U`: DNS, NTP, NetBIOS, SNMP, IPMI, SSDP, mDNS and
   memcached.
-- Audits every open port against 83 rules, each finding with a severity, a fix, and
+- Audits every open port against 84 rules, each finding with a severity, a fix, and
   MITRE ATT&CK and CWE ids. It checks TLS certificates, protocols and ciphers, STARTTLS
   on mail and FTP, HTTP security headers and cookies, and the algorithms SSH servers
   offer. It asks services how they let people in: whether Redis, Memcached, MongoDB,
@@ -49,11 +49,12 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   want a login, VNC a password, ADB a key, X11 credentials, Jupyter a token, and the
   Docker API, Docker registries, Grafana, SOCKS proxies and RTSP cameras a login; SMBv1
   and SMB signing, NLA on Remote Desktop, LDAP directories anyone can read, anonymous
-  FTP, rsync modules and NFS exports open to anyone, and PHP-FPM, and Node.js or Chrome
-  debuggers, that answer anyone who reaches them. It looks for git repositories and
-  `.env` files in the web root and Spring Boot actuators that hand out memory or
-  settings, and flags web servers, PHP, Node.js, Grafana, RabbitMQ, ZooKeeper and
-  databases past their end of life, and releases with known backdoors or bugs.
+  FTP, rsync modules and NFS exports open to anyone, and PHP-FPM, Node.js or Chrome
+  debuggers, and Hadoop YARN or Apache Flink, that answer anyone who reaches them. It
+  looks for git repositories and `.env` files in the web root and Spring Boot actuators
+  that hand out memory or settings, and flags web servers, PHP, Node.js, Grafana,
+  RabbitMQ, ZooKeeper and databases past their end of life, and releases with known
+  backdoors or bugs.
 - Pings over ICMP or TCP, with loss, jitter, a latency chart and a TTL-based OS guess.
 - Scans several hosts in one run, from the command line, a file, or a subnet: it finds
   the live hosts first, then scans each one.
@@ -479,6 +480,13 @@ After a scan, RedScan looks more closely at what answered:
   `critical` on the internet): a debugger runs whatever code it is handed. What it calls
   itself is saved under `devtools` in `--json`, and Node's version fills the VERSION
   column and is checked for end of life.
+- **Hadoop YARN and Apache Flink** run whatever job their REST API is handed. A web
+  server on 8088 is asked `GET /ws/v1/cluster/info`, and one on 8081, or titled Apache
+  Flink, `GET /config`. One that answers with its version, and so with no login, is
+  flagged `job-api-no-auth` (`high` on a LAN, `critical` on the internet): anyone could
+  run code on the cluster, and botnets look for these to mine on. YARN behind Kerberos
+  answers 401 and is left alone. The answer is saved as `job_api` under `http` in
+  `--json`, and fills the VERSION column when nothing else did.
 - **SOCKS** on 1080 gets a SOCKS5 greeting that offers no login and nothing else. A
   proxy that takes it is flagged `socks-no-auth` (`medium` on a LAN, `critical` on the
   internet) in place of `exposed-proxy`: anyone could relay through it, out to the

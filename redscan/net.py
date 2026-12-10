@@ -947,7 +947,8 @@ def inspect_port(ip: str, result: PortResult, hostname: str | None = None,
     A port nothing is known about is renamed after what it turned out to speak:
     ``https``, ``tls`` or ``http``. A web server is also asked for ``/.git/HEAD``,
     ``/.env`` and ``/actuator``, one that looks like Jupyter whether it runs code without a
-    token, and one that looks like Grafana for its version.
+    token, one that looks like Grafana for its version and whether it lets anyone in, and
+    one that may be Hadoop YARN or Apache Flink whether it takes jobs without a login.
     """
     if not unrecognised(result):
         _inspect_port(ip, result, hostname, timeout)
@@ -981,6 +982,33 @@ def inspect_port(ip: str, result: PortResult, hostname: str | None = None,
                                               hostname, bool(result.tls), timeout)
                 if anonymous is not None:
                     result.http["grafana_anonymous"] = anonymous
+        jobs = job_api(ip, result.port, result.http, hostname, bool(result.tls), timeout)
+        if jobs:
+            result.http["job_api"] = jobs
+            result.version = result.version or jobs
+
+
+# Hadoop YARN's ResourceManager and Apache Flink run whatever job their REST API is handed.
+# One that tells anyone about itself, with no login, takes jobs from anyone the same way.
+# shortcut: YARN is asked on 8088 only, so a ResourceManager moved off it goes unseen;
+# match its redirect to /cluster if that turns out to matter.
+YARN_PORTS, FLINK_PORTS = {8088}, {8081}
+
+
+def job_api(ip: str, port: int, http: dict, hostname: str | None, over_tls: bool,
+            timeout: float = 3.0) -> str | None:
+    """``Hadoop YARN 3.3.6`` or ``Apache Flink 1.18.1``, when either answers with no login."""
+    if port in YARN_PORTS:
+        reply = _http_get(ip, port, "/ws/v1/cluster/info", timeout, hostname, over_tls)
+        found = re.search(rb'"resourceManagerVersion"\s*:\s*"(\d[\w.+-]{0,40})"', reply)
+        if found and b'"clusterInfo"' in reply and re.match(rb"HTTP/\d\.\d 200", reply):
+            return f"Hadoop YARN {found[1].decode()}"
+    if port in FLINK_PORTS or "apache flink" in (http.get("title") or "").lower():
+        reply = _http_get(ip, port, "/config", timeout, hostname, over_tls)
+        found = re.search(rb'"flink-version"\s*:\s*"(\d[\w.+-]{0,40})"', reply)
+        if found and re.match(rb"HTTP/\d\.\d 200", reply):
+            return f"Apache Flink {found[1].decode()}"
+    return None
 
 
 # The whole of a HEAD file, after a chunk size when the reply is chunked.
