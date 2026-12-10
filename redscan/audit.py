@@ -257,6 +257,12 @@ HTTP_DIRECTORY_LISTING = Rule(
     "http-directory-listing", "Web server lists a directory's files", "low", "medium",
     "Turn off automatic indexes (Options -Indexes in Apache, autoindex off in nginx) or "
     "put an index page there.", "T1083", "CWE-548")
+HTTP_GIT = Rule(
+    "http-git-exposed", "Git repository downloadable from the web server", "medium", "high",
+    "Deny every path under /.git/ on the web server, and deploy without the repository in "
+    "the web root.", "T1213.003", "CWE-527",
+    "Anyone can rebuild the source code and its whole history from it, with every password "
+    "or key ever committed.")
 COOKIE_NOT_SECURE = Rule(
     "http-cookie-not-secure", "Cookie on an HTTPS service lacks the Secure flag", "low", "medium",
     "Add Secure, so browsers never send the cookie over plain HTTP.", "T1539", "CWE-614")
@@ -300,6 +306,9 @@ def _http_findings(port: int, http: dict, over_tls: bool, public: bool) -> Itera
         yield HTTP_DIRECTORY_LISTING.at(port, public,
                                         f"The page at / is titled \"{clean(title, 80)}\": "
                                         "anyone can browse the files under it.")
+    if http.get("git_head"):
+        yield HTTP_GIT.at(port, public, f"GET /.git/HEAD answered \"{http['git_head']}\". "
+                                        f"{HTTP_GIT.why}")
     yield from _cookie_findings(port, http.get("cookies", []), over_tls, public)
     redirect = 300 <= status < 400
     if not over_tls and not (redirect and

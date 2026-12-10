@@ -39,14 +39,14 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   it finds.
 - Probes eight UDP services with `-U`: DNS, NTP, NetBIOS, SNMP, IPMI, SSDP, mDNS and
   memcached.
-- Audits every open port against 63 rules. It checks TLS certificates, protocol versions
-  and ciphers, STARTTLS on mail and FTP, HTTP security headers and cookies, the key
-  exchanges, ciphers, MACs and host keys SSH servers offer, whether Redis, Memcached,
-  MongoDB, Elasticsearch and MQTT brokers want a login, whether VNC wants a password,
-  ADB a key, X11 credentials, and the Docker API and SOCKS proxies a login, SMBv1, SMB
-  signing, NLA on Remote Desktop, anonymous FTP, web servers and PHP past their end of
-  life, and banners from releases with known backdoors or bugs. Each finding has a
-  severity, a fix, and MITRE ATT&CK and CWE ids.
+- Audits every open port against 64 rules. It checks TLS certificates, protocol versions
+  and ciphers, STARTTLS on mail and FTP, HTTP security headers and cookies, git
+  repositories left in the web root, the key exchanges, ciphers, MACs and host keys SSH
+  servers offer, whether Redis, Memcached, MongoDB, Elasticsearch and MQTT brokers want
+  a login, whether VNC wants a password, ADB a key, X11 credentials, and the Docker API
+  and SOCKS proxies a login, SMBv1, SMB signing, NLA on Remote Desktop, anonymous FTP,
+  web servers and PHP past their end of life, and banners from releases with known
+  backdoors or bugs. Each finding has a severity, a fix, and MITRE ATT&CK and CWE ids.
 - Pings over ICMP or TCP, with loss, jitter, a latency chart and a TTL-based OS guess.
 - Scans several hosts in one run, from the command line, a file, or a subnet: it finds
   the live hosts first, then scans each one.
@@ -308,7 +308,12 @@ After a scan, RedScan looks more closely at what answered:
   and frame protection, cleartext with no redirect, `Server` headers that give away a
   version, cookies without `Secure` or `HttpOnly`, and a Basic password prompt over
   plain HTTP. A page titled `Index of /` or `Directory listing for /` is flagged as a
-  directory listing.
+  directory listing. Then comes one `GET /.git/HEAD`, with the same Host header: a body
+  that is a git HEAD (`ref: refs/heads/main`, or a commit id) means the repository, its
+  history and whatever was ever committed to it can be downloaded, and is flagged
+  `http-git-exposed` (`medium` on a LAN, `high` on the internet). Sites that answer
+  every path with their home page don't count. The HEAD is saved as `git_head` under
+  `http` in `--json`.
 - **Banners** are checked for SSH protocol 1, OpenSSH releases affected by regreSSHion
   (CVE-2024-6387), and the backdoored vsftpd 2.3.4 and ProFTPD 1.3.3c. Version rules
   can't see distribution backports, so treat a hit as a reason to check the package.

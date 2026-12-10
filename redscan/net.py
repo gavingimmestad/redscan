@@ -926,16 +926,38 @@ def inspect_port(ip: str, result: PortResult, hostname: str | None = None,
     """Fill in ``result.tls`` and ``result.http`` for one open port.
 
     A port nothing is known about is renamed after what it turned out to speak:
-    ``https``, ``tls`` or ``http``.
+    ``https``, ``tls`` or ``http``. A web server is also asked for ``/.git/HEAD``.
     """
     if not unrecognised(result):
         _inspect_port(ip, result, hostname, timeout)
-        return
-    _inspect_port(ip, result, hostname, min(timeout, GUESS_TIMEOUT), guessing=True)
-    if result.tls:
-        result.service = "https" if result.http else "tls"
-    elif result.http:
-        result.service = "http"
+    else:
+        timeout = min(timeout, GUESS_TIMEOUT)
+        _inspect_port(ip, result, hostname, timeout, guessing=True)
+        if result.tls:
+            result.service = "https" if result.http else "tls"
+        elif result.http:
+            result.service = "http"
+    if result.http and result.http["status"] != 400:
+        head = git_head(ip, result.port, hostname, bool(result.tls), timeout)
+        if head:
+            result.http["git_head"] = head
+
+
+_GIT_HEAD = re.compile(rb"(?m)^(ref: refs/[\w./-]{1,100}|[0-9a-f]{40}|[0-9a-f]{64})[ \t\r]*$")
+
+
+def git_head(ip: str, port: int, hostname: str | None, over_tls: bool,
+             timeout: float = 3.0) -> str | None:
+    """The HEAD of a git repository a web server hands out at ``/.git/``, if it does.
+
+    Only a body that is a HEAD counts, ``ref: refs/heads/main`` or a commit id: plenty
+    of sites answer 200 with their home page whatever the path.
+    """
+    reply = _http_get(ip, port, "/.git/HEAD", timeout, hostname, over_tls)
+    if not re.match(rb"HTTP/\d\.\d 200 ", reply):
+        return None
+    head = _GIT_HEAD.search(reply.partition(b"\r\n\r\n")[2][:300])
+    return head[1].decode() if head else None
 
 
 def _inspect_port(ip: str, result: PortResult, hostname: str | None, timeout: float,
@@ -1316,9 +1338,14 @@ def _mqtt_connect() -> bytes:
     return b"\x10" + bytes([len(body)]) + body          # 0x02: clean session, nothing else
 
 
-def _http_get(ip: str, port: int, path: str, timeout: float) -> bytes:
-    """``GET path`` over TLS, which Elasticsearch 8 serves out of the box, then plain HTTP."""
-    host = f"[{ip.partition('%')[0]}]" if ":" in ip else ip
+def _http_get(ip: str, port: int, path: str, timeout: float, hostname: str | None = None,
+              over_tls: bool | None = None) -> bytes:
+    """``GET path`` over TLS, which Elasticsearch 8 serves out of the box, then plain HTTP.
+
+    ``over_tls`` keeps to the one that is known to work, and ``hostname`` goes in the
+    Host header and the TLS server name, as a browser would send them.
+    """
+    host = hostname or (f"[{ip.partition('%')[0]}]" if ":" in ip else ip)
     request = (f"GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: RedScan\r\n"
                "Accept: application/json\r\nConnection: close\r\n\r\n").encode("ascii", "replace")
 
@@ -1328,9 +1355,9 @@ def _http_get(ip: str, port: int, path: str, timeout: float) -> bytes:
         return bool(gap and length and len(body) >= int(length[1]))
 
     def tls(address: tuple, timeout: float) -> ssl.SSLSocket:
-        return _tls_connect(address[0], address[1], "any", None, timeout)
+        return _tls_connect(address[0], address[1], "any", hostname, timeout)
 
-    for connect in (tls, _connect):
+    for connect in {None: (tls, _connect), True: (tls,), False: (_connect,)}[over_tls]:
         reply = _exchange(ip, port, request, whole, timeout, connect)
         if reply.startswith(b"HTTP/"):
             return reply
