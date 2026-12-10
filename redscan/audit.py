@@ -414,6 +414,25 @@ def _dnsmasq_findings(port: int, version: str, public: bool) -> Iterator[Finding
                                           "changing the number, so check the package.")
 
 
+GRAFANA_FILE_READ = Rule(
+    "grafana-file-read", "Grafana version that hands out any file (CVE-2021-43798)",
+    "high", "critical",
+    "Upgrade Grafana: 8.0.7, 8.1.8, 8.2.7 and 8.3.1 closed it, and every later release.",
+    "T1190", "CWE-22",
+    "A plugin URL with ../ in it reads any file Grafana can, grafana.db with its users and "
+    "data source passwords among them, without a login.")
+_GRAFANA = re.compile(r"\bGrafana (\d+)\.(\d+)\.(\d+)")
+_GRAFANA_FIXED = {0: 7, 1: 8, 2: 7, 3: 1}       # 8.x minor: the patch release that fixed it
+
+
+def _grafana_findings(port: int, said: str, public: bool) -> Iterator[Finding]:
+    found = _GRAFANA.search(said)
+    if (found and found[1] == "8" and int(found[2]) in _GRAFANA_FIXED
+            and int(found[3]) < _GRAFANA_FIXED[int(found[2])]):
+        yield GRAFANA_FILE_READ.at(port, public, f"It announces {found[0]}. "
+                                                 f"{GRAFANA_FILE_READ.why}")
+
+
 # --- SSH: what the server offers in its key exchange ----------------------------
 
 SSH_WEAK_KEX = Rule(
@@ -495,12 +514,13 @@ EOL_SOFTWARE = Rule(
     "Its release branch no longer gets security fixes upstream.")
 
 # When each release branch stopped getting security fixes upstream: Apache, nginx, PHP,
-# OpenSSL, MySQL, MariaDB, MongoDB and PostgreSQL from endoflife.date, IIS from the
-# Windows Server release it shipped with (IIS 10 spans 2016 to 2025, so it is never
-# flagged), SQL Server by release, ending with its last service pack. Future dates
-# wait their turn.
-# shortcut: dated 2026-12-02 (the databases 2026-12-09), and a branch released since is
-# never flagged; refresh it from endoflife.date/api/<product>.json once a year.
+# OpenSSL, MySQL, MariaDB, MongoDB, PostgreSQL and Grafana from endoflife.date, IIS from
+# the Windows Server release it shipped with (IIS 10 spans 2016 to 2025, so it is never
+# flagged), SQL Server by release, ending with its last service pack. Future dates wait
+# their turn.
+# shortcut: dated 2026-12-02 (the databases and Grafana 2026-12-09), and a branch
+# released since is never flagged; refresh it from endoflife.date/api/<product>.json
+# once a year.
 _END_OF_LIFE: dict[str, dict[str, str]] = {
     "apache": {"2.2": "2017-07-11", "2.0": "2013-07-10", "1.3": "2010-02-03"},
     "nginx": {"1.29": "2026-05-13", "1.28": "2026-04-14", "1.27": "2025-06-24",
@@ -571,10 +591,20 @@ _END_OF_LIFE: dict[str, dict[str, str]] = {
         "2017": "2027-10-12", "2016": "2026-07-14", "2014": "2024-07-09",
         "2012": "2022-07-12", "2008": "2019-07-09", "2005": "2016-04-12",
         "2000": "2013-04-09"},
+    "grafana": {"13.3": "2027-07-20", "13.2": "2027-05-18", "13.1": "2027-03-20",
+        "13.0": "2027-01-09", "12.4": "2027-05-24", "12.3": "2026-08-19",
+        "12.2": "2026-06-23", "12.1": "2026-04-22", "12.0": "2026-02-05",
+        "11.6": "2026-06-25", "11.5": "2025-10-28", "11.4": "2025-09-05",
+        "11.3": "2025-07-22", "11.2": "2025-05-27", "11.1": "2025-04-23",
+        "11.0": "2025-02-14", "10.4": "2025-06-05", "10.3": "2024-10-23",
+        "10.2": "2024-07-24", "10.1": "2024-01-23", "10.0": "2023-10-24",
+        "9.5": "2024-05-14", "9.4": "2023-06-09", "9.3": "2023-04-06",
+        "9.2": "2023-02-27", "9.1": "2022-11-29", "9.0": "2022-10-11",
+        "8": "2023-06-09", "7": "2022-06-14", "6": "2021-06-08"},
 }
 # A product as a header names it (nginx/1.18.0) or as the VERSION column does (MySQL 8.0.36)
 _ANNOUNCED = re.compile(r"\b(Apache|nginx|PHP|OpenSSL|Microsoft-IIS|MySQL|MariaDB|MongoDB"
-                        r"|PostgreSQL|SQL Server)[/ ](\d[\w.-]{0,30})", re.IGNORECASE)
+                        r"|PostgreSQL|SQL Server|Grafana)[/ ](\d[\w.-]{0,30})", re.IGNORECASE)
 
 
 def _today() -> date:
@@ -865,7 +895,9 @@ def analyze(target: Target, results: Iterable[PortResult]) -> list[Finding]:
             findings.extend(_http_findings(result.port, result.http,
                                            bool(result.tls), public))
         headers = (result.http or {}).get("headers") or {}
-        said = (headers.get("server"), headers.get("x-powered-by"), result.version)
-        findings.extend(_eol_findings(result.port, " ".join(filter(None, said)), public))
+        said = " ".join(filter(None, (headers.get("server"), headers.get("x-powered-by"),
+                                      result.version, (result.http or {}).get("app"))))
+        findings.extend(_eol_findings(result.port, said, public))
         findings.extend(_dnsmasq_findings(result.port, result.version or "", public))
+        findings.extend(_grafana_findings(result.port, said, public))
     return sorted(findings, key=lambda f: (-SEVERITIES.index(f.severity), f.port, f.proto))

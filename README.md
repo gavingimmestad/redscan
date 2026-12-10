@@ -41,7 +41,7 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   web page it finds.
 - Probes eight UDP services with `-U`: DNS, NTP, NetBIOS, SNMP, IPMI, SSDP, mDNS and
   memcached.
-- Audits every open port against 71 rules. It checks TLS certificates, protocol versions
+- Audits every open port against 72 rules. It checks TLS certificates, protocol versions
   and ciphers, STARTTLS on mail and FTP, HTTP security headers and cookies, git
   repositories and `.env` files left in the web root, the key exchanges, ciphers, MACs
   and host keys SSH servers offer, whether Redis, Memcached, MongoDB, Elasticsearch,
@@ -49,9 +49,9 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   a key, X11 credentials, Jupyter a token, and the Docker API, Docker registries and
   SOCKS proxies a login, SMBv1, SMB signing, NLA on Remote Desktop, LDAP directories
   anyone can read, anonymous FTP, rsync modules anyone can copy, NFS exports open to
-  every client, web servers, PHP and databases past their end of life, and banners from
-  releases with known backdoors or bugs. Each finding has a severity, a fix, and MITRE
-  ATT&CK and CWE ids.
+  every client, web servers, PHP, Grafana and databases past their end of life, and
+  banners from releases with known backdoors or bugs. Each finding has a severity, a
+  fix, and MITRE ATT&CK and CWE ids.
 - Pings over ICMP or TCP, with loss, jitter, a latency chart and a TTL-based OS guess.
 - Scans several hosts in one run, from the command line, a file, or a subnet: it finds
   the live hosts first, then scans each one.
@@ -325,7 +325,11 @@ After a scan, RedScan looks more closely at what answered:
   header, a redirect to `/tree` or `/lab`, or Jupyter in its title, is asked
   `GET /api/kernels` as well. A list of kernels, given without a token, is flagged
   `jupyter-no-token` (`high` on a LAN, `critical` on the internet): anyone there can run
-  code.
+  code. One that looks like Grafana, by its title or a redirect to `/login`, is asked
+  `GET /api/health` for its version, which is saved as `app` under `http` and checked
+  for end of life even behind nginx. Grafana 8.0.0 to 8.3.0, short of the patch releases
+  that fixed it, is flagged `grafana-file-read` (CVE-2021-43798, `high` on a LAN,
+  `critical` on the internet): it hands any file to anyone.
 - **Banners** are checked for SSH protocol 1, OpenSSH releases affected by regreSSHion
   (CVE-2024-6387), and the backdoored vsftpd 2.3.4 and ProFTPD 1.3.3c. A DNS server on
   53 is asked for `version.bind`, and dnsmasq before 2.83, the DNS server in many home
@@ -333,10 +337,10 @@ After a scan, RedScan looks more closely at what answered:
   CVE-2017-14491). Version rules can't see distribution backports, so treat a hit as a
   reason to check the package.
 - **End of life**: a `Server` or `X-Powered-By` header that names Apache httpd, nginx,
-  PHP, OpenSSL or IIS, or a MySQL, MariaDB, MongoDB, PostgreSQL or SQL Server version
-  the scan read, on a release branch that no longer gets security fixes upstream is
-  flagged `eol-software`, with the day each branch ended (nginx 1.18 on 2021-04-20, PHP
-  7.4 on 2022-11-28, IIS 8.5 with Windows Server 2012 R2 on 2023-10-10, MySQL 8.0 on
+  PHP, OpenSSL or IIS, or a MySQL, MariaDB, MongoDB, PostgreSQL, SQL Server or Grafana
+  version the scan read, on a release branch that no longer gets security fixes upstream
+  is flagged `eol-software`, with the day each branch ended (nginx 1.18 on 2021-04-20,
+  PHP 7.4 on 2022-11-28, IIS 8.5 with Windows Server 2012 R2 on 2023-10-10, MySQL 8.0 on
   2026-04-30, SQL Server 2016 on 2026-07-14). Azure SQL, which says it is 12.0.2000
   (2014) whatever it runs, is never flagged. The dates come from
   [endoflife.date](https://endoflife.date) and are built in, so nothing is looked up. A

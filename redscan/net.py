@@ -942,7 +942,8 @@ def inspect_port(ip: str, result: PortResult, hostname: str | None = None,
 
     A port nothing is known about is renamed after what it turned out to speak:
     ``https``, ``tls`` or ``http``. A web server is also asked for ``/.git/HEAD`` and
-    ``/.env``, and one that looks like Jupyter whether it runs code without a token.
+    ``/.env``, one that looks like Jupyter whether it runs code without a token, and one
+    that looks like Grafana for its version.
     """
     if not unrecognised(result):
         _inspect_port(ip, result, hostname, timeout)
@@ -964,6 +965,11 @@ def inspect_port(ip: str, result: PortResult, hostname: str | None = None,
             verdict = jupyter_open(ip, result.port, hostname, bool(result.tls), timeout)
             if verdict is not None:
                 result.http["jupyter"] = {"open": verdict}
+        if _grafana_like(result.http):
+            grafana = grafana_version(ip, result.port, hostname, bool(result.tls), timeout)
+            if grafana:
+                result.http["app"] = f"Grafana {grafana}"     # nginx may hold the VERSION
+                result.version = result.version or result.http["app"]
 
 
 # The whole of a HEAD file, after a chunk size when the reply is chunked.
@@ -1015,6 +1021,22 @@ def _jupyter_like(http: dict) -> bool:
     return (headers.get("server", "").startswith("TornadoServer")
             or bool(re.search(r"/(?:tree|lab)/?(?:\?|$)", headers.get("location", "")))
             or "jupyter" in (http.get("title") or "").lower())
+
+
+def _grafana_like(http: dict) -> bool:
+    """Grafana's title, or the redirect to /login that it answers / with."""
+    location = (http.get("headers") or {}).get("location", "")
+    return ("grafana" in (http.get("title") or "").lower()
+            or bool(re.fullmatch(r"(?:https?://[^/]+)?(?:/[\w.-]+)*/login/?", location)))
+
+
+def grafana_version(ip: str, port: int, hostname: str | None, over_tls: bool,
+                    timeout: float = 3.0) -> str | None:
+    """The version Grafana's health check gives anyone, if it is Grafana."""
+    body = _http_get(ip, port, "/api/health", timeout, hostname, over_tls).partition(
+        b"\r\n\r\n")[2]
+    found = re.search(rb'"version"\s*:\s*"(\d+\.\d+\.\d+[\w.+-]{0,20})"', body)
+    return found[1].decode() if found and b'"database"' in body else None
 
 
 def jupyter_open(ip: str, port: int, hostname: str | None, over_tls: bool,
