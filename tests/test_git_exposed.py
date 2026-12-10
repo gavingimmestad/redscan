@@ -71,7 +71,7 @@ def test_the_question_goes_to_the_same_site_as_the_front_page(request):
     port = site(request, {"/": (200, HOME, b""), "/.git/HEAD": (200, b"ref: refs/heads/x\n", b"")},
                 hosts=hosts)
     inspected(port, "shop.example.test")
-    assert hosts == ["shop.example.test"] * 3        # GET /, /.git/HEAD and /.env
+    assert hosts == ["shop.example.test"] * 4        # GET /, /.git/HEAD, /.env, /actuator
 
 
 @pytest.mark.parametrize("head, body, extra", [

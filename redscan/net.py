@@ -944,9 +944,9 @@ def inspect_port(ip: str, result: PortResult, hostname: str | None = None,
     """Fill in ``result.tls`` and ``result.http`` for one open port.
 
     A port nothing is known about is renamed after what it turned out to speak:
-    ``https``, ``tls`` or ``http``. A web server is also asked for ``/.git/HEAD`` and
-    ``/.env``, one that looks like Jupyter whether it runs code without a token, and one
-    that looks like Grafana for its version.
+    ``https``, ``tls`` or ``http``. A web server is also asked for ``/.git/HEAD``,
+    ``/.env`` and ``/actuator``, one that looks like Jupyter whether it runs code without a
+    token, and one that looks like Grafana for its version.
     """
     if not unrecognised(result):
         _inspect_port(ip, result, hostname, timeout)
@@ -964,6 +964,9 @@ def inspect_port(ip: str, result: PortResult, hostname: str | None = None,
         names = dotenv_names(ip, result.port, hostname, bool(result.tls), timeout)
         if names:
             result.http["dotenv"] = names
+        endpoints = actuator_endpoints(ip, result.port, hostname, bool(result.tls), timeout)
+        if endpoints:
+            result.http["actuator"] = endpoints
         if _jupyter_like(result.http):
             verdict = jupyter_open(ip, result.port, hostname, bool(result.tls), timeout)
             if verdict is not None:
@@ -1016,6 +1019,22 @@ def dotenv_names(ip: str, port: int, hostname: str | None, over_tls: bool,
     if not lines or not found[0] or len(names) < 2 or 2 * sum(map(bool, found)) < len(lines):
         return None
     return names[:50]
+
+
+_ACTUATOR_HREF = re.compile(rb'"href"\s*:\s*"[^"]{0,200}?/actuator/([\w-]{1,40})')
+
+
+def actuator_endpoints(ip: str, port: int, hostname: str | None, over_tls: bool,
+                       timeout: float = 3.0) -> list[str] | None:
+    """The endpoints a Spring Boot actuator lists at ``/actuator``, if one does.
+
+    Only ``health`` is listed out of the box.
+    """
+    head, _, body = _http_get(ip, port, "/actuator", timeout, hostname,
+                              over_tls).partition(b"\r\n\r\n")
+    if not re.match(rb"HTTP/\d\.\d 200\b", head) or b'"_links"' not in body:
+        return None
+    return [name.decode() for name in dict.fromkeys(_ACTUATOR_HREF.findall(body))][:40] or None
 
 
 def _jupyter_like(http: dict) -> bool:

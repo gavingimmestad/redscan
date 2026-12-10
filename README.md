@@ -41,7 +41,7 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   web page it finds.
 - Probes eight UDP services with `-U`: DNS, NTP, NetBIOS, SNMP, IPMI, SSDP, mDNS and
   memcached.
-- Audits every open port against 74 rules, each finding with a severity, a fix, and
+- Audits every open port against 75 rules, each finding with a severity, a fix, and
   MITRE ATT&CK and CWE ids. It checks TLS certificates, protocols and ciphers, STARTTLS
   on mail and FTP, HTTP security headers and cookies, and the algorithms SSH servers
   offer. It asks services how they let people in: whether Redis, Memcached, MongoDB,
@@ -50,9 +50,10 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   registries and SOCKS proxies a login; SMBv1 and SMB signing, NLA on Remote Desktop,
   LDAP directories anyone can read, anonymous FTP, rsync modules and NFS exports open to
   anyone, and PHP-FPM, and Node.js or Chrome debuggers, that answer anyone who reaches
-  them. It looks for git repositories and `.env` files in the web root, and flags web
-  servers, PHP, Node.js, Grafana and databases past their end of life, and releases with
-  known backdoors or bugs.
+  them. It looks for git repositories and `.env` files in the web root and Spring Boot
+  actuators that hand out memory or settings, and flags web servers, PHP, Node.js,
+  Grafana and databases past their end of life, and releases with known backdoors or
+  bugs.
 - Pings over ICMP or TCP, with loss, jitter, a latency chart and a TTL-based OS guess.
 - Scans several hosts in one run, from the command line, a file, or a subnet: it finds
   the live hosts first, then scans each one.
@@ -322,7 +323,11 @@ After a scan, RedScan looks more closely at what answered:
   `http` in `--json`. After it, one `GET /.env`: a body that reads as settings
   (`DB_PASSWORD=...`) from its first line is flagged `http-dotenv-exposed` (`high` on a
   LAN, `critical` on the internet). Only the names it sets are kept, as `dotenv` under
-  `http`, never the values.
+  `http`, never the values. Last, one `GET /actuator`: a Spring Boot actuator that lists
+  `heapdump`, `env`, `configprops`, `logfile`, `shutdown`, `gateway` or another endpoint
+  that hands out secrets or takes orders is flagged `spring-actuator-exposed` (`high` on
+  a LAN, `critical` on the internet). Out of the box it lists only `health`. The list is
+  saved as `actuator` under `http`.
 - **Jupyter**: a web server that looks like Jupyter, by Tornado's `Server` header, a
   redirect to `/tree` or `/lab`, or Jupyter in its title, is asked `GET /api/kernels` as
   well. A list of kernels, given without a token, is flagged `jupyter-no-token` (`high`

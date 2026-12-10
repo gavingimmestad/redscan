@@ -269,6 +269,16 @@ HTTP_DOTENV = Rule(
     "every password and key it held.", "T1552.001", "CWE-538",
     "It holds the application's settings, which usually means its database password and "
     "API keys.")
+HTTP_ACTUATOR = Rule(
+    "spring-actuator-exposed", "Spring Boot actuator open to anyone", "high", "critical",
+    "Expose health alone (management.endpoints.web.exposure.include=health), or move the "
+    "actuator to a management port behind Spring Security.", "T1552", "CWE-200",
+    "Between them they hand out the application's memory with the passwords, keys and "
+    "session tokens in it (heapdump), its settings (env, configprops) and logs, or control "
+    "of it (shutdown, gateway, jolokia).")
+# The actuator endpoints that leak secrets or take orders; the rest only describe the app.
+_ACTUATOR_RISKY = {"heapdump", "env", "configprops", "logfile", "threaddump", "httptrace",
+                   "httpexchanges", "sessions", "jolokia", "gateway", "shutdown"}
 JUPYTER_OPEN = Rule(
     "jupyter-no-token", "Jupyter runs code for anyone", "high", "critical",
     "Set a token or a password (jupyter server password), never start it with an empty "
@@ -324,6 +334,10 @@ def _http_findings(port: int, http: dict, over_tls: bool, public: bool) -> Itera
         names = _listed([clean(name, 60) for name in http["dotenv"]])
         yield HTTP_DOTENV.at(port, public, f"GET /.env answered with settings for {names}. "
                                            f"{HTTP_DOTENV.why}")
+    risky = [name for name in http.get("actuator") or () if name in _ACTUATOR_RISKY]
+    if risky:
+        yield HTTP_ACTUATOR.at(port, public, f"GET /actuator listed {_listed(risky)}. "
+                                             f"{HTTP_ACTUATOR.why}")
     if (http.get("jupyter") or {}).get("open"):
         yield JUPYTER_OPEN.at(port, public, "GET /api/kernels answered without a token. "
                                             f"{JUPYTER_OPEN.why}")
