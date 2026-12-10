@@ -1404,16 +1404,17 @@ def inspect_x11(ip: str, result: PortResult, hostname: str | None = None,
 # at all. Each gets one request that needs a login when one is set, and only the verdict
 # is kept: a PING, memcached's version, MongoDB's database list (the names are thrown
 # away), Elasticsearch's GET / and an MQTT CONNECT with no user name. PostgreSQL gets a
-# startup message for its usual superuser, and says whether it wants a password, and
-# InfluxDB a SHOW DATABASES.
+# startup message for its usual superuser, and says whether it wants a password,
+# InfluxDB a SHOW DATABASES and Kibana a search of its saved objects.
 
 _MONGO_PORTS = {27017, 27018}
 _ELASTIC_PORTS = {9200}
 _MQTT_PORTS = {1883}
 _POSTGRES_PORTS = {5432}
 _INFLUX_PORTS = {8086}
+_KIBANA_PORTS = {5601}
 DATASTORE_PORTS = {6379, 11211, *_MONGO_PORTS, *_ELASTIC_PORTS, *_MQTT_PORTS, *_POSTGRES_PORTS,
-                   *_INFLUX_PORTS}
+                   *_INFLUX_PORTS, *_KIBANA_PORTS}
 _ASKED = {6379: "PING", 11211: "version"}
 _CONNACK = {0: "accepted", 4: "bad user name or password", 5: "not authorized"}
 
@@ -1538,6 +1539,8 @@ def datastore_login(ip: str, port: int, timeout: float = 3.0) -> dict | None:
         return postgres_login(ip, port, timeout)
     if port in _INFLUX_PORTS:
         return influx_login(ip, port, timeout)
+    if port in _KIBANA_PORTS:
+        return kibana_login(ip, port, timeout)
     if port not in _ASKED:
         return None
     raw = _exchange(ip, port, _ASKED[port].encode() + b"\r\n", lambda r: b"\n" in r, timeout)
@@ -1608,6 +1611,21 @@ def influx_login(ip: str, port: int, timeout: float = 3.0) -> dict | None:
         return {"open": False, "reply": f"HTTP {status[1].decode()}", **facts}
     if status[1] == b"200" and b'"results"' in body:
         return {"open": True, "reply": "its list of databases", **facts}
+    return None
+
+
+def kibana_login(ip: str, port: int, timeout: float = 3.0) -> dict | None:
+    """Whether Kibana shows its saved objects, and so Elasticsearch's data, without a login.
+
+    One that wants a login settles nothing: a login page is how Kibana ought to look.
+    """
+    head, _, body = _http_get(ip, port, "/api/saved_objects/_find?type=index-pattern&per_page=1",
+                              timeout).partition(b"\r\n\r\n")
+    status = re.match(rb"HTTP/\d\.\d (\d{3})", head)
+    if (status and status[1] == b"200" and re.search(rb"(?im)^kbn-name:", head)
+            and b'"saved_objects"' in body):
+        return {"open": True, "asked": "GET /api/saved_objects/_find",
+                "reply": "its saved objects"}
     return None
 
 
