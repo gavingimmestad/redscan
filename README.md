@@ -16,7 +16,7 @@ PORT       STATE  SERVICE     LATENCY  VERSION           INFO
 11211/udp  open   memcached    0.1 ms  memcached 1.6.21  VERSION 1.6.21
 
 4 ports in 1.02s: 4 open, 0 closed, 0 filtered.
-7 UDP services probed: 1 open, 3 closed, 3 silent (open|filtered).
+8 UDP services probed: 1 open, 3 closed, 4 silent (open|filtered).
 
 Audit: 8 findings (3 medium, 3 low, 2 info), risk 27/100 (medium)
 
@@ -41,17 +41,17 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   web page it finds.
 - Probes eight UDP services with `-U`: DNS, NTP, NetBIOS, SNMP, IPMI, SSDP, mDNS and
   memcached.
-- Audits every open port against 72 rules. It checks TLS certificates, protocol versions
-  and ciphers, STARTTLS on mail and FTP, HTTP security headers and cookies, git
-  repositories and `.env` files left in the web root, the key exchanges, ciphers, MACs
-  and host keys SSH servers offer, whether Redis, Memcached, MongoDB, Elasticsearch,
-  Kibana, PostgreSQL, InfluxDB and MQTT brokers want a login, whether VNC wants a
+- Audits every open port against 72 rules, each finding with a severity, a fix, and
+  MITRE ATT&CK and CWE ids. It checks TLS certificates, protocols and ciphers, STARTTLS
+  on mail and FTP, HTTP security headers and cookies, and the algorithms SSH servers
+  offer. It asks services how they let people in: whether Redis, Memcached, MongoDB,
+  Elasticsearch, Kibana, PostgreSQL, InfluxDB and MQTT brokers want a login, VNC a
   password, ADB a key, X11 credentials, Jupyter a token, and the Docker API, Docker
-  registries and SOCKS proxies a login, SMBv1, SMB signing, NLA on Remote Desktop, LDAP
-  directories anyone can read, anonymous FTP, rsync modules anyone can copy, NFS exports
-  open to every client, web servers, PHP, Grafana and databases past their end of life,
-  and banners from releases with known backdoors or bugs. Each finding has a severity, a
-  fix, and MITRE ATT&CK and CWE ids.
+  registries and SOCKS proxies a login; SMBv1 and SMB signing, NLA on Remote Desktop,
+  LDAP directories anyone can read, anonymous FTP, and rsync modules and NFS exports
+  open to anyone. It looks for git repositories and `.env` files in the web root, and
+  flags web servers, PHP, Grafana and databases past their end of life, and releases
+  with known backdoors or bugs.
 - Pings over ICMP or TCP, with loss, jitter, a latency chart and a TTL-based OS guess.
 - Scans several hosts in one run, from the command line, a file, or a subnet: it finds
   the live hosts first, then scans each one.
