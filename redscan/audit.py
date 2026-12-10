@@ -620,6 +620,12 @@ RDP_NO_NLA = Rule(
     "Authentication'.", "T1021.001", "CWE-306",
     "Without it the server starts a session and draws its login screen for anyone, before "
     "any credentials: the ground pre-auth exploits such as BlueKeep (CVE-2019-0708) need.")
+RSYNC_NO_AUTH = Rule(
+    "rsync-no-auth", "rsync module open without a password", "medium", "high",
+    "Give each module auth users and a secrets file, or hosts allow for the hosts that "
+    "need it. Leave a module open only when it is meant to be public, as on a mirror.",
+    "T1039", "CWE-306",
+    "Anyone can copy its files, and write to it unless it is read only.")
 FTP_ANONYMOUS = Rule(
     "ftp-anonymous", "FTP lets anyone log in as anonymous", "medium", "high",
     "Turn anonymous logins off (anonymous_enable=NO in vsftpd). If the server is there to "
@@ -730,6 +736,10 @@ def analyze(target: Target, results: Iterable[PortResult]) -> list[Finding]:
         if result.ftp and result.ftp["anonymous"]:
             findings.append(FTP_ANONYMOUS.at(result.port, public, "It took USER anonymous "
                                              f"with 230, logged in. {FTP_ANONYMOUS.why}"))
+        if result.rsync and result.rsync["open"]:
+            findings.append(RSYNC_NO_AUTH.at(result.port, public, "Without a password it opened "
+                                             f"{', '.join(result.rsync['open'])}. "
+                                             f"{RSYNC_NO_AUTH.why}"))
         if result.starttls is False:
             findings.append(TLS_NOT_OFFERED.at(result.port, public))
         if result.tls:

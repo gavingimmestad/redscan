@@ -402,6 +402,7 @@ class PortResult:
     docker: dict | None = None  # does the Docker API answer without credentials? inspect_ports
     socks: dict | None = None   # does a SOCKS5 proxy go on without a login? inspect_ports
     rdp: dict | None = None     # does Remote Desktop require NLA? inspect_ports
+    rsync: dict | None = None   # the modules an rsync daemon opens with no password
 
     @property
     def is_open(self) -> bool:
@@ -1546,6 +1547,49 @@ def inspect_rdp(ip: str, result: PortResult, hostname: str | None = None,
     result.rdp = None if required is None else {"nla": required}
 
 
+# --- rsync ----------------------------------------------------------------------
+#
+# An rsync daemon lists the modules it shares to anyone who asks, and tells a client
+# that names one whether it wants a password (@RSYNCD: AUTHREQD) or not (@RSYNCD: OK)
+# before any file moves. RedScan hangs up after the answer.
+
+RSYNC_PORTS = {873}
+_RSYNC_MODULES_ASKED = 10            # a connection each
+_RSYNC_LAST = (b"@RSYNCD: OK", b"@RSYNCD: AUTHREQD", b"@RSYNCD: EXIT", b"@ERROR")
+
+
+def _rsync_ask(ip: str, port: int, what: bytes, timeout: float) -> list[bytes] | None:
+    """Greet an rsync daemon, ask for ``what``, and return the lines after its greeting."""
+    def done(reply: bytes) -> bool:
+        return any(line.startswith(_RSYNC_LAST) for line in reply.split(b"\n")[1:-1])
+
+    reply = _exchange(ip, port, b"@RSYNCD: 31.0\n" + what + b"\n", done, timeout)
+    lines = [line.rstrip(b"\r") for line in reply.split(b"\n")]
+    return lines[1:] if lines[0].startswith(b"@RSYNCD: ") else None
+
+
+def rsync_modules(ip: str, port: int, timeout: float = 3.0) -> dict | None:
+    """The modules an rsync daemon lists, and which of them it opens with no password."""
+    listing = _rsync_ask(ip, port, b"#list", timeout)
+    if listing is None:
+        return None
+    names = [line.split(b"\t")[0].strip() for line in listing        # "name<tab>comment"
+             if b"\t" in line and not line.startswith(b"@")]
+    names = [name for name in names if name][:_RSYNC_MODULES_ASKED]
+    opened = [name for name in names
+              if b"@RSYNCD: OK" in (_rsync_ask(ip, port, name, timeout) or [])]
+
+    def shown(name: bytes) -> str:
+        return clean(name.decode("utf-8", "replace"), 40)
+    return {"modules": [shown(name) for name in names], "open": [shown(name) for name in opened]}
+
+
+def inspect_rsync(ip: str, result: PortResult, hostname: str | None = None,
+                  timeout: float = 3.0) -> None:
+    """Fill in ``result.rsync`` for one open rsync daemon."""
+    result.rsync = rsync_modules(ip, result.port, timeout)
+
+
 def warm_tls() -> None:
     """Build the TLS contexts before any thread needs one: catch_warnings is not thread-safe.
 
@@ -1577,6 +1621,8 @@ def inspect_ports(target: Target, results: Iterable[PortResult],
     jobs += [(inspect_docker, r) for r in results if r.port in DOCKER_PORTS]
     jobs += [(inspect_socks, r) for r in results if r.port in SOCKS_PORTS]
     jobs += [(inspect_rdp, r) for r in results if r.port in RDP_PORTS]
+    jobs += [(inspect_rsync, r) for r in results
+             if r.port in RSYNC_PORTS or (r.banner or "").startswith("@RSYNCD:")]
     if not jobs:
         return
     warm_tls()
