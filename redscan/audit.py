@@ -745,10 +745,12 @@ def _confirmed(result: PortResult, public: bool) -> Finding | None:
         return SOCKS_NO_AUTH.at(result.port, public, "It took a SOCKS5 greeting that offered "
                                 f"no login. {SOCKS_NO_AUTH.why}")
     if result.docker and result.docker["open"]:
-        rule, engine = RULES["exposed-docker-api"], result.docker.get("version")
+        tls, engine = result.docker.get("tls"), result.docker.get("version")
+        rule = DOCKER_ANY_CLIENT if tls else RULES["exposed-docker-api"]
         said = f"{engine}, API {result.docker['api']}" if engine else f"API {result.docker['api']}"
-        return rule.at(result.port, public, f"It answered GET /version with no credentials "
-                       f"({said}). {rule.why}")
+        how = "over TLS with no client certificate" if tls else "with no credentials"
+        return rule.at(result.port, public, f"It answered GET /version {how} ({said}). "
+                       f"{rule.why}")
     return None
 
 SMB_V1 = Rule(
@@ -769,6 +771,12 @@ RDP_NO_NLA = Rule(
     "Authentication'.", "T1021.001", "CWE-306",
     "Without it the server starts a session and draws its login screen for anyone, before "
     "any credentials: the ground pre-auth exploits such as BlueKeep (CVE-2019-0708) need.")
+DOCKER_ANY_CLIENT = Rule(
+    "docker-api-no-client-cert", "Docker API over TLS takes any client", "high", "critical",
+    "Start dockerd with --tlsverify and a --tlscacert, so only clients holding a "
+    "certificate it signed get in.", "T1610", "CWE-306",
+    "TLS without --tlsverify only encrypts: whoever reaches the port can still start "
+    "privileged containers and take over the host.")
 NFS_WORLD = Rule(
     "nfs-world-export", "NFS export open to every client", "high", "critical",
     "Export each directory to the hosts that need it, by name or subnet and never to *, "

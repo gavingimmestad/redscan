@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import contextlib
 import socketserver
+import ssl
 import threading
 
 import pytest
+from test_git_exposed import CERT, site
 
 from redscan import audit, net
 from redscan.net import PortResult, Target
@@ -71,6 +73,35 @@ def test_anything_else_settles_nothing(request, status, body):
     assert net.docker_api("127.0.0.1", port, timeout=1.0) is None
 
 
+def test_tls_without_tlsverify_answers_anyone_and_says_so(request):
+    assert {2375, 2376} <= net.DOCKER_PORTS
+    port = site(request, {"/version": (200, VERSION, None)}, tls=True)
+    assert net.docker_api("127.0.0.1", port, timeout=1.0) == {
+        "open": True, "api": "1.47", "version": "Docker 27.3.1", "tls": True}
+
+
+def test_tls_that_wants_a_client_certificate_settles_nothing(request):
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(CERT)
+    context.load_verify_locations(CERT)
+    context.verify_mode = ssl.CERT_REQUIRED                     # dockerd --tlsverify
+
+    class Handler(socketserver.BaseRequestHandler):
+        def handle(self):
+            with contextlib.suppress(OSError):
+                with context.wrap_socket(self.request, server_side=True) as tls:
+                    tls.recv(4096)
+                    tls.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n%s"
+                                % (len(VERSION), VERSION))
+
+    server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
+    request.addfinalizer(server.server_close)
+    request.addfinalizer(server.shutdown)
+    assert net.docker_api("127.0.0.1", server.server_address[1], timeout=1.0) is None
+
+
 def test_inspection_asks_the_docker_port(request, monkeypatch):
     port = docker(request, b"200 OK", VERSION)
     monkeypatch.setattr(net, "DOCKER_PORTS", {port})
@@ -94,6 +125,16 @@ def test_an_answer_backs_the_port_rule_with_what_the_daemon_said():
                                  "(Docker 27.3.1, API 1.47). Whoever reaches this port")
     [bare] = findings(LAN, {"open": True, "api": "1.41"})
     assert bare.detail.startswith("It answered GET /version with no credentials (API 1.41).")
+
+
+def test_tls_that_takes_any_client_is_its_own_finding():
+    facts = {"open": True, "api": "1.47", "version": "Docker 27.3.1", "tls": True}
+    [lan] = audit.analyze(LAN, [PortResult(2376, "open", "docker-s", docker=facts)])
+    [wan] = audit.analyze(WAN, [PortResult(2376, "open", "docker-s", docker=facts)])
+    assert (lan.id, lan.severity, wan.severity) == ("docker-api-no-client-cert", "high",
+                                                    "critical")
+    assert lan.detail.startswith("It answered GET /version over TLS with no client "
+                                 "certificate (Docker 27.3.1, API 1.47). TLS without")
 
 
 @pytest.mark.parametrize("facts", [None, {"open": False}])

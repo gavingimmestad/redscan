@@ -41,7 +41,7 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   web page it finds.
 - Probes eight UDP services with `-U`: DNS, NTP, NetBIOS, SNMP, IPMI, SSDP, mDNS and
   memcached.
-- Audits every open port against 75 rules, each finding with a severity, a fix, and
+- Audits every open port against 76 rules, each finding with a severity, a fix, and
   MITRE ATT&CK and CWE ids. It checks TLS certificates, protocols and ciphers, STARTTLS
   on mail and FTP, HTTP security headers and cookies, and the algorithms SSH servers
   offer. It asks services how they let people in: whether Redis, Memcached, MongoDB,
@@ -432,9 +432,13 @@ After a scan, RedScan looks more closely at what answered:
   answers Success, as one opened up with `xhost +` does, is flagged `x11-no-auth`
   (`high` on a LAN, `critical` on the internet) in place of `exposed-x11`. RedScan
   closes the connection at once. The answer is saved under `x11` in `--json`.
-- **Docker** on 2375 gets a `GET /version` with no credentials. A daemon that answers
-  is open to anyone who reaches it, and `exposed-docker-api` says so with the engine
-  and API version it gave, which fills the VERSION column too. The answer is saved
+- **Docker** on 2375, and on 2376 over TLS with no client certificate, gets a
+  `GET /version` with no credentials. A daemon that answers is open to anyone who
+  reaches it, and `exposed-docker-api` says so with the engine and API version it gave,
+  which fills the VERSION column too. On 2376 that means the daemon was started with
+  `--tls` but not `--tlsverify`: it encrypts and still takes any client, and is flagged
+  `docker-api-no-client-cert` (`high` on a LAN, `critical` on the internet). One that
+  wants a certificate ends the handshake, and nothing is flagged. The answer is saved
   under `docker` in `--json`.
 - **Docker registries** on 5000 are asked for their catalog, `GET /v2/_catalog`, with no
   credentials. One that lists its repositories is flagged `registry-no-auth` (`high` on

@@ -1665,17 +1665,23 @@ def inspect_datastore(ip: str, result: PortResult, hostname: str | None = None,
 
 
 # --- Docker ---------------------------------------------------------------------
+#
+# 2376 is the API over TLS. Started with --tls but not --tlsverify, the daemon encrypts
+# and still takes any client, certificate or none.
 
-DOCKER_PORTS = {2375}
+DOCKER_PORTS = {2375, 2376}
 
 
 def docker_api(ip: str, port: int, timeout: float = 3.0) -> dict | None:
     """What the Docker API on a port says to ``GET /version``, asked with no credentials.
 
-    ``{"open": True, "api": "1.47", "version": "Docker 27.3.1"}`` when it answered,
-    ``{"open": False}`` when it wanted a login, None when the reply settled nothing.
+    ``{"open": True, "api": "1.47", "version": "Docker 27.3.1"}`` when it answered, with
+    ``"tls": True`` when that was over TLS, ``{"open": False}`` when it wanted a login,
+    None when the reply settled nothing.
     """
-    reply = _http_get(ip, port, "/version", timeout)
+    reply = _http_get(ip, port, "/version", timeout, over_tls=True)
+    tls = bool(reply)
+    reply = reply or _http_get(ip, port, "/version", timeout, over_tls=False)
     status = re.match(rb"HTTP/\d\.\d (\d{3})", reply)
     if status and status[1] in (b"401", b"403"):
         return {"open": False}
@@ -1687,6 +1693,8 @@ def docker_api(ip: str, port: int, timeout: float = 3.0) -> dict | None:
     number = re.search(rb'"Version"\s*:\s*"(\d[\w.+~-]{0,40})"', body)   # the engine's is first
     if number:
         facts["version"] = f"{'Podman' if b'Podman' in body else 'Docker'} {number[1].decode()}"
+    if tls:
+        facts["tls"] = True
     return facts
 
 
