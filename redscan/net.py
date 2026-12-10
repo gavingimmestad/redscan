@@ -396,6 +396,7 @@ class PortResult:
     datastore: dict | None = None   # did a data store or MQTT broker need a login? inspect_ports
     vnc: dict | None = None     # the RFB security types a VNC server offers, from inspect_ports
     smb: dict | None = None     # SMB dialect, signing and SMBv1, from inspect_ports
+    ftp: dict | None = None     # does FTP let anonymous in? inspect_ports
 
     @property
     def is_open(self) -> bool:
@@ -668,6 +669,24 @@ _STARTTLS = {
 }
 
 
+def _say(sock: socket.socket, say: bytes, reply: re.Pattern, service: str,
+         timeout: float) -> re.Match:
+    """Send a line, or nothing, and read until ``reply`` matches. OSError if it never does."""
+    sock.settimeout(timeout)
+    sock.sendall(say)
+    deadline = time.monotonic() + timeout
+    raw = b""
+    while not (answer := reply.search(raw)):
+        if len(raw) > 8192 or time.monotonic() >= deadline:
+            raise OSError(f"no {service} reply")
+        sock.settimeout(max(deadline - time.monotonic(), 0.01))
+        chunk = sock.recv(1024)
+        if not chunk:
+            raise OSError(f"{service} hung up")
+        raw += chunk
+    return answer
+
+
 def _ask_for_tls(sock: socket.socket, service: str, timeout: float) -> None:
     """Talk a plaintext service up to the moment a TLS handshake can start.
 
@@ -676,18 +695,7 @@ def _ask_for_tls(sock: socket.socket, service: str, timeout: float) -> None:
     """
     script = _STARTTLS[service]
     for step, (say, reply, wanted) in enumerate(script, start=1):
-        sock.settimeout(timeout)
-        sock.sendall(say)
-        deadline = time.monotonic() + timeout
-        raw = b""
-        while not (answer := reply.search(raw)):
-            if len(raw) > 8192 or time.monotonic() >= deadline:
-                raise OSError(f"no {service} reply")
-            sock.settimeout(max(deadline - time.monotonic(), 0.01))
-            chunk = sock.recv(1024)
-            if not chunk:
-                raise OSError(f"{service} hung up")
-            raw += chunk
+        answer = _say(sock, say, reply, service, timeout)
         if answer[1].upper() != wanted:
             # 421 is "closing the connection": too busy to say, rather than no.
             refused = step == len(script) and answer[1] != b"421"
@@ -1169,6 +1177,34 @@ def inspect_smb(ip: str, result: PortResult, hostname: str | None = None,
     result.smb = smb_negotiate(ip, result.port, timeout)
 
 
+# --- FTP ------------------------------------------------------------------------
+
+def ftp_anonymous(ip: str, port: int, timeout: float = 3.0) -> bool | None:
+    """Does an FTP server let ``anonymous`` log in? None when it never said either way.
+
+    Nothing is listed or fetched: on a yes, RedScan says QUIT and leaves.
+    """
+    try:
+        with socket.create_connection((ip, port), timeout=timeout) as sock:
+            if _say(sock, b"", _CODE, "ftp", timeout)[1] != b"220":
+                return None
+            code = _say(sock, b"USER anonymous\r\n", _CODE, "ftp", timeout)[1]
+            if code == b"331":                       # RFC 1635: any address will do
+                code = _say(sock, b"PASS anonymous@\r\n", _CODE, "ftp", timeout)[1]
+            with contextlib.suppress(OSError):
+                sock.sendall(b"QUIT\r\n")
+    except OSError:
+        return None
+    return True if code == b"230" else False if code.startswith(b"5") else None
+
+
+def inspect_ftp(ip: str, result: PortResult, hostname: str | None = None,
+                timeout: float = 3.0) -> None:
+    """Fill in ``result.ftp`` for one open FTP port."""
+    anonymous = ftp_anonymous(ip, result.port, timeout)
+    result.ftp = None if anonymous is None else {"anonymous": anonymous}
+
+
 # --- Data stores ----------------------------------------------------------------
 #
 # Redis, Memcached, MongoDB, Elasticsearch and MQTT brokers are often left with no login
@@ -1328,6 +1364,7 @@ def inspect_ports(target: Target, results: Iterable[PortResult],
     jobs += [(inspect_ssh, r) for r in results if speaks_ssh(r)]
     jobs += [(inspect_vnc, r) for r in results if speaks_vnc(r)]
     jobs += [(inspect_smb, r) for r in results if r.port in SMB_PORTS]
+    jobs += [(inspect_ftp, r) for r in results if r.service == "ftp"]
     jobs += [(inspect_datastore, r) for r in results if r.port in DATASTORE_PORTS]
     if not jobs:
         return

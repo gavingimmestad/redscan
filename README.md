@@ -38,12 +38,12 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   `Server` headers (`OpenSSH 9.6p1`, `nginx 1.24.0`), and the title of every web page
   it finds.
 - Probes seven UDP services with `-U`: DNS, NTP, NetBIOS, SNMP, SSDP, mDNS and memcached.
-- Audits every open port against 56 rules. It checks TLS certificates, protocol versions
+- Audits every open port against 57 rules. It checks TLS certificates, protocol versions
   and ciphers, STARTTLS on mail and FTP, HTTP security headers and cookies, the key
   exchanges, ciphers, MACs and host keys SSH servers offer, whether Redis, Memcached,
   MongoDB, Elasticsearch and MQTT brokers want a login, whether VNC wants a password,
-  SMBv1 and SMB signing, web servers and PHP past their end of life, and banners from
-  releases with known backdoors or bugs.
+  SMBv1 and SMB signing, anonymous FTP, web servers and PHP past their end of life, and
+  banners from releases with known backdoors or bugs.
   Each finding has a severity, a fix, and MITRE ATT&CK and CWE ids.
 - Pings over ICMP or TCP, with loss, jitter, a latency chart and a TTL-based OS guess.
 - Scans several hosts in one run, from the command line, a file, or a subnet: it finds
@@ -343,8 +343,12 @@ After a scan, RedScan looks more closely at what answered:
   beside `exposed-smb`. Windows 11 24H2 requires signing by default; older Windows
   and many NAS boxes do not. The answers are saved under `smb` in
   `--json`.
+- **FTP**, on any port whose banner says FTP, is asked to log in as `anonymous`. On a
+  yes RedScan says `QUIT` and leaves, without listing or fetching anything, and flags
+  `ftp-anonymous` (`medium` on a LAN, `high` on the internet) beside `exposed-ftp`.
+  The answer is saved under `ftp` in `--json`.
 
-The audit talks to SSH, VNC and SMB servers, to Redis, Memcached, MongoDB, Elasticsearch and
+The audit talks to SSH, VNC, SMB and FTP servers, to Redis, Memcached, MongoDB, Elasticsearch and
 MQTT brokers, to ports where TLS, HTTP
 or STARTTLS is expected, and to
 open ports that sent no banner and that RedScan has no name for. Those get a TLS

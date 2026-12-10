@@ -553,6 +553,11 @@ SMB_SIGNING_OFF = Rule(
     "Require signing: the policy 'Microsoft network server: Digitally sign communications "
     "(always)' on Windows, server signing = mandatory in Samba.", "T1557.001", "CWE-294",
     "Without signing, a login caught anywhere on the network can be relayed to this server.")
+FTP_ANONYMOUS = Rule(
+    "ftp-anonymous", "FTP lets anyone log in as anonymous", "medium", "high",
+    "Turn anonymous logins off (anonymous_enable=NO in vsftpd). If the server is there to "
+    "publish files, keep it read-only and give it nothing else.", "T1078.001", "CWE-306",
+    "Whoever reaches the port can read what it shares, and on many devices write to it.")
 
 
 def _smb_findings(port: int, facts: dict, public: bool) -> Iterator[Finding]:
@@ -641,6 +646,9 @@ def analyze(target: Target, results: Iterable[PortResult]) -> list[Finding]:
             findings.extend(_ssh_findings(result.port, result.ssh, public))
         if result.smb:
             findings.extend(_smb_findings(result.port, result.smb, public))
+        if result.ftp and result.ftp["anonymous"]:
+            findings.append(FTP_ANONYMOUS.at(result.port, public, "It took USER anonymous "
+                                             f"with 230, logged in. {FTP_ANONYMOUS.why}"))
         if result.starttls is False:
             findings.append(TLS_NOT_OFFERED.at(result.port, public))
         if result.tls:
