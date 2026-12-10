@@ -372,6 +372,10 @@ _BACKDOORS = (
     (re.compile(r"\bProFTPD 1\.3\.3c\b", re.IGNORECASE),
      "The ProFTPD 1.3.3c source on the official mirror was replaced with a "
      "backdoored copy in 2010."),
+    (re.compile(r"\bMiniServ/1\.(?:890|9[0-2]0)\b"),
+     "Webmin 1.890 from SourceForge runs commands for anyone through a backdoor in "
+     "password_change.cgi (CVE-2019-15107), and 1.900 to 1.920 do too wherever "
+     "changing expired passwords is turned on."),
 )
 # Portable OpenSSH only ("p" releases): OpenBSD's own build is not exploitable.
 _OPENSSH = re.compile(r"\bOpenSSH_(\d+)\.(\d+)p\d")
@@ -387,8 +391,12 @@ def _banner_findings(port: int, banner: str, public: bool) -> Iterator[Finding]:
                                  "unauthenticated code execution on glibc Linux. "
                                  "Distributions often backport the fix without "
                                  "changing this number, so check the package.")
+
+
+def _backdoor_findings(port: int, said: str, public: bool) -> Iterator[Finding]:
+    """``said``: the banner, Server headers and versions, where a backdoored release shows."""
     for pattern, why in _BACKDOORS:
-        if pattern.search(banner):
+        if pattern.search(said):
             yield BACKDOORED.at(port, public, why)
 
 
@@ -900,4 +908,5 @@ def analyze(target: Target, results: Iterable[PortResult]) -> list[Finding]:
         findings.extend(_eol_findings(result.port, said, public))
         findings.extend(_dnsmasq_findings(result.port, result.version or "", public))
         findings.extend(_grafana_findings(result.port, said, public))
+        findings.extend(_backdoor_findings(result.port, f"{result.banner or ''} {said}", public))
     return sorted(findings, key=lambda f: (-SEVERITIES.index(f.severity), f.port, f.proto))

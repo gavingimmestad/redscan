@@ -332,11 +332,12 @@ After a scan, RedScan looks more closely at what answered:
   the patch releases that fixed it, is flagged `grafana-file-read` (CVE-2021-43798,
   `high` on a LAN, `critical` on the internet): it hands any file to anyone.
 - **Banners** are checked for SSH protocol 1, OpenSSH releases affected by regreSSHion
-  (CVE-2024-6387), and the backdoored vsftpd 2.3.4 and ProFTPD 1.3.3c. A DNS server on
-  53 is asked for `version.bind`, and dnsmasq before 2.83, the DNS server in many home
-  routers, is flagged `dnsmasq-vulnerable` for DNSpooq (and before 2.78,
-  CVE-2017-14491). Version rules can't see distribution backports, so treat a hit as a
-  reason to check the package.
+  (CVE-2024-6387), the backdoored vsftpd 2.3.4 and ProFTPD 1.3.3c, and, by its `Server`
+  header, Webmin 1.890 to 1.920, whose SourceForge downloads carried a backdoor
+  (CVE-2019-15107). A DNS server on 53 is asked for `version.bind`, and dnsmasq before
+  2.83, the DNS server in many home routers, is flagged `dnsmasq-vulnerable` for DNSpooq
+  (and before 2.78, CVE-2017-14491). Version rules can't see distribution backports, so
+  treat a hit as a reason to check the package.
 - **End of life**: a `Server` or `X-Powered-By` header that names Apache httpd, nginx,
   PHP, OpenSSL or IIS, or a MySQL, MariaDB, MongoDB, PostgreSQL, SQL Server or Grafana
   version the scan read, on a release branch that no longer gets security fixes upstream

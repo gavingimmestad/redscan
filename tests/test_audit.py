@@ -222,6 +222,16 @@ class BannerTests(unittest.TestCase):
         for text in ("220 (vsFTPd 2.3.40)", "220 (vsFTPd 3.0.5)", "220 ProFTPD 1.3.3 Server"):
             self.assertNotIn("backdoored-release", ids(LAN, banner(21, text)))
 
+    def test_backdoored_webmin_in_its_server_header(self):
+        for server, backdoored in (("MiniServ/1.890", True), ("MiniServ/1.920", True),
+                                   ("MiniServ/1.881", False), ("MiniServ/1.930", False),
+                                   ("MiniServ/2.105", False)):
+            with self.subTest(server=server):
+                webmin = web(10000, 200, {"server": server})
+                found = [f.severity for f in audit.analyze(LAN, [webmin])
+                         if f.id == "backdoored-release"]
+                self.assertEqual(found, ["critical"] if backdoored else [])
+
     def test_no_banner_no_banner_findings(self):
         self.assertEqual(ids(LAN, PortResult(2222, "open", "x")), [])
 
