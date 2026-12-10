@@ -31,7 +31,7 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
 ...
 ```
 
-- Scans the 90 ports worth checking by default, or any list, range, group, or all 65,535.
+- Scans the 91 ports worth checking by default, or any list, range, group, or all 65,535.
 - Grabs banners and names services by what they say, so SSH on 2222 shows up as `ssh`. A
   silent port it has no name for is asked whether it speaks TLS or HTTP, so a web app on
   4180 shows up as `http` and gets audited. Reads product versions from banners, the
@@ -41,17 +41,17 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   `dnsmasq 2.80`, `nginx 1.24.0`), and the title of every web page it finds.
 - Probes eight UDP services with `-U`: DNS, NTP, NetBIOS, SNMP, IPMI, SSDP, mDNS and
   memcached.
-- Audits every open port against 81 rules, each finding with a severity, a fix, and
+- Audits every open port against 83 rules, each finding with a severity, a fix, and
   MITRE ATT&CK and CWE ids. It checks TLS certificates, protocols and ciphers, STARTTLS
   on mail and FTP, HTTP security headers and cookies, and the algorithms SSH servers
   offer. It asks services how they let people in: whether Redis, Memcached, MongoDB,
   Elasticsearch, Kibana, PostgreSQL, InfluxDB, Prometheus and MQTT brokers want a login,
   VNC a password, ADB a key, X11 credentials, Jupyter a token, and the Docker API,
-  Docker registries, Grafana and SOCKS proxies a login; SMBv1 and SMB signing, NLA on
-  Remote Desktop, LDAP directories anyone can read, anonymous FTP, rsync modules and NFS
-  exports open to anyone, and PHP-FPM, and Node.js or Chrome debuggers, that answer
-  anyone who reaches them. It looks for git repositories and `.env` files in the web
-  root and Spring Boot actuators that hand out memory or settings, and flags web
+  Docker registries, Grafana, SOCKS proxies and RTSP cameras a login; SMBv1 and SMB
+  signing, NLA on Remote Desktop, LDAP directories anyone can read, anonymous FTP, rsync
+  modules and NFS exports open to anyone, and PHP-FPM, and Node.js or Chrome debuggers,
+  that answer anyone who reaches them. It looks for git repositories and `.env` files in
+  the web root and Spring Boot actuators that hand out memory or settings, and flags web
   servers, PHP, Node.js, Grafana, RabbitMQ and databases past their end of life, and
   releases with known backdoors or bugs.
 - Pings over ICMP or TCP, with loss, jitter, a latency chart and a TTL-based OS guess.
@@ -90,7 +90,7 @@ python -m redscan --help
 
 ```bash
 redscan                               # interactive menu
-redscan 192.168.1.1                   # the 90 common ports
+redscan 192.168.1.1                   # the 91 common ports
 redscan example.com -p 1-1024         # a range
 redscan 10.0.0.5 -p full              # all 65,535 ports
 redscan 10.0.0.5 -p web,mail          # groups: web, mail, db, remote, files
@@ -481,6 +481,13 @@ After a scan, RedScan looks more closely at what answered:
   internet) in place of `exposed-proxy`: anyone could relay through it, out to the
   internet or in to the networks behind it. RedScan never asks it for a connection. The
   answer is saved under `socks` in `--json`.
+- **Cameras** on 554 get an RTSP `DESCRIBE` for `/` with no credentials. One that
+  describes its stream is flagged `rtsp-no-auth` (`medium` on a LAN, `high` on the
+  internet) in place of `exposed-rtsp`: anyone who reaches it can watch. One that
+  answers 401 keeps `exposed-rtsp` (`info` on a LAN, `high` on the internet), which then
+  says it asks for a login. A camera that answers 404 for `/` stays unknown. No stream
+  is set up or played. The answer is saved under `rtsp` in `--json`, and the `Server` it
+  names fills the VERSION column.
 
 The audit talks to SSH, VNC, SMB, RDP, FTP, rsync and X servers, to LDAP directories,
 NFS servers' mountd, adbd, the Docker API and SOCKS proxies, to Redis, Memcached,

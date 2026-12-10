@@ -34,12 +34,12 @@ _NO_WINDOW = 0x08000000 if IS_WINDOWS else 0
 # A hand-picked list of the ports that actually tell you something.
 TOP_PORTS: tuple[int, ...] = (
     21, 22, 23, 25, 53, 67, 69, 80, 81, 88, 110, 111, 123, 135, 137, 139, 143,
-    161, 389, 443, 445, 465, 514, 515, 548, 587, 631, 636, 873, 902, 989, 990,
-    993, 995, 1080, 1194, 1433, 1521, 1723, 1883, 2049, 2082, 2083, 2086, 2181,
-    2375, 2376, 3000, 3128, 3268, 3306, 3389, 4444, 4567, 5000, 5060, 5432,
-    5555, 5601, 5672, 5900, 5985, 5986, 6000, 6379, 6667, 7001, 8000, 8008,
-    8080, 8081, 8086, 8088, 8123, 8443, 8888, 9000, 9090, 9092, 9200, 9222,
-    9229, 9300, 10000, 11211, 15672, 27017, 27018, 32400, 50000,
+    161, 389, 443, 445, 465, 514, 515, 548, 554, 587, 631, 636, 873, 902, 989,
+    990, 993, 995, 1080, 1194, 1433, 1521, 1723, 1883, 2049, 2082, 2083, 2086,
+    2181, 2375, 2376, 3000, 3128, 3268, 3306, 3389, 4444, 4567, 5000, 5060,
+    5432, 5555, 5601, 5672, 5900, 5985, 5986, 6000, 6379, 6667, 7001, 8000,
+    8008, 8080, 8081, 8086, 8088, 8123, 8443, 8888, 9000, 9090, 9092, 9200,
+    9222, 9229, 9300, 10000, 11211, 15672, 27017, 27018, 32400, 50000,
 )
 
 SERVICES: dict[int, str] = {
@@ -48,7 +48,7 @@ SERVICES: dict[int, str] = {
     111: "rpcbind", 123: "ntp", 135: "msrpc", 137: "netbios-ns",
     139: "netbios-ssn", 143: "imap", 161: "snmp", 389: "ldap", 443: "https",
     445: "smb", 465: "smtps", 514: "syslog", 515: "printer", 548: "afp",
-    587: "submission", 631: "ipp", 636: "ldaps", 873: "rsync", 902: "vmware",
+    554: "rtsp", 587: "submission", 631: "ipp", 636: "ldaps", 873: "rsync", 902: "vmware",
     989: "ftps-data", 990: "ftps", 993: "imaps", 995: "pop3s",
     1080: "socks", 1194: "openvpn", 1433: "mssql", 1521: "oracle",
     1723: "pptp", 1883: "mqtt", 2049: "nfs", 2082: "cpanel", 2083: "cpanel-s",
@@ -409,6 +409,7 @@ class PortResult:
     registry: dict | None = None    # does a Docker registry list images without a login?
     fastcgi: dict | None = None     # does FastCGI, PHP-FPM most often, answer anyone?
     devtools: dict | None = None    # does a Node.js or Chrome debugger answer anyone?
+    rtsp: dict | None = None        # does a camera describe its stream without a login?
 
     @property
     def is_open(self) -> bool:
@@ -2293,6 +2294,48 @@ def inspect_amqp(ip: str, result: PortResult, hostname: str | None = None,
     result.version = result.version or amqp_version(ip, result.port, timeout)
 
 
+# --- RTSP ------------------------------------------------------------------------
+#
+# Cameras stream over RTSP. One that describes its stream to a DESCRIBE with no
+# credentials lets anyone watch; one that answers 401 wants a login first. Most cameras
+# check the login before the path, so asking for / is enough to tell, and no stream is
+# opened. shortcut: only / is asked, so an open camera that answers 404 there reads as
+# unknown; ask the vendors' usual paths if that turns out to matter.
+
+RTSP_PORTS = {554}
+
+
+def _rtsp_whole(reply: bytes) -> bool:
+    head, gap, body = reply.partition(b"\r\n\r\n")
+    length = _LENGTH.search(head)
+    return bool(gap) and (not length or len(body) >= int(length[1]))
+
+
+def rtsp_open(ip: str, port: int, timeout: float = 3.0) -> dict | None:
+    """What ``DESCRIBE rtsp://ip:port/`` with no credentials gets: ``open`` True for a
+    stream description, False for a 401, None for anything else, and the Server header."""
+    host = f"[{ip.partition('%')[0]}]" if ":" in ip else ip
+    request = (f"DESCRIBE rtsp://{host}:{port}/ RTSP/1.0\r\nCSeq: 1\r\nUser-Agent: RedScan\r\n"
+               "Accept: application/sdp\r\n\r\n").encode("ascii", "replace")
+    head, _, body = _exchange(ip, port, request, _rtsp_whole, timeout).partition(b"\r\n\r\n")
+    status = re.match(rb"RTSP/1\.0 (\d{3})", head)
+    server = re.search(rb"(?im)^server:[ \t]*([^\r\n]{1,80})", head)
+    facts = {"server": clean(server[1].decode("latin-1"), 40)} if server else {}
+    if status and status[1] == b"401":
+        return {"open": False, **facts}
+    if status and status[1] == b"200" and re.match(rb"\s*v=0", body):    # an SDP description
+        return {"open": True, **facts}
+    return None
+
+
+def inspect_rtsp(ip: str, result: PortResult, hostname: str | None = None,
+                 timeout: float = 3.0) -> None:
+    """Fill in ``result.rtsp``, and the server it names, for one open RTSP port."""
+    result.rtsp = rtsp_open(ip, result.port, timeout)
+    if result.rtsp and result.rtsp.get("server"):
+        result.version = result.version or result.rtsp["server"]
+
+
 def warm_tls() -> None:
     """Build the TLS contexts before any thread needs one: catch_warnings is not thread-safe.
 
@@ -2334,6 +2377,7 @@ def inspect_ports(target: Target, results: Iterable[PortResult],
     jobs += [(inspect_fastcgi, r) for r in results if r.port in FASTCGI_PORTS]
     jobs += [(inspect_devtools, r) for r in results if r.port in DEVTOOLS_PORTS]
     jobs += [(inspect_amqp, r) for r in results if r.port in AMQP_PORTS]
+    jobs += [(inspect_rtsp, r) for r in results if r.port in RTSP_PORTS]
     if not jobs:
         return
     warm_tls()

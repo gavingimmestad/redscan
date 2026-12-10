@@ -305,7 +305,7 @@ def test_a_port_spec_folds_runs_into_ranges():
 
 
 def test_top_and_full_are_what_they_say():
-    assert net.parse_ports("top") == list(net.TOP_PORTS) and len(net.TOP_PORTS) == 90
+    assert net.parse_ports("top") == list(net.TOP_PORTS) and len(net.TOP_PORTS) == 91
     assert net.parse_ports("") == list(net.TOP_PORTS)
     assert net.parse_ports("full") == list(range(1, 65536))
     assert 22 in net.parse_ports("top,60000") and 60000 in net.parse_ports("top,60000")

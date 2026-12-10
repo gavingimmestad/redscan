@@ -145,6 +145,12 @@ _EXPOSED: dict[tuple[int, ...], Rule] = {
         "exposed-pptp", "PPTP VPN exposed", "medium", "high",
         "Migrate to WireGuard, IKEv2 or OpenVPN.", "T1133", "CWE-327",
         "PPTP's MS-CHAPv2 handshake can be cracked offline; the protocol is broken."),
+    (554,): Rule(
+        "exposed-rtsp", "Camera or video stream (RTSP) exposed", "info", "high",
+        "Keep cameras off the internet: block 554 at the perimeter and watch them over a VPN "
+        "or the vendor's app.", "T1125", "CWE-284",
+        "Camera streams on the internet get found and watched, and many cameras keep weak "
+        "or default passwords."),
     (515, 631, *range(9100, 9108)): Rule(
         "exposed-printer", "Printer exposed", "info", "high",
         "Keep printers off the internet: block 515, 631 and 9100 at the perimeter.",
@@ -795,6 +801,12 @@ SOCKS_NO_AUTH = Rule(
     "does unless told otherwise.", "T1090", "CWE-306",
     "Anyone who reaches it can relay connections through this host, out to the internet "
     "under its address or in to the networks behind it.")
+RTSP_NO_AUTH = Rule(
+    "rtsp-no-auth", "Camera streams to anyone without a login", "medium", "high",
+    "Turn on RTSP authentication in the camera's settings and give it a password of its "
+    "own, and keep 554 off the internet.", "T1125", "CWE-306",
+    "Anyone who reaches it can watch the camera live, and cameras that need no login are "
+    "indexed and shared by the thousands.")
 
 
 def _already_done(rule: Rule, result: PortResult) -> str:
@@ -805,6 +817,8 @@ def _already_done(rule: Rule, result: PortResult) -> str:
                 "is who can reach it.")
     if result.rdp and result.rdp["nla"]:
         return f"{rule.why} This one requires NLA, so only a valid login gets a session."
+    if result.rtsp and result.rtsp["open"] is False:
+        return f"{rule.why} This one asks for a login before it describes its stream."
     return ""                                # Rule.at falls back to the reason alone
 
 
@@ -827,6 +841,9 @@ def _confirmed(result: PortResult, public: bool) -> Finding | None:
     if result.socks and result.socks["open"]:
         return SOCKS_NO_AUTH.at(result.port, public, "It took a SOCKS5 greeting that offered "
                                 f"no login. {SOCKS_NO_AUTH.why}")
+    if result.rtsp and result.rtsp["open"]:
+        return RTSP_NO_AUTH.at(result.port, public, "It described its stream to a DESCRIBE "
+                               f"with no credentials. {RTSP_NO_AUTH.why}")
     if result.docker and result.docker["open"]:
         tls, engine = result.docker.get("tls"), result.docker.get("version")
         rule = DOCKER_ANY_CLIENT if tls else RULES["exposed-docker-api"]
