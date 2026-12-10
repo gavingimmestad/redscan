@@ -405,6 +405,32 @@ def _banner_findings(port: int, banner: str, public: bool) -> Iterator[Finding]:
                                  "unauthenticated code execution on glibc Linux. "
                                  "Distributions often backport the fix without "
                                  "changing this number, so check the package.")
+    yield from _exim_findings(port, banner, public)
+
+
+EXIM_FLAWED = Rule(
+    "exim-vulnerable", "Exim version with known remote code execution flaws", "medium", "high",
+    "Upgrade Exim to 4.94.2 or later, or to the patched package of your distribution.",
+    "T1190", "CWE-787")
+_EXIM = re.compile(r"\bExim (\d+)\.(\d+)(?:\.(\d+))?")
+
+
+def _exim_findings(port: int, banner: str, public: bool) -> Iterator[Finding]:
+    """Exim, as its SMTP greeting gives it: before 4.94.2 21Nails, 4.87 to 4.91 worse."""
+    found = _EXIM.search(banner)
+    if not found:
+        return
+    version = tuple(int(part or 0) for part in found.groups())
+    if version >= (4, 94, 2):
+        return
+    flaws = ("21Nails (CVE-2020-28007 to 28026 and CVE-2021-27216), ten of them reachable "
+             "over the network and some chained as far as running code as root")
+    if (4, 87) <= version[:2] <= (4, 91):
+        flaws = ("the Return of the WIZard (CVE-2019-10149), which runs commands as root "
+                 f"through a recipient's address, and {flaws}")
+    yield EXIM_FLAWED.at(port, public, f"It announces {found[0]}, so it has {flaws}. "
+                                       "Distributions often backport fixes without changing "
+                                       "the number, so check the package.")
 
 
 def _backdoor_findings(port: int, said: str, public: bool) -> Iterator[Finding]:

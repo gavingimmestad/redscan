@@ -232,6 +232,22 @@ class BannerTests(unittest.TestCase):
                          if f.id == "backdoored-release"]
                 self.assertEqual(found, ["critical"] if backdoored else [])
 
+    def test_exim_versions_with_remote_flaws(self):
+        for version, flaws in (("4.89", "WIZard"), ("4.91", "WIZard"), ("4.92", "21Nails"),
+                               ("4.86_2", "21Nails"), ("4.94", "21Nails"),
+                               ("4.94.1", "21Nails"), ("4.94.2", None), ("4.97.1", None),
+                               ("4.100", None)):
+            with self.subTest(version=version):
+                greeting = f"220 mx.example.test ESMTP Exim {version} Wed, 09 Dec 2026 10:00"
+                found = [f for f in audit.analyze(WAN, [banner(25, greeting)])
+                         if f.id == "exim-vulnerable"]
+                self.assertEqual([f.severity for f in found], ["high"] if flaws else [])
+                if flaws:
+                    self.assertIn(f"It announces Exim {version.split('_')[0]}, so it has",
+                                  found[0].detail)
+                    self.assertIn(flaws, found[0].detail)
+                    self.assertIn("21Nails", found[0].detail)
+
     def test_no_banner_no_banner_findings(self):
         self.assertEqual(ids(LAN, PortResult(2222, "open", "x")), [])
 

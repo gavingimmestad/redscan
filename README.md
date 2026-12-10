@@ -41,7 +41,7 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   web page it finds.
 - Probes eight UDP services with `-U`: DNS, NTP, NetBIOS, SNMP, IPMI, SSDP, mDNS and
   memcached.
-- Audits every open port against 76 rules, each finding with a severity, a fix, and
+- Audits every open port against 77 rules, each finding with a severity, a fix, and
   MITRE ATT&CK and CWE ids. It checks TLS certificates, protocols and ciphers, STARTTLS
   on mail and FTP, HTTP security headers and cookies, and the algorithms SSH servers
   offer. It asks services how they let people in: whether Redis, Memcached, MongoDB,
@@ -340,10 +340,13 @@ After a scan, RedScan looks more closely at what answered:
 - **Banners** are checked for SSH protocol 1, OpenSSH releases affected by regreSSHion
   (CVE-2024-6387), the backdoored vsftpd 2.3.4 and ProFTPD 1.3.3c, and, by its `Server`
   header, Webmin 1.890 to 1.920, whose SourceForge downloads carried a backdoor
-  (CVE-2019-15107). A DNS server on 53 is asked for `version.bind`, and dnsmasq before
-  2.83, the DNS server in many home routers, is flagged `dnsmasq-vulnerable` for DNSpooq
-  (and before 2.78, CVE-2017-14491). Version rules can't see distribution backports, so
-  treat a hit as a reason to check the package.
+  (CVE-2019-15107). An SMTP greeting from Exim before 4.94.2, the mail server on most
+  cPanel hosts, is flagged `exim-vulnerable` for 21Nails, and 4.87 to 4.91 for the
+  Return of the WIZard (CVE-2019-10149) as well. A DNS server on 53 is asked for
+  `version.bind`, and dnsmasq before 2.83, the DNS server in many home routers, is
+  flagged `dnsmasq-vulnerable` for DNSpooq (and before 2.78, CVE-2017-14491). Version
+  rules can't see distribution backports, so treat a hit as a reason to check the
+  package.
 - **End of life**: a `Server` or `X-Powered-By` header that names Apache httpd, nginx,
   PHP, OpenSSL or IIS, or a MySQL, MariaDB, MongoDB, PostgreSQL, SQL Server, Grafana or
   Node.js version the scan read, on a release branch that no longer gets security fixes
