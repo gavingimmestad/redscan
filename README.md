@@ -39,13 +39,14 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   it finds.
 - Probes eight UDP services with `-U`: DNS, NTP, NetBIOS, SNMP, IPMI, SSDP, mDNS and
   memcached.
-- Audits every open port against 61 rules. It checks TLS certificates, protocol versions
+- Audits every open port against 62 rules. It checks TLS certificates, protocol versions
   and ciphers, STARTTLS on mail and FTP, HTTP security headers and cookies, the key
   exchanges, ciphers, MACs and host keys SSH servers offer, whether Redis, Memcached,
   MongoDB, Elasticsearch and MQTT brokers want a login, whether VNC wants a password,
-  ADB a key and X11 credentials, SMBv1 and SMB signing, anonymous FTP, web servers and
-  PHP past their end of life, and banners from releases with known backdoors or bugs.
-  Each finding has a severity, a fix, and MITRE ATT&CK and CWE ids.
+  ADB a key, X11 credentials, and the Docker API and SOCKS proxies a login, SMBv1 and
+  SMB signing, anonymous FTP, web servers and PHP past their end of life, and banners
+  from releases with known backdoors or bugs. Each finding has a severity, a fix, and
+  MITRE ATT&CK and CWE ids.
 - Pings over ICMP or TCP, with loss, jitter, a latency chart and a TTL-based OS guess.
 - Scans several hosts in one run, from the command line, a file, or a subnet: it finds
   the live hosts first, then scans each one.
@@ -370,16 +371,21 @@ After a scan, RedScan looks more closely at what answered:
   is open to anyone who reaches it, and `exposed-docker-api` says so with the engine
   and API version it gave, which fills the VERSION column too. The answer is saved
   under `docker` in `--json`.
+- **SOCKS** on 1080 gets a SOCKS5 greeting that offers no login and nothing else. A
+  proxy that takes it is flagged `socks-no-auth` (`medium` on a LAN, `critical` on the
+  internet) in place of `exposed-proxy`: anyone could relay through it, out to the
+  internet or in to the networks behind it. RedScan never asks it for a connection. The
+  answer is saved under `socks` in `--json`.
 
-The audit talks to SSH, VNC, SMB, FTP and X servers, to adbd and the Docker API, to
-Redis, Memcached, MongoDB, Elasticsearch and MQTT brokers, to ports where TLS, HTTP or
-STARTTLS is expected, and to open ports that sent no banner and that RedScan has no name
-for. Those get a TLS handshake and then a `GET /`, two seconds each at most, and are
-renamed `https`, `tls` or `http` when one of them works. Raw print ports (515 and 9100
-to 9107) never get anything, since a printer there would print whatever arrived.
-`--no-audit` turns all of this off. The findings add up to a risk score from 0 to 100
-(critical 40, high 18, medium 7, low 2, info 0), shown with the audit and saved in
-`--json` under `risk`.
+The audit talks to SSH, VNC, SMB, FTP and X servers, to adbd, the Docker API and SOCKS
+proxies, to Redis, Memcached, MongoDB, Elasticsearch and MQTT brokers, to ports where
+TLS, HTTP or STARTTLS is expected, and to open ports that sent no banner and that
+RedScan has no name for. Those get a TLS handshake and then a `GET /`, two seconds each
+at most, and are renamed `https`, `tls` or `http` when one of them works. Raw print
+ports (515 and 9100 to 9107) never get anything, since a printer there would print
+whatever arrived. `--no-audit` turns all of this off. The findings add up to a risk
+score from 0 to 100 (critical 40, high 18, medium 7, low 2, info 0), shown with the
+audit and saved in `--json` under `risk`.
 
 ## Building the exe
 

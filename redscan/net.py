@@ -400,6 +400,7 @@ class PortResult:
     adb: dict | None = None     # does adbd want a key? inspect_ports
     x11: dict | None = None     # does an X server take any client? inspect_ports
     docker: dict | None = None  # does the Docker API answer without credentials? inspect_ports
+    socks: dict | None = None   # does a SOCKS5 proxy go on without a login? inspect_ports
 
     @property
     def is_open(self) -> bool:
@@ -1452,6 +1453,30 @@ def inspect_docker(ip: str, result: PortResult, hostname: str | None = None,
         result.version = result.docker["version"]
 
 
+# --- SOCKS ----------------------------------------------------------------------
+
+SOCKS_PORTS = {1080}
+
+
+def socks_open(ip: str, port: int, timeout: float = 3.0) -> bool | None:
+    """Whether a SOCKS5 proxy goes on with a client that offers no login.
+
+    Only the greeting is sent, offering the one method "no authentication": the proxy
+    takes it (True) or picks another or none (False). No connection is ever asked for.
+    """
+    reply = _exchange(ip, port, b"\x05\x01\x00", lambda r: len(r) >= 2, timeout)
+    if len(reply) < 2 or reply[0] != 5:
+        return None
+    return reply[1] == 0
+
+
+def inspect_socks(ip: str, result: PortResult, hostname: str | None = None,
+                  timeout: float = 3.0) -> None:
+    """Fill in ``result.socks`` for one open SOCKS port."""
+    accepted = socks_open(ip, result.port, timeout)
+    result.socks = None if accepted is None else {"open": accepted}
+
+
 def warm_tls() -> None:
     """Build the TLS contexts before any thread needs one: catch_warnings is not thread-safe.
 
@@ -1481,6 +1506,7 @@ def inspect_ports(target: Target, results: Iterable[PortResult],
     jobs += [(inspect_x11, r) for r in results if r.port in X11_PORTS]
     jobs += [(inspect_datastore, r) for r in results if r.port in DATASTORE_PORTS]
     jobs += [(inspect_docker, r) for r in results if r.port in DOCKER_PORTS]
+    jobs += [(inspect_socks, r) for r in results if r.port in SOCKS_PORTS]
     if not jobs:
         return
     warm_tls()

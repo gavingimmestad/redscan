@@ -551,6 +551,12 @@ X11_NO_AUTH = Rule(
     "Start X with -nolisten tcp, take hosts back out of xhost (xhost -), and use SSH X "
     "forwarding for remote windows.", "T1056.001", "CWE-306",
     "Whoever reaches this port can read every keystroke and capture the screen.")
+SOCKS_NO_AUTH = Rule(
+    "socks-no-auth", "SOCKS proxy needs no login", "medium", "critical",
+    "Require a user name and password on the proxy, or bind it to localhost, as ssh -D "
+    "does unless told otherwise.", "T1090", "CWE-306",
+    "Anyone who reaches it can relay connections through this host, out to the internet "
+    "under its address or in to the networks behind it.")
 
 
 def _already_done(rule: Rule, result: PortResult) -> str:
@@ -575,6 +581,9 @@ def _confirmed(result: PortResult, public: bool) -> Finding | None:
     if result.x11 and result.x11["open"]:
         return X11_NO_AUTH.at(result.port, public, "It accepted a client that brought no "
                               f"credentials. {X11_NO_AUTH.why}")
+    if result.socks and result.socks["open"]:
+        return SOCKS_NO_AUTH.at(result.port, public, "It took a SOCKS5 greeting that offered "
+                                f"no login. {SOCKS_NO_AUTH.why}")
     if result.docker and result.docker["open"]:
         rule, engine = RULES["exposed-docker-api"], result.docker.get("version")
         said = f"{engine}, API {result.docker['api']}" if engine else f"API {result.docker['api']}"
