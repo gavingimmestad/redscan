@@ -39,16 +39,16 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   10.11.6`, `nginx 1.24.0`), and the title of every web page it finds.
 - Probes eight UDP services with `-U`: DNS, NTP, NetBIOS, SNMP, IPMI, SSDP, mDNS and
   memcached.
-- Audits every open port against 67 rules. It checks TLS certificates, protocol versions
+- Audits every open port against 68 rules. It checks TLS certificates, protocol versions
   and ciphers, STARTTLS on mail and FTP, HTTP security headers and cookies, git
-  repositories left in the web root, the key exchanges, ciphers, MACs and host keys SSH
-  servers offer, whether Redis, Memcached, MongoDB, Elasticsearch, PostgreSQL and MQTT
-  brokers want a login, whether VNC wants a password, ADB a key, X11 credentials, and
-  the Docker API and SOCKS proxies a login, SMBv1, SMB signing, NLA on Remote Desktop,
-  LDAP directories anyone can read, anonymous FTP, rsync modules anyone can copy, NFS
-  exports open to every client, web servers, PHP and databases past their end of life,
-  and banners from releases with known backdoors or bugs. Each finding has a severity, a
-  fix, and MITRE ATT&CK and CWE ids.
+  repositories and `.env` files left in the web root, the key exchanges, ciphers, MACs
+  and host keys SSH servers offer, whether Redis, Memcached, MongoDB, Elasticsearch,
+  PostgreSQL and MQTT brokers want a login, whether VNC wants a password, ADB a key, X11
+  credentials, and the Docker API and SOCKS proxies a login, SMBv1, SMB signing, NLA on
+  Remote Desktop, LDAP directories anyone can read, anonymous FTP, rsync modules anyone
+  can copy, NFS exports open to every client, web servers, PHP and databases past their
+  end of life, and banners from releases with known backdoors or bugs. Each finding has
+  a severity, a fix, and MITRE ATT&CK and CWE ids.
 - Pings over ICMP or TCP, with loss, jitter, a latency chart and a TTL-based OS guess.
 - Scans several hosts in one run, from the command line, a file, or a subnet: it finds
   the live hosts first, then scans each one.
@@ -315,7 +315,10 @@ After a scan, RedScan looks more closely at what answered:
   history and whatever was ever committed to it can be downloaded, and is flagged
   `http-git-exposed` (`medium` on a LAN, `high` on the internet). Sites that answer
   every path with their home page don't count. The HEAD is saved as `git_head` under
-  `http` in `--json`.
+  `http` in `--json`. Last comes one `GET /.env`: a body that reads as settings
+  (`DB_PASSWORD=...`) from its first line is flagged `http-dotenv-exposed` (`high` on a
+  LAN, `critical` on the internet). Only the names it sets are kept, as `dotenv` under
+  `http`, never the values.
 - **Banners** are checked for SSH protocol 1, OpenSSH releases affected by regreSSHion
   (CVE-2024-6387), and the backdoored vsftpd 2.3.4 and ProFTPD 1.3.3c. Version rules
   can't see distribution backports, so treat a hit as a reason to check the package.

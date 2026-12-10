@@ -940,7 +940,7 @@ def inspect_port(ip: str, result: PortResult, hostname: str | None = None,
     """Fill in ``result.tls`` and ``result.http`` for one open port.
 
     A port nothing is known about is renamed after what it turned out to speak:
-    ``https``, ``tls`` or ``http``. A web server is also asked for ``/.git/HEAD``.
+    ``https``, ``tls`` or ``http``. A web server is also asked for ``/.git/HEAD`` and ``/.env``.
     """
     if not unrecognised(result):
         _inspect_port(ip, result, hostname, timeout)
@@ -955,6 +955,9 @@ def inspect_port(ip: str, result: PortResult, hostname: str | None = None,
         head = git_head(ip, result.port, hostname, bool(result.tls), timeout)
         if head:
             result.http["git_head"] = head
+        names = dotenv_names(ip, result.port, hostname, bool(result.tls), timeout)
+        if names:
+            result.http["dotenv"] = names
 
 
 # The whole of a HEAD file, after a chunk size when the reply is chunked.
@@ -974,6 +977,30 @@ def git_head(ip: str, port: int, hostname: str | None, over_tls: bool,
         return None
     head = _GIT_HEAD.match(reply.partition(b"\r\n\r\n")[2])
     return head[1].decode() if head else None
+
+
+_ENV_SETTING = re.compile(rb"(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_.]{0,60})[ \t]*=")
+_CHUNK_SIZE = re.compile(rb"[0-9a-fA-F]{1,8}")
+
+
+def dotenv_names(ip: str, port: int, hostname: str | None, over_tls: bool,
+                 timeout: float = 3.0) -> list[str] | None:
+    """The names set in a ``.env`` file a web server hands out, if it does. Never the values.
+
+    It counts when it reads as settings from its first line, ``DB_PASSWORD=...``: a page,
+    JSON or a soft 404 does not.
+    """
+    reply = _http_get(ip, port, "/.env", timeout, hostname, over_tls)
+    if not re.match(rb"HTTP/\d\.\d 200\b", reply):
+        return None
+    lines = [line.strip() for line in reply.partition(b"\r\n\r\n")[2].splitlines()]
+    lines = [line for line in lines
+             if line and not line.startswith(b"#") and not _CHUNK_SIZE.fullmatch(line)]
+    found = [_ENV_SETTING.match(line) for line in lines]
+    names = list(dict.fromkeys(match[1].decode() for match in found if match))
+    if not lines or not found[0] or len(names) < 2 or 2 * sum(map(bool, found)) < len(lines):
+        return None
+    return names[:50]
 
 
 def _inspect_port(ip: str, result: PortResult, hostname: str | None, timeout: float,

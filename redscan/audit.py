@@ -263,6 +263,12 @@ HTTP_GIT = Rule(
     "the web root.", "T1213.003", "CWE-527",
     "Anyone can rebuild the source code and its whole history from it, with every password "
     "or key ever committed.")
+HTTP_DOTENV = Rule(
+    "http-dotenv-exposed", ".env file downloadable from the web server", "high", "critical",
+    "Keep .env out of the web root, or deny every path that starts with a dot, then change "
+    "every password and key it held.", "T1552.001", "CWE-538",
+    "It holds the application's settings, which usually means its database password and "
+    "API keys.")
 COOKIE_NOT_SECURE = Rule(
     "http-cookie-not-secure", "Cookie on an HTTPS service lacks the Secure flag", "low", "medium",
     "Add Secure, so browsers never send the cookie over plain HTTP.", "T1539", "CWE-614")
@@ -309,6 +315,10 @@ def _http_findings(port: int, http: dict, over_tls: bool, public: bool) -> Itera
     if http.get("git_head"):
         yield HTTP_GIT.at(port, public, f"GET /.git/HEAD answered \"{http['git_head']}\". "
                                         f"{HTTP_GIT.why}")
+    if http.get("dotenv"):
+        names = _listed([clean(name, 60) for name in http["dotenv"]])
+        yield HTTP_DOTENV.at(port, public, f"GET /.env answered with settings for {names}. "
+                                           f"{HTTP_DOTENV.why}")
     yield from _cookie_findings(port, http.get("cookies", []), over_tls, public)
     redirect = 300 <= status < 400
     if not over_tls and not (redirect and
