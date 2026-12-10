@@ -45,15 +45,15 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   MITRE ATT&CK and CWE ids. It checks TLS certificates, protocols and ciphers, STARTTLS
   on mail and FTP, HTTP security headers and cookies, and the algorithms SSH servers
   offer. It asks services how they let people in: whether Redis, Memcached, MongoDB,
-  Elasticsearch, Kibana, PostgreSQL, InfluxDB and MQTT brokers want a login, VNC a
-  password, ADB a key, X11 credentials, Jupyter a token, and the Docker API, Docker
-  registries and SOCKS proxies a login; SMBv1 and SMB signing, NLA on Remote Desktop,
-  LDAP directories anyone can read, anonymous FTP, rsync modules and NFS exports open to
-  anyone, and PHP-FPM, and Node.js or Chrome debuggers, that answer anyone who reaches
-  them. It looks for git repositories and `.env` files in the web root and Spring Boot
-  actuators that hand out memory or settings, and flags web servers, PHP, Node.js,
-  Grafana and databases past their end of life, and releases with known backdoors or
-  bugs.
+  Elasticsearch, Kibana, PostgreSQL, InfluxDB, Prometheus and MQTT brokers want a login,
+  VNC a password, ADB a key, X11 credentials, Jupyter a token, and the Docker API,
+  Docker registries and SOCKS proxies a login; SMBv1 and SMB signing, NLA on Remote
+  Desktop, LDAP directories anyone can read, anonymous FTP, rsync modules and NFS
+  exports open to anyone, and PHP-FPM, and Node.js or Chrome debuggers, that answer
+  anyone who reaches them. It looks for git repositories and `.env` files in the web
+  root and Spring Boot actuators that hand out memory or settings, and flags web
+  servers, PHP, Node.js, Grafana and databases past their end of life, and releases with
+  known backdoors or bugs.
 - Pings over ICMP or TCP, with loss, jitter, a latency chart and a TTL-based OS guess.
 - Scans several hosts in one run, from the command line, a file, or a subnet: it finds
   the live hosts first, then scans each one.
@@ -375,15 +375,18 @@ After a scan, RedScan looks more closely at what answered:
   `SHOW DATABASES`, which 1.x answers without a login unless `auth-enabled` is set.
   Kibana (5601) gets a search of its saved objects: one that answers without a login
   opens Elasticsearch's data to anyone, and one that asks for a login settles nothing,
-  since that is how Kibana should look. One that does as asked is flagged
-  `datastore-no-login` (`high` on a LAN, `critical` on the internet) in place of the
-  guess the port number made. One that asks for a login, or turns outside clients away
-  as Redis's protected mode does, is reported as an exposed database, or as
-  `exposed-mqtt` for a broker, whose login crosses 1883 in the clear. Any other reply
-  leaves the guess as it was. The verdict is saved under `datastore` in `--json`, and
-  the version Elasticsearch, OpenSearch, Memcached, InfluxDB or a PostgreSQL that let it
-  in gives fills in the report's version column. MongoDB is also asked `buildInfo`,
-  which it answers before any login, for its version.
+  since that is how Kibana should look. Prometheus (9090) is asked for its build,
+  `GET /api/v1/status/buildinfo`: one that answers without a login hands anyone its
+  metrics and the targets it scrapes, a map of the network behind it, and one that asks
+  for a login settles nothing, since Cockpit, a login page, also takes 9090. One that
+  does as asked is flagged `datastore-no-login` (`high` on a LAN, `critical` on the
+  internet) in place of the guess the port number made. One that asks for a login, or
+  turns outside clients away as Redis's protected mode does, is reported as an exposed
+  database, or as `exposed-mqtt` for a broker, whose login crosses 1883 in the clear.
+  Any other reply leaves the guess as it was. The verdict is saved under `datastore` in
+  `--json`, and the version Elasticsearch, OpenSearch, Memcached, InfluxDB, Prometheus
+  or a PostgreSQL that let it in gives fills in the report's version column. MongoDB is
+  also asked `buildInfo`, which it answers before any login, for its version.
 - **VNC** servers list the ways they let a viewer in before anyone logs in. RedScan
   reads that list from any port that introduces itself as `RFB`, and hangs up without
   picking one, so no password is tried. A server that offers the type None is flagged

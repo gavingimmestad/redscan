@@ -1427,7 +1427,8 @@ def inspect_x11(ip: str, result: PortResult, hostname: str | None = None,
 # is kept: a PING, memcached's version, MongoDB's database list (the names are thrown
 # away), Elasticsearch's GET / and an MQTT CONNECT with no user name. PostgreSQL gets a
 # startup message for its usual superuser, and says whether it wants a password,
-# InfluxDB a SHOW DATABASES and Kibana a search of its saved objects.
+# InfluxDB a SHOW DATABASES, Kibana a search of its saved objects and Prometheus a
+# look at its build.
 
 _MONGO_PORTS = {27017, 27018}
 _ELASTIC_PORTS = {9200}
@@ -1435,8 +1436,9 @@ _MQTT_PORTS = {1883}
 _POSTGRES_PORTS = {5432}
 _INFLUX_PORTS = {8086}
 _KIBANA_PORTS = {5601}
+_PROMETHEUS_PORTS = {9090}
 DATASTORE_PORTS = {6379, 11211, *_MONGO_PORTS, *_ELASTIC_PORTS, *_MQTT_PORTS, *_POSTGRES_PORTS,
-                   *_INFLUX_PORTS, *_KIBANA_PORTS}
+                   *_INFLUX_PORTS, *_KIBANA_PORTS, *_PROMETHEUS_PORTS}
 _ASKED = {6379: "PING", 11211: "version"}
 _CONNACK = {0: "accepted", 4: "bad user name or password", 5: "not authorized"}
 
@@ -1563,6 +1565,8 @@ def datastore_login(ip: str, port: int, timeout: float = 3.0) -> dict | None:
         return influx_login(ip, port, timeout)
     if port in _KIBANA_PORTS:
         return kibana_login(ip, port, timeout)
+    if port in _PROMETHEUS_PORTS:
+        return prometheus_login(ip, port, timeout)
     if port not in _ASKED:
         return None
     raw = _exchange(ip, port, _ASKED[port].encode() + b"\r\n", lambda r: b"\n" in r, timeout)
@@ -1633,6 +1637,21 @@ def influx_login(ip: str, port: int, timeout: float = 3.0) -> dict | None:
         return {"open": False, "reply": f"HTTP {status[1].decode()}", **facts}
     if status[1] == b"200" and b'"results"' in body:
         return {"open": True, "reply": "its list of databases", **facts}
+    return None
+
+
+def prometheus_login(ip: str, port: int, timeout: float = 3.0) -> dict | None:
+    """Whether Prometheus answers its API, and so its metrics and targets, without a login.
+
+    One that wants a login settles nothing: Cockpit, a login page, shares 9090.
+    """
+    head, _, body = _http_get(ip, port, "/api/v1/status/buildinfo",
+                              timeout).partition(b"\r\n\r\n")
+    version = re.search(rb'"version"\s*:\s*"(\d[\w.+-]{0,30})"', body)
+    if (re.match(rb"HTTP/\d\.\d 200", head) and version
+            and re.search(rb'"status"\s*:\s*"success"', body)):
+        return {"open": True, "asked": "GET /api/v1/status/buildinfo", "reply": "its build",
+                "version": f"Prometheus {version[1].decode()}"}
     return None
 
 

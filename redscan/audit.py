@@ -696,8 +696,9 @@ DATASTORE_NO_LOGIN = Rule(
     "datastore-no-login", "Data service works without a login", "high", "critical",
     "Turn on authentication (requirepass or ACLs in Redis, authorization in MongoDB, SASL "
     "in Memcached, security in Elasticsearch, allow_anonymous false in Mosquitto, "
-    "scram-sha-256 in place of trust in PostgreSQL's pg_hba.conf, auth-enabled in InfluxDB), "
-    "then bind the service to a private interface.", "T1190", "CWE-306",
+    "scram-sha-256 in place of trust in PostgreSQL's pg_hba.conf, auth-enabled in InfluxDB, "
+    "basic_auth_users in Prometheus's web config file), then bind the service to a private "
+    "interface.", "T1190", "CWE-306",
     "Anyone who can reach it can read and change its data.")
 MQTT_EXPOSED = Rule(
     "exposed-mqtt", "MQTT broker exposed", "low", "high",
