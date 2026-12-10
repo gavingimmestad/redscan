@@ -75,7 +75,7 @@ DEMO_TARGET = "203.0.113.7"
 HOST_LANES = 8
 
 MENU = [
-    ("1", "Quick scan", "the 88 common ports, with banners and an audit"),
+    ("1", "Quick scan", "the 90 common ports, with banners and an audit"),
     ("2", "Custom scan", "your own ports, ranges or groups"),
     ("3", "Full scan", "all 65,535 TCP ports"),
     ("4", "Ping", "ICMP latency, loss and jitter until Ctrl+C"),

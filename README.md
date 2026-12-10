@@ -31,7 +31,7 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
 ...
 ```
 
-- Scans the 88 ports worth checking by default, or any list, range, group, or all 65,535.
+- Scans the 90 ports worth checking by default, or any list, range, group, or all 65,535.
 - Grabs banners and names services by what they say, so SSH on 2222 shows up as `ssh`. A
   silent port it has no name for is asked whether it speaks TLS or HTTP, so a web app on
   4180 shows up as `http` and gets audited. Reads product versions from banners, the
@@ -90,7 +90,7 @@ python -m redscan --help
 
 ```bash
 redscan                               # interactive menu
-redscan 192.168.1.1                   # the 88 common ports
+redscan 192.168.1.1                   # the 90 common ports
 redscan example.com -p 1-1024         # a range
 redscan 10.0.0.5 -p full              # all 65,535 ports
 redscan 10.0.0.5 -p web,mail          # groups: web, mail, db, remote, files
