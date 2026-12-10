@@ -1325,12 +1325,14 @@ def inspect_x11(ip: str, result: PortResult, hostname: str | None = None,
 # Redis, Memcached, MongoDB, Elasticsearch and MQTT brokers are often left with no login
 # at all. Each gets one request that needs a login when one is set, and only the verdict
 # is kept: a PING, memcached's version, MongoDB's database list (the names are thrown
-# away), Elasticsearch's GET / and an MQTT CONNECT with no user name.
+# away), Elasticsearch's GET / and an MQTT CONNECT with no user name. PostgreSQL gets a
+# startup message for its usual superuser, and says whether it wants a password.
 
 _MONGO_PORTS = {27017, 27018}
 _ELASTIC_PORTS = {9200}
 _MQTT_PORTS = {1883}
-DATASTORE_PORTS = {6379, 11211, *_MONGO_PORTS, *_ELASTIC_PORTS, *_MQTT_PORTS}
+_POSTGRES_PORTS = {5432}
+DATASTORE_PORTS = {6379, 11211, *_MONGO_PORTS, *_ELASTIC_PORTS, *_MQTT_PORTS, *_POSTGRES_PORTS}
 _ASKED = {6379: "PING", 11211: "version"}
 _CONNACK = {0: "accepted", 4: "bad user name or password", 5: "not authorized"}
 
@@ -1451,6 +1453,8 @@ def datastore_login(ip: str, port: int, timeout: float = 3.0) -> dict | None:
             facts["version"] = f"{'OpenSearch' if opensearch else 'Elasticsearch'} " \
                                f"{number[1].decode()}"
         return facts
+    if port in _POSTGRES_PORTS:
+        return postgres_login(ip, port, timeout)
     if port not in _ASKED:
         return None
     raw = _exchange(ip, port, _ASKED[port].encode() + b"\r\n", lambda r: b"\n" in r, timeout)
@@ -1462,6 +1466,51 @@ def datastore_login(ip: str, port: int, timeout: float = 3.0) -> dict | None:
             or "unauthenticated" in line.lower()):
         return {"open": False, **verdict}
     return None
+
+
+_PG_HELLO = b"user\x00postgres\x00database\x00postgres\x00application_name\x00RedScan\x00\x00"
+_PG_STARTUP = struct.pack(">II", 8 + len(_PG_HELLO), 0x30000) + _PG_HELLO   # protocol 3.0
+_PG_AUTH = {0: "AuthenticationOk", 3: "AuthenticationCleartextPassword",
+            5: "AuthenticationMD5Password", 7: "AuthenticationGSS", 9: "AuthenticationSSPI",
+            10: "AuthenticationSASL"}
+
+
+def _pg_messages(reply: bytes) -> list[tuple[bytes, bytes]]:
+    """The whole backend messages at the start of ``reply``, as (type, body)."""
+    messages, at = [], 0
+    while len(reply) >= at + 5:
+        size = struct.unpack_from(">I", reply, at + 1)[0]
+        if size < 4 or len(reply) < at + 1 + size:
+            break
+        messages.append((reply[at:at + 1], reply[at + 5:at + 1 + size]))
+        at += 1 + size
+    return messages
+
+
+def _pg_settled(reply: bytes) -> bool:
+    """An error, a request for credentials, or a session ready for queries."""
+    return any(kind in (b"E", b"Z") or (kind == b"R" and body[:4] != bytes(4))
+               for kind, body in _pg_messages(reply))
+
+
+def postgres_login(ip: str, port: int, timeout: float = 3.0) -> dict | None:
+    """Whether PostgreSQL lets ``postgres`` in with no password (trust in pg_hba.conf).
+
+    Like psql, it hangs up when asked for a password, which PostgreSQL does not log.
+    """
+    messages = _pg_messages(_exchange(ip, port, _PG_STARTUP, _pg_settled, timeout))
+    asks = [struct.unpack(">I", body[:4])[0] for kind, body in messages
+            if kind == b"R" and len(body) >= 4]
+    if not asks or asks[0] not in _PG_AUTH:      # turned away by pg_hba.conf, or not PostgreSQL
+        return None
+    facts = {"open": asks[0] == 0, "asked": "a startup message for postgres",
+             "reply": _PG_AUTH[asks[0]]}
+    for kind, body in messages:
+        name, _, value = body.partition(b"\x00")
+        if kind == b"S" and name == b"server_version" and re.match(rb"\d", value):
+            version = value.split(b"\x00")[0].split()[0].decode("ascii", "replace")
+            facts["version"] = f"PostgreSQL {clean(version, 30)}"
+    return facts
 
 
 def inspect_datastore(ip: str, result: PortResult, hostname: str | None = None,

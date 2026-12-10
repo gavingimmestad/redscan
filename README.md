@@ -42,12 +42,12 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
 - Audits every open port against 67 rules. It checks TLS certificates, protocol versions
   and ciphers, STARTTLS on mail and FTP, HTTP security headers and cookies, git
   repositories left in the web root, the key exchanges, ciphers, MACs and host keys SSH
-  servers offer, whether Redis, Memcached, MongoDB, Elasticsearch and MQTT brokers want
-  a login, whether VNC wants a password, ADB a key, X11 credentials, and the Docker API
-  and SOCKS proxies a login, SMBv1, SMB signing, NLA on Remote Desktop, LDAP directories
-  anyone can read, anonymous FTP, rsync modules anyone can copy, NFS exports open to
-  every client, web servers, PHP, MySQL, MariaDB and MongoDB past their end of life, and
-  banners from releases with known backdoors or bugs. Each finding has a severity, a
+  servers offer, whether Redis, Memcached, MongoDB, Elasticsearch, PostgreSQL and MQTT
+  brokers want a login, whether VNC wants a password, ADB a key, X11 credentials, and
+  the Docker API and SOCKS proxies a login, SMBv1, SMB signing, NLA on Remote Desktop,
+  LDAP directories anyone can read, anonymous FTP, rsync modules anyone can copy, NFS
+  exports open to every client, web servers, PHP and databases past their end of life,
+  and banners from releases with known backdoors or bugs. Each finding has a severity, a
   fix, and MITRE ATT&CK and CWE ids.
 - Pings over ICMP or TCP, with loss, jitter, a latency chart and a TTL-based OS guess.
 - Scans several hosts in one run, from the command line, a file, or a subnet: it finds
@@ -320,7 +320,7 @@ After a scan, RedScan looks more closely at what answered:
   (CVE-2024-6387), and the backdoored vsftpd 2.3.4 and ProFTPD 1.3.3c. Version rules
   can't see distribution backports, so treat a hit as a reason to check the package.
 - **End of life**: a `Server` or `X-Powered-By` header that names Apache httpd, nginx,
-  PHP, OpenSSL or IIS, or a MySQL or MariaDB greeting or MongoDB's buildInfo that does,
+  PHP, OpenSSL or IIS, or a MySQL, MariaDB, MongoDB or PostgreSQL version the scan read,
   on a release branch that no longer gets security fixes upstream is flagged
   `eol-software`, with the day each branch ended (nginx 1.18 on 2021-04-20, PHP 7.4 on
   2022-11-28, IIS 8.5 with Windows Server 2012 R2 on 2023-10-10, MySQL 8.0 on
@@ -340,15 +340,17 @@ After a scan, RedScan looks more closely at what answered:
   set: Redis (6379) a `PING`, Memcached (11211) a `version`, MongoDB (27017, 27018) a
   `listDatabases`, whose database names are thrown away unread, Elasticsearch (9200) a
   `GET /` over HTTPS and then HTTP, and an MQTT broker (1883) a `CONNECT` with no user
-  name and a random client id, so no real client is ever pushed off. One that does as
-  asked is flagged `datastore-no-login` (`high` on a LAN, `critical` on the internet) in
-  place of the guess that it often runs without one. One that asks for a login, or turns
-  outside clients away as Redis's protected mode does, is reported as an exposed
-  database, or as `exposed-mqtt` for a broker, whose login crosses 1883 in the clear.
-  Any other reply leaves the guess as it was. The verdict is saved under `datastore` in
-  `--json`, and the version Elasticsearch, OpenSearch or Memcached gives fills in the
-  report's version column. MongoDB is also asked `buildInfo`, which it answers before
-  any login, for its version.
+  name and a random client id, so no real client is ever pushed off. PostgreSQL (5432)
+  gets a startup message for `postgres` with no password, and RedScan hangs up if asked
+  for one, as psql does, which PostgreSQL does not log. One that does as asked is
+  flagged `datastore-no-login` (`high` on a LAN, `critical` on the internet) in place of
+  the guess that it often runs without one. One that asks for a login, or turns outside
+  clients away as Redis's protected mode does, is reported as an exposed database, or as
+  `exposed-mqtt` for a broker, whose login crosses 1883 in the clear. Any other reply
+  leaves the guess as it was. The verdict is saved under `datastore` in `--json`, and
+  the version Elasticsearch, OpenSearch, Memcached or a PostgreSQL that let it in gives
+  fills in the report's version column. MongoDB is also asked `buildInfo`, which it
+  answers before any login, for its version.
 - **VNC** servers list the ways they let a viewer in before anyone logs in. RedScan
   reads that list from any port that introduces itself as `RFB`, and hangs up without
   picking one, so no password is tried. A server that offers the type None is flagged
