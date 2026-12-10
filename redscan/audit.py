@@ -546,6 +546,11 @@ ADB_NO_AUTH = Rule(
     "Turn off network debugging on the device, or turn USB debugging authorization back "
     "on so each computer needs approving.", "T1133", "CWE-306",
     "Whoever reaches this port gets a shell on the device, with no key and no prompt.")
+X11_NO_AUTH = Rule(
+    "x11-no-auth", "X server takes any client", "high", "critical",
+    "Start X with -nolisten tcp, take hosts back out of xhost (xhost -), and use SSH X "
+    "forwarding for remote windows.", "T1056.001", "CWE-306",
+    "Whoever reaches this port can read every keystroke and capture the screen.")
 
 
 def _confirmed(result: PortResult, public: bool) -> Finding | None:
@@ -558,6 +563,9 @@ def _confirmed(result: PortResult, public: bool) -> Finding | None:
     if result.adb and not result.adb["auth"]:
         return ADB_NO_AUTH.at(result.port, public, "It answered a connect with its own, "
                               f"without asking for a key. {ADB_NO_AUTH.why}")
+    if result.x11 and result.x11["open"]:
+        return X11_NO_AUTH.at(result.port, public, "It accepted a client that brought no "
+                              f"credentials. {X11_NO_AUTH.why}")
     return None
 
 SMB_V1 = Rule(

@@ -398,6 +398,7 @@ class PortResult:
     smb: dict | None = None     # SMB dialect, signing and SMBv1, from inspect_ports
     ftp: dict | None = None     # does FTP let anonymous in? inspect_ports
     adb: dict | None = None     # does adbd want a key? inspect_ports
+    x11: dict | None = None     # does an X server take any client? inspect_ports
 
     @property
     def is_open(self) -> bool:
@@ -1239,6 +1240,33 @@ def inspect_adb(ip: str, result: PortResult, hostname: str | None = None,
     result.adb = None if auth is None else {"auth": auth}
 
 
+# --- X11 ------------------------------------------------------------------------
+
+X11_PORTS = {6000}
+
+
+def x11_open(ip: str, port: int, timeout: float = 3.0) -> bool | None:
+    """Does an X server take a client that brings no credentials? None if it never said.
+
+    The reply's first byte is all it takes: 1 Success, 0 Failed, 2 Authenticate.
+    """
+    setup = b"l\x00" + struct.pack("<HHHH", 11, 0, 0, 0) + b"\x00\x00"   # little-endian, X11.0
+    reply = _exchange(ip, port, setup, lambda r: len(r) >= 8, timeout)
+    if len(reply) < 8:
+        return None
+    if reply[0] == 2:
+        return False
+    major = struct.unpack_from("<H", reply, 2)[0]
+    return reply[0] == 1 if reply[0] in (0, 1) and major == 11 else None
+
+
+def inspect_x11(ip: str, result: PortResult, hostname: str | None = None,
+                timeout: float = 3.0) -> None:
+    """Fill in ``result.x11`` for one open X11 port."""
+    accepted = x11_open(ip, result.port, timeout)
+    result.x11 = None if accepted is None else {"open": accepted}
+
+
 # --- Data stores ----------------------------------------------------------------
 #
 # Redis, Memcached, MongoDB, Elasticsearch and MQTT brokers are often left with no login
@@ -1400,6 +1428,7 @@ def inspect_ports(target: Target, results: Iterable[PortResult],
     jobs += [(inspect_smb, r) for r in results if r.port in SMB_PORTS]
     jobs += [(inspect_ftp, r) for r in results if r.service == "ftp"]
     jobs += [(inspect_adb, r) for r in results if r.port in ADB_PORTS]
+    jobs += [(inspect_x11, r) for r in results if r.port in X11_PORTS]
     jobs += [(inspect_datastore, r) for r in results if r.port in DATASTORE_PORTS]
     if not jobs:
         return
