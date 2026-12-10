@@ -38,11 +38,11 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   `Server` headers (`OpenSSH 9.6p1`, `nginx 1.24.0`), and the title of every web page
   it finds.
 - Probes seven UDP services with `-U`: DNS, NTP, NetBIOS, SNMP, SSDP, mDNS and memcached.
-- Audits every open port against 57 rules. It checks TLS certificates, protocol versions
+- Audits every open port against 58 rules. It checks TLS certificates, protocol versions
   and ciphers, STARTTLS on mail and FTP, HTTP security headers and cookies, the key
   exchanges, ciphers, MACs and host keys SSH servers offer, whether Redis, Memcached,
-  MongoDB, Elasticsearch and MQTT brokers want a login, whether VNC wants a password,
-  SMBv1 and SMB signing, anonymous FTP, web servers and PHP past their end of life, and
+  MongoDB, Elasticsearch and MQTT brokers want a login, whether VNC wants a password
+  and ADB a key, SMBv1 and SMB signing, anonymous FTP, web servers and PHP past their end of life, and
   banners from releases with known backdoors or bugs.
   Each finding has a severity, a fix, and MITRE ATT&CK and CWE ids.
 - Pings over ICMP or TCP, with loss, jitter, a latency chart and a TTL-based OS guess.
@@ -347,8 +347,13 @@ After a scan, RedScan looks more closely at what answered:
   yes RedScan says `QUIT` and leaves, without listing or fetching anything, and flags
   `ftp-anonymous` (`medium` on a LAN, `high` on the internet) beside `exposed-ftp`.
   The answer is saved under `ftp` in `--json`.
+- **ADB** on 5555 gets the connect message an `adb` client opens with. A device that
+  answers with its own is flagged `adb-no-auth` (`high` on a LAN, `critical` on the
+  internet) in place of `exposed-adb`. One that asks for a key keeps `exposed-adb`.
+  RedScan hangs up either way and never sends a key, so no shell is opened and no
+  prompt appears on the device. The answer is saved under `adb` in `--json`.
 
-The audit talks to SSH, VNC, SMB and FTP servers, to Redis, Memcached, MongoDB, Elasticsearch and
+The audit talks to SSH, VNC, SMB and FTP servers, to adbd, to Redis, Memcached, MongoDB, Elasticsearch and
 MQTT brokers, to ports where TLS, HTTP
 or STARTTLS is expected, and to
 open ports that sent no banner and that RedScan has no name for. Those get a TLS

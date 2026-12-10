@@ -397,6 +397,7 @@ class PortResult:
     vnc: dict | None = None     # the RFB security types a VNC server offers, from inspect_ports
     smb: dict | None = None     # SMB dialect, signing and SMBv1, from inspect_ports
     ftp: dict | None = None     # does FTP let anonymous in? inspect_ports
+    adb: dict | None = None     # does adbd want a key? inspect_ports
 
     @property
     def is_open(self) -> bool:
@@ -1205,6 +1206,39 @@ def inspect_ftp(ip: str, result: PortResult, hostname: str | None = None,
     result.ftp = None if anonymous is None else {"anonymous": anonymous}
 
 
+# --- ADB ------------------------------------------------------------------------
+#
+# adbd answers a host's CNXN with its own when it lets anyone in, and with AUTH (or
+# STLS, for wireless debugging) when it wants a key first. RedScan hangs up either
+# way: no shell is opened, and with no key sent no prompt reaches the device's screen.
+
+ADB_PORTS = {5555}
+_ADB_CNXN, _ADB_AUTH, _ADB_STLS = 0x4E584E43, 0x48545541, 0x534C5453
+
+
+def _adb_connect() -> bytes:
+    payload = b"host::\x00"
+    return struct.pack("<6I", _ADB_CNXN, 0x01000000, 4096, len(payload), sum(payload),
+                       _ADB_CNXN ^ 0xFFFFFFFF) + payload
+
+
+def adb_auth(ip: str, port: int, timeout: float = 3.0) -> bool | None:
+    """Does adbd want a key before it lets a host in? None when it never said."""
+    reply = _exchange(ip, port, _adb_connect(), lambda r: len(r) >= 24, timeout)
+    with contextlib.suppress(struct.error):
+        command, *_, magic = struct.unpack_from("<6I", reply)
+        if magic == command ^ 0xFFFFFFFF:
+            return {_ADB_CNXN: False, _ADB_AUTH: True, _ADB_STLS: True}.get(command)
+    return None
+
+
+def inspect_adb(ip: str, result: PortResult, hostname: str | None = None,
+                timeout: float = 3.0) -> None:
+    """Fill in ``result.adb`` for one open ADB port."""
+    auth = adb_auth(ip, result.port, timeout)
+    result.adb = None if auth is None else {"auth": auth}
+
+
 # --- Data stores ----------------------------------------------------------------
 #
 # Redis, Memcached, MongoDB, Elasticsearch and MQTT brokers are often left with no login
@@ -1365,6 +1399,7 @@ def inspect_ports(target: Target, results: Iterable[PortResult],
     jobs += [(inspect_vnc, r) for r in results if speaks_vnc(r)]
     jobs += [(inspect_smb, r) for r in results if r.port in SMB_PORTS]
     jobs += [(inspect_ftp, r) for r in results if r.service == "ftp"]
+    jobs += [(inspect_adb, r) for r in results if r.port in ADB_PORTS]
     jobs += [(inspect_datastore, r) for r in results if r.port in DATASTORE_PORTS]
     if not jobs:
         return

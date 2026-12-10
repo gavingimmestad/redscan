@@ -541,6 +541,24 @@ VNC_NO_PASSWORD = Rule(
     "rather than an open port.", "T1021.005", "CWE-306",
     "Whoever reaches this port sees the screen and works the keyboard and mouse.")
 _RFB_NONE = 1           # the RFB security type that asks for nothing
+ADB_NO_AUTH = Rule(
+    "adb-no-auth", "Android Debug Bridge lets any host in", "high", "critical",
+    "Turn off network debugging on the device, or turn USB debugging authorization back "
+    "on so each computer needs approving.", "T1133", "CWE-306",
+    "Whoever reaches this port gets a shell on the device, with no key and no prompt.")
+
+
+def _confirmed(result: PortResult, public: bool) -> Finding | None:
+    """What a service said about its own login, which stands in for its port rule."""
+    if result.datastore:
+        return _datastore_finding(result.port, result.datastore, public)
+    if result.vnc and _RFB_NONE in result.vnc["security"]:
+        return VNC_NO_PASSWORD.at(result.port, public, "It offered the security type None, "
+                                  f"so a viewer connects without a password. {VNC_NO_PASSWORD.why}")
+    if result.adb and not result.adb["auth"]:
+        return ADB_NO_AUTH.at(result.port, public, "It answered a connect with its own, "
+                              f"without asking for a key. {ADB_NO_AUTH.why}")
+    return None
 
 SMB_V1 = Rule(
     "smb-v1", "SMBv1 enabled", "high", "critical",
@@ -632,12 +650,9 @@ def analyze(target: Target, results: Iterable[PortResult]) -> list[Finding]:
             findings.extend(_udp_findings(result, public))
             continue
         rule = PORT_RULES.get(result.port)
-        if result.datastore:
-            findings.append(_datastore_finding(result.port, result.datastore, public))
-        elif result.vnc and _RFB_NONE in result.vnc["security"]:   # stands in for exposed-vnc
-            findings.append(VNC_NO_PASSWORD.at(
-                result.port, public, "It offered the security type None, so a viewer "
-                                     f"connects without a password. {VNC_NO_PASSWORD.why}"))
+        confirmed = _confirmed(result, public)
+        if confirmed:
+            findings.append(confirmed)
         elif rule:
             findings.append(rule.at(result.port, public))
         if result.banner:
