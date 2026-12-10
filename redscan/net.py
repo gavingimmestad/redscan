@@ -406,6 +406,7 @@ class PortResult:
     ldap: dict | None = None    # does LDAP show its directory without a bind? inspect_ports
     nfs: dict | None = None     # what an NFS server exports, and to whom, from inspect_ports
     registry: dict | None = None    # does a Docker registry list images without a login?
+    fastcgi: dict | None = None     # does FastCGI, PHP-FPM most often, answer anyone?
 
     @property
     def is_open(self) -> bool:
@@ -2104,6 +2105,63 @@ def inspect_registry(ip: str, result: PortResult, hostname: str | None = None,
     result.registry = registry_catalog(ip, result.port, hostname, timeout)
 
 
+# --- FastCGI ---------------------------------------------------------------------
+#
+# FastCGI has no login: whoever reaches PHP-FPM can have it run any PHP file on the
+# server, with php.ini settings of their choosing. FCGI_GET_VALUES, the management
+# record a FastCGI server answers before any request, shows one is there and runs nothing.
+
+FASTCGI_PORTS = {9000}
+_FCGI_NAMES = b"".join(bytes([len(name), 0]) + name
+                       for name in (b"FCGI_MAX_CONNS", b"FCGI_MAX_REQS", b"FCGI_MPXS_CONNS"))
+_FCGI_GET_VALUES = struct.pack(">BBHHBx", 1, 9, 0, len(_FCGI_NAMES), 0) + _FCGI_NAMES
+_FCGI_ANSWERS = {10: "FCGI_GET_VALUES_RESULT", 11: "FCGI_UNKNOWN_TYPE"}
+
+
+def _fcgi_whole(reply: bytes) -> bool:
+    return len(reply) >= 8 and len(reply) >= 8 + int.from_bytes(reply[4:6], "big") + reply[6]
+
+
+def _fcgi_pairs(body: bytes) -> dict[str, str]:
+    """FastCGI name-value pairs: each length one byte, or four with the top bit set."""
+    pairs: dict[str, str] = {}
+    at = 0
+
+    def size() -> int:
+        nonlocal at
+        wide = body[at] >> 7
+        at += 4 if wide else 1
+        return int.from_bytes(body[at - 4:at], "big") & 0x7FFFFFFF if wide else body[at - 1]
+
+    with contextlib.suppress(IndexError):
+        while at < len(body) and len(pairs) < 8:
+            name_size, value_size = size(), size()
+            name, value = body[at:at + name_size], body[at + name_size:at + name_size + value_size]
+            at += name_size + value_size
+            pairs[clean(name.decode("latin-1"), 40)] = clean(value.decode("latin-1"), 40)
+    return pairs
+
+
+def fastcgi_answer(ip: str, port: int, timeout: float = 3.0) -> dict | None:
+    """What a FastCGI server answers FCGI_GET_VALUES with, or None if nothing FastCGI did."""
+    reply = _exchange(ip, port, _FCGI_GET_VALUES, _fcgi_whole, timeout)
+    if not _fcgi_whole(reply) or reply[0] != 1 or reply[1] not in _FCGI_ANSWERS:
+        return None
+    if reply[2:4] != b"\x00\x00":                # management records go to request 0
+        return None
+    body = reply[8:8 + int.from_bytes(reply[4:6], "big")]
+    return {"record": _FCGI_ANSWERS[reply[1]],
+            "values": _fcgi_pairs(body) if reply[1] == 10 else {}}
+
+
+def inspect_fastcgi(ip: str, result: PortResult, hostname: str | None = None,
+                    timeout: float = 3.0) -> None:
+    """Fill in ``result.fastcgi`` for one open FastCGI port."""
+    result.fastcgi = fastcgi_answer(ip, result.port, timeout)
+    if result.fastcgi:
+        result.service = "fastcgi"
+
+
 def warm_tls() -> None:
     """Build the TLS contexts before any thread needs one: catch_warnings is not thread-safe.
 
@@ -2142,6 +2200,7 @@ def inspect_ports(target: Target, results: Iterable[PortResult],
     jobs += [(inspect_mssql, r) for r in results if r.port in MSSQL_PORTS]
     jobs += [(inspect_dns, r) for r in results if r.port in DNS_PORTS]
     jobs += [(inspect_registry, r) for r in results if r.port in REGISTRY_PORTS]
+    jobs += [(inspect_fastcgi, r) for r in results if r.port in FASTCGI_PORTS]
     if not jobs:
         return
     warm_tls()

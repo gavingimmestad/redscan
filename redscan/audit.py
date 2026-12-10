@@ -760,6 +760,12 @@ REGISTRY_OPEN = Rule(
     "over TLS.", "T1525", "CWE-306",
     "Anyone who reaches it can pull its images, and with the registry's defaults push "
     "over them, so whatever deploys from it runs their code.")
+FASTCGI_OPEN = Rule(
+    "fastcgi-exposed", "FastCGI (PHP-FPM) open to the network", "high", "critical",
+    "Have PHP-FPM listen on 127.0.0.1 or a Unix socket (listen = /run/php/php-fpm.sock), "
+    "or set listen.allowed_clients to the web server's address.", "T1190", "CWE-306",
+    "FastCGI has no login: anyone who reaches it can have it run any PHP file on the "
+    "server, with php.ini settings of their choosing, which is enough to run their own code.")
 LDAP_ANONYMOUS = Rule(
     "ldap-anonymous-read", "LDAP directory readable without a login", "medium", "high",
     "Let anonymous clients do nothing but bind: 'by anonymous auth' in OpenLDAP's access "
@@ -891,6 +897,13 @@ def analyze(target: Target, results: Iterable[PortResult]) -> list[Finding]:
             listed = f"repositories {_listed(names)}" if names else "an empty catalog"
             findings.append(REGISTRY_OPEN.at(result.port, public, "Without a login it listed "
                                              f"{listed}. {REGISTRY_OPEN.why}"))
+        if result.fastcgi:
+            values = ", ".join(f"{name} {value}" for name, value
+                               in result.fastcgi.get("values", {}).items())
+            findings.append(FASTCGI_OPEN.at(result.port, public, "It answered FCGI_GET_VALUES "
+                                            f"with {result.fastcgi['record']}"
+                                            f"{f' ({values})' if values else ''}. "
+                                            f"{FASTCGI_OPEN.why}"))
         if result.rsync and result.rsync["open"]:
             findings.append(RSYNC_NO_AUTH.at(result.port, public, "Without a password it opened "
                                              f"{', '.join(result.rsync['open'])}. "

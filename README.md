@@ -41,17 +41,17 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   web page it finds.
 - Probes eight UDP services with `-U`: DNS, NTP, NetBIOS, SNMP, IPMI, SSDP, mDNS and
   memcached.
-- Audits every open port against 72 rules, each finding with a severity, a fix, and
+- Audits every open port against 73 rules, each finding with a severity, a fix, and
   MITRE ATT&CK and CWE ids. It checks TLS certificates, protocols and ciphers, STARTTLS
   on mail and FTP, HTTP security headers and cookies, and the algorithms SSH servers
   offer. It asks services how they let people in: whether Redis, Memcached, MongoDB,
   Elasticsearch, Kibana, PostgreSQL, InfluxDB and MQTT brokers want a login, VNC a
   password, ADB a key, X11 credentials, Jupyter a token, and the Docker API, Docker
   registries and SOCKS proxies a login; SMBv1 and SMB signing, NLA on Remote Desktop,
-  LDAP directories anyone can read, anonymous FTP, and rsync modules and NFS exports
-  open to anyone. It looks for git repositories and `.env` files in the web root, and
-  flags web servers, PHP, Grafana and databases past their end of life, and releases
-  with known backdoors or bugs.
+  LDAP directories anyone can read, anonymous FTP, rsync modules and NFS exports open to
+  anyone, and PHP-FPM that answers beyond its web server. It looks for git repositories
+  and `.env` files in the web root, and flags web servers, PHP, Grafana and databases
+  past their end of life, and releases with known backdoors or bugs.
 - Pings over ICMP or TCP, with loss, jitter, a latency chart and a TTL-based OS guess.
 - Scans several hosts in one run, from the command line, a file, or a subnet: it finds
   the live hosts first, then scans each one.
@@ -436,6 +436,12 @@ After a scan, RedScan looks more closely at what answered:
   registry's defaults push over them. The first 20 names are saved under `registry` in
   `--json`. A reply without the registry's own header, such as AirPlay's on a Mac,
   settles nothing.
+- **FastCGI** on 9000 gets `FCGI_GET_VALUES`, the management record a FastCGI server
+  answers before any request, which runs nothing. FastCGI has no login, so one that
+  answers, as PHP-FPM does with its limits, is flagged `fastcgi-exposed` (`high` on a
+  LAN, `critical` on the internet): anyone who reaches it can have PHP run any file on
+  the server with settings of their choosing. The port is renamed `fastcgi`, and the
+  answer is saved under `fastcgi` in `--json`.
 - **SOCKS** on 1080 gets a SOCKS5 greeting that offers no login and nothing else. A
   proxy that takes it is flagged `socks-no-auth` (`medium` on a LAN, `critical` on the
   internet) in place of `exposed-proxy`: anyone could relay through it, out to the
