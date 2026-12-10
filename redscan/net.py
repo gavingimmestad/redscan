@@ -395,6 +395,7 @@ class PortResult:
     ssh: dict | None = None     # the algorithms an SSH server offers, from inspect_ports
     datastore: dict | None = None   # did a data store or MQTT broker need a login? inspect_ports
     vnc: dict | None = None     # the RFB security types a VNC server offers, from inspect_ports
+    smb: dict | None = None     # SMB dialect, signing and SMBv1, from inspect_ports
 
     @property
     def is_open(self) -> bool:
@@ -1043,6 +1044,73 @@ def inspect_vnc(ip: str, result: PortResult, hostname: str | None = None,
     result.vnc = {"security": security} if security else None
 
 
+# --- SMB ------------------------------------------------------------------------
+#
+# The negotiate that opens every SMB session, before any login, answers two questions:
+# does the server still speak SMBv1, and does it insist that traffic is signed?
+
+SMB_PORTS = {445}
+_SMB2_DIALECTS = (0x0202, 0x0210, 0x0300, 0x0302, 0x0311)
+
+
+def _framed(reply: bytes) -> bool:
+    """A whole message has arrived: SMB over TCP puts its length in the first 4 bytes."""
+    return len(reply) >= 4 and len(reply) >= 4 + int.from_bytes(reply[1:4], "big")
+
+
+def _smb2_negotiate() -> bytes:
+    """An SMB2 NEGOTIATE for 2.0.2 to 3.1.1, with the preauth context 3.1.1 requires."""
+    header = (b"\xfeSMB" + struct.pack("<HHIHHIIQIIQ", 64, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0)
+              + bytes(16))
+    dialects = struct.pack(f"<{len(_SMB2_DIALECTS)}H", *_SMB2_DIALECTS)
+    offset = 64 + 36 + len(dialects)
+    offset += -offset % 8                # negotiate contexts start 8-byte aligned
+    # SecurityMode 1: signing enabled here, not required, so the server's own rule shows
+    body = (struct.pack("<HHHHI", 36, len(_SMB2_DIALECTS), 1, 0, 0) + secrets.token_bytes(16)
+            + struct.pack("<IHH", offset, 1, 0) + dialects)
+    preauth = struct.pack("<HHH", 1, 32, 0x0001) + secrets.token_bytes(32)   # SHA-512
+    context = struct.pack("<HHI", 0x0001, len(preauth), 0) + preauth
+    message = header + body + bytes(offset - 64 - len(body)) + context
+    return struct.pack(">I", len(message)) + message
+
+
+def _smb1_negotiate() -> bytes:
+    """An SMB1 NEGOTIATE offering only NT LM 0.12, the dialect every SMBv1 server speaks."""
+    dialects = b"\x02NT LM 0.12\x00"
+    message = (b"\xffSMB" + struct.pack("<BIBH", 0x72, 0, 0x18, 0xC801) + bytes(20)
+               + b"\x00" + struct.pack("<H", len(dialects)) + dialects)
+    return struct.pack(">I", len(message)) + message
+
+
+def smb_negotiate(ip: str, port: int, timeout: float = 3.0) -> dict | None:
+    """The SMB2 dialect and signing rule a server picks, and whether it takes SMBv1.
+
+    None when it answered neither negotiate, so nothing about it is known.
+    """
+    reply = _exchange(ip, port, _smb2_negotiate(), _framed, timeout)
+    facts = {"dialect": None, "signing_required": None}
+    with contextlib.suppress(struct.error):
+        status, command = struct.unpack_from("<IH", reply, 4 + 8)
+        mode, dialect = struct.unpack_from("<HH", reply, 4 + 64 + 2)
+        if reply[4:8] == b"\xfeSMB" and status == 0 and command == 0:
+            minor = dialect & 0xF
+            facts = {"dialect": f"{dialect >> 8}.{dialect >> 4 & 0xF}"
+                                + (f".{minor}" if minor else ""),
+                     "signing_required": bool(mode & 0x0002)}
+    reply = _exchange(ip, port, _smb1_negotiate(), _framed, timeout)
+    # 17 parameter words is NT LM 0.12 accepted; a refusal has 1, or hangs up.
+    smb1 = reply[4:9] == b"\xffSMB\x72" and reply[9:13] == bytes(4) and reply[36:37] == b"\x11"
+    if not (facts["dialect"] or smb1):
+        return None
+    return {**facts, "smb1": smb1}
+
+
+def inspect_smb(ip: str, result: PortResult, hostname: str | None = None,
+                timeout: float = 3.0) -> None:
+    """Fill in ``result.smb`` for one open SMB port."""
+    result.smb = smb_negotiate(ip, result.port, timeout)
+
+
 # --- Data stores ----------------------------------------------------------------
 #
 # Redis, Memcached, MongoDB, Elasticsearch and MQTT brokers are often left with no login
@@ -1201,6 +1269,7 @@ def inspect_ports(target: Target, results: Iterable[PortResult],
         or (r.banner or "").startswith("HTTP/") or unrecognised(r))]
     jobs += [(inspect_ssh, r) for r in results if speaks_ssh(r)]
     jobs += [(inspect_vnc, r) for r in results if speaks_vnc(r)]
+    jobs += [(inspect_smb, r) for r in results if r.port in SMB_PORTS]
     jobs += [(inspect_datastore, r) for r in results if r.port in DATASTORE_PORTS]
     if not jobs:
         return

@@ -527,6 +527,26 @@ VNC_NO_PASSWORD = Rule(
     "Whoever reaches this port sees the screen and works the keyboard and mouse.")
 _RFB_NONE = 1           # the RFB security type that asks for nothing
 
+SMB_V1 = Rule(
+    "smb-v1", "SMBv1 enabled", "high", "critical",
+    "Turn SMBv1 off: Disable-WindowsOptionalFeature -Online -FeatureName SMB1Protocol on "
+    "Windows, server min protocol = SMB2 in Samba.", "T1210", "CWE-327",
+    "SMBv1 is what EternalBlue, WannaCry and NotPetya spread over. Windows has left it out "
+    "by default since 2017.")
+SMB_SIGNING_OFF = Rule(
+    "smb-signing-not-required", "SMB signing not required", "medium", "high",
+    "Require signing: the policy 'Microsoft network server: Digitally sign communications "
+    "(always)' on Windows, server signing = mandatory in Samba.", "T1557.001", "CWE-294",
+    "Without signing, a login caught anywhere on the network can be relayed to this server.")
+
+
+def _smb_findings(port: int, facts: dict, public: bool) -> Iterator[Finding]:
+    if facts["smb1"]:
+        yield SMB_V1.at(port, public, f"It accepted an SMBv1 negotiate. {SMB_V1.why}")
+    if facts["signing_required"] is False:
+        yield SMB_SIGNING_OFF.at(port, public, f"It negotiated SMB {facts['dialect']} "
+                                               f"without requiring signing. {SMB_SIGNING_OFF.why}")
+
 
 # --- UDP: services that answered a probe ----------------------------------------
 
@@ -604,6 +624,8 @@ def analyze(target: Target, results: Iterable[PortResult]) -> list[Finding]:
             findings.extend(_banner_findings(result.port, result.banner, public))
         if result.ssh:
             findings.extend(_ssh_findings(result.port, result.ssh, public))
+        if result.smb:
+            findings.extend(_smb_findings(result.port, result.smb, public))
         if result.starttls is False:
             findings.append(TLS_NOT_OFFERED.at(result.port, public))
         if result.tls:

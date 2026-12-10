@@ -38,12 +38,12 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   `Server` headers (`OpenSSH 9.6p1`, `nginx 1.24.0`), and the title of every web page
   it finds.
 - Probes seven UDP services with `-U`: DNS, NTP, NetBIOS, SNMP, SSDP, mDNS and memcached.
-- Audits every open port against 52 rules. It checks TLS certificates, protocol versions
+- Audits every open port against 54 rules. It checks TLS certificates, protocol versions
   and ciphers, STARTTLS on mail and FTP, HTTP security headers and cookies, the key
   exchanges, ciphers, MACs and host keys SSH servers offer, whether Redis, Memcached,
   MongoDB, Elasticsearch and MQTT brokers want a login, whether VNC wants a password,
-  web servers and PHP past their end of life, and banners from releases with known
-  backdoors or bugs.
+  SMBv1 and SMB signing, web servers and PHP past their end of life, and banners from
+  releases with known backdoors or bugs.
   Each finding has a severity, a fix, and MITRE ATT&CK and CWE ids.
 - Pings over ICMP or TCP, with loss, jitter, a latency chart and a TTL-based OS guess.
 - Scans several hosts in one run, from the command line, a file, or a subnet: it finds
@@ -332,8 +332,15 @@ After a scan, RedScan looks more closely at what answered:
   `exposed-vnc`. Tight, TLS and VeNCrypt can still turn out to ask for nothing a step
   further in, which RedScan does not go, so those leave `exposed-vnc` as it was. The
   list is saved under `vnc` in `--json`.
+- **SMB** on 445 gets the negotiate that opens every session, before any login: once for
+  SMB 2.0.2 to 3.1.1, to see the dialect and whether the server requires signing, and
+  once offering only SMBv1. `smb-v1` (`high` on a LAN, `critical` on the internet) and
+  `smb-signing-not-required` (`medium`, `high`), the opening for relaying logins, sit
+  beside `exposed-smb`. Windows 11 24H2 requires signing by default; older Windows
+  and many NAS boxes do not. The answers are saved under `smb` in
+  `--json`.
 
-The audit talks to SSH and VNC servers, to Redis, Memcached, MongoDB, Elasticsearch and
+The audit talks to SSH, VNC and SMB servers, to Redis, Memcached, MongoDB, Elasticsearch and
 MQTT brokers, to ports where TLS, HTTP
 or STARTTLS is expected, and to
 open ports that sent no banner and that RedScan has no name for. Those get a TLS
