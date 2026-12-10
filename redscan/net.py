@@ -724,6 +724,60 @@ def _decode_cert(der: bytes) -> dict:
         os.unlink(path)
 
 
+# Signature algorithms whose hash can be collided, by the DER bytes of their OID.
+_WEAK_SIGNATURES = {
+    bytes.fromhex("2a864886f70d010102"): "md2WithRSAEncryption",
+    bytes.fromhex("2a864886f70d010104"): "md5WithRSAEncryption",
+    bytes.fromhex("2a864886f70d010105"): "sha1WithRSAEncryption",
+    bytes.fromhex("2a8648ce3d0401"): "ecdsa-with-SHA1",
+    bytes.fromhex("2a8648ce380403"): "dsa-with-sha1",
+}
+_RSA_KEY = bytes.fromhex("2a864886f70d010101")     # rsaEncryption
+
+
+def _der(data: bytes, at: int) -> tuple[int, int, int]:
+    """The tag of the DER element at ``at``, and where its contents start and end."""
+    tag, length, at = data[at], data[at + 1], at + 2
+    if length & 0x80:
+        size = length & 0x7F
+        length, at = int.from_bytes(data[at:at + size], "big"), at + size
+    return tag, at, at + length
+
+
+def _der_children(data: bytes, start: int, end: int) -> list[tuple[int, int, int]]:
+    children = []
+    while start < end:
+        children.append(_der(data, start))
+        start = children[-1][2]
+    return children
+
+
+def _cert_crypto(der: bytes) -> tuple[str | None, int | None]:
+    """A certificate's signature algorithm, when it is a broken one, and its RSA key size.
+
+    The stdlib's decoder gives neither, so this walks the DER for just these two.
+    """
+    try:
+        _, start, end = _der(der, 0)
+        tbs, algorithm = _der_children(der, start, end)[:2]
+        _, oid_start, oid_end = _der(der, algorithm[1])
+        weak = _WEAK_SIGNATURES.get(der[oid_start:oid_end])
+        fields = _der_children(der, tbs[1], tbs[2])
+        if fields[0][0] == 0xA0:             # the optional explicit version
+            fields = fields[1:]
+        # serial, signature, issuer, validity, subject, then the public key
+        _, key_start, key_end = fields[5]
+        key_algorithm, key = _der_children(der, key_start, key_end)[:2]
+        _, oid_start, oid_end = _der(der, key_algorithm[1])
+        if der[oid_start:oid_end] != _RSA_KEY:
+            return weak, None
+        _, start, end = _der(der, key[1] + 1)          # past the BIT STRING's pad count
+        _, start, end = _der_children(der, start, end)[0]     # the modulus
+        return weak, int.from_bytes(der[start:end], "big").bit_length()
+    except (IndexError, ValueError):
+        return None, None
+
+
 def _cert_name(rdns: tuple | None, *prefer: str) -> str | None:
     """The first of the ``prefer`` attributes present in an X.509 name."""
     fields = {key: value for rdn in rdns or () for key, value in rdn}
@@ -735,8 +789,10 @@ def _tls_facts(tls: ssl.SSLSocket) -> dict:
     """Protocol, cipher and certificate details from a completed handshake."""
     version = tls.version()
     cipher, _, bits = tls.cipher()
+    der = tls.getpeercert(True) or b""
     # The parsed certificate is only handed over after a verified handshake.
-    cert = tls.getpeercert() or _decode_cert(tls.getpeercert(True) or b"")
+    cert = tls.getpeercert() or _decode_cert(der)
+    weak_signature, rsa_bits = _cert_crypto(der)
     facts = {
         "version": version,
         "cipher": cipher,
@@ -747,6 +803,8 @@ def _tls_facts(tls: ssl.SSLSocket) -> dict:
         "issuer": _cert_name(cert.get("issuer"), "organizationName", "commonName"),
         "expires": None,
         "days_left": None,
+        "weak_signature": weak_signature,   # md5WithRSAEncryption and the like, else None
+        "rsa_bits": rsa_bits,               # None for EC and Ed25519 keys
         "trusted": True,        # inspect_port overrules this when verification fails
         "trust_error": None,
         "verify_code": None,    # OpenSSL X509_V_ERR_* number behind trust_error

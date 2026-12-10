@@ -38,7 +38,7 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   `Server` headers (`OpenSSH 9.6p1`, `nginx 1.24.0`), and the title of every web page
   it finds.
 - Probes seven UDP services with `-U`: DNS, NTP, NetBIOS, SNMP, SSDP, mDNS and memcached.
-- Audits every open port against 54 rules. It checks TLS certificates, protocol versions
+- Audits every open port against 56 rules. It checks TLS certificates, protocol versions
   and ciphers, STARTTLS on mail and FTP, HTTP security headers and cookies, the key
   exchanges, ciphers, MACs and host keys SSH servers offer, whether Redis, Memcached,
   MongoDB, Elasticsearch and MQTT brokers want a login, whether VNC wants a password,
@@ -284,7 +284,11 @@ After a scan, RedScan looks more closely at what answered:
   is: SMB on a LAN is `low`, SMB on the internet is `critical`.
 - **TLS** is checked with a verifying handshake against this machine's trust store, then
   again capped at TLS 1.1 to catch deprecated protocols. RC4, DES, 3DES, NULL, EXPORT and
-  anonymous suites, and keys under 128 bits, are flagged.
+  anonymous suites, and keys under 128 bits, are flagged. So is a certificate with an
+  RSA key under 2048 bits (`tls-weak-key`), or signed with MD2, MD5 or SHA-1
+  (`tls-weak-signature`), unless it signed itself, which `tls-self-signed` covers. These
+  two are read from the certificate itself and saved as `rsa_bits` and `weak_signature`
+  under `tls` in `--json`.
 - **STARTTLS** is requested from SMTP, submission, IMAP, POP3 and FTP services, on any
   port their banner showed up on. A service that says no is flagged. One that never
   answers is not, since silence proves nothing.

@@ -175,6 +175,14 @@ TLS_WEAK_CIPHER = Rule(
     "tls-weak-cipher", "Weak TLS cipher negotiated", "medium", "high",
     "Disable RC4, DES, 3DES, NULL, EXPORT and anonymous suites; offer AES-GCM or "
     "ChaCha20-Poly1305.", "T1557", "CWE-327")
+TLS_WEAK_SIGNATURE = Rule(
+    "tls-weak-signature", "TLS certificate signed with MD5 or SHA-1", "low", "medium",
+    "Reissue the certificate signed with SHA-256 or better.", "T1557", "CWE-328",
+    "Collisions in both hashes can be computed, so the signature proves little.")
+TLS_WEAK_KEY = Rule(
+    "tls-weak-key", "TLS certificate key under 2048 bits", "low", "medium",
+    "Reissue the certificate with an RSA key of 2048 bits or more, or an EC key.",
+    "T1557", "CWE-326", "NIST stopped allowing RSA keys this short after 2013.")
 
 TLS_NOT_OFFERED = Rule(
     "starttls-refused", "Service refuses to upgrade to TLS", "low", "medium",
@@ -220,6 +228,13 @@ def _tls_findings(port: int, tls: dict, public: bool) -> Iterator[Finding]:
         bits = f" with {tls['bits']}-bit keys" if tls.get("bits") else ""
         yield TLS_WEAK_CIPHER.at(port, public,
                                  f"The handshake settled on {clean(tls['cipher'])}{bits}.")
+    # A certificate that signed itself (18) is trusted, or not, without its signature.
+    if tls.get("weak_signature") and code != _SELF_SIGNED[0]:
+        yield TLS_WEAK_SIGNATURE.at(port, public, f"The certificate is signed with "
+                                                  f"{tls['weak_signature']}. {TLS_WEAK_SIGNATURE.why}")
+    if tls.get("rsa_bits") and tls["rsa_bits"] < 2048:
+        yield TLS_WEAK_KEY.at(port, public, f"The certificate has a {tls['rsa_bits']}-bit RSA "
+                                            f"key. {TLS_WEAK_KEY.why}")
 
 
 # --- HTTP: what the response headers say --------------------------------------
