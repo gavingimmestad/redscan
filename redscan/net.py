@@ -1335,12 +1335,26 @@ _ASKED = {6379: "PING", 11211: "version"}
 _CONNACK = {0: "accepted", 4: "bad user name or password", 5: "not authorized"}
 
 
-def _mongo_request() -> bytes:
-    """An OP_MSG of ``{listDatabases: 1, nameOnly: true, $db: "admin"}``."""
-    body = (b"\x10listDatabases\x00" + struct.pack("<i", 1) + b"\x08nameOnly\x00\x01"
-            + b"\x02$db\x00" + struct.pack("<i", 6) + b"admin\x00")
+_LIST_DATABASES = b"\x10listDatabases\x00" + struct.pack("<i", 1) + b"\x08nameOnly\x00\x01"
+_BUILD_INFO = b"\x10buildInfo\x00" + struct.pack("<i", 1)     # answered before any login
+
+
+def _mongo_request(command: bytes = _LIST_DATABASES) -> bytes:
+    """An OP_MSG of ``{<command>, $db: "admin"}``: listDatabases unless told otherwise."""
+    body = command + b"\x02$db\x00" + struct.pack("<i", 6) + b"admin\x00"
     msg = struct.pack("<I", 0) + b"\x00" + struct.pack("<i", len(body) + 5) + body + b"\x00"
     return struct.pack("<iiii", 16 + len(msg), 1, 0, 2013) + msg    # 2013 is OP_MSG
+
+
+def _mongo_whole(reply: bytes) -> bool:
+    return len(reply) >= 4 and len(reply) >= struct.unpack_from("<i", reply)[0]
+
+
+def mongo_version(ip: str, port: int, timeout: float = 3.0) -> str | None:
+    """``MongoDB 7.0.12``, from buildInfo, which MongoDB answers even when it wants a login."""
+    reply = _exchange(ip, port, _mongo_request(_BUILD_INFO), _mongo_whole, timeout)
+    found = re.search(rb"\x02version\x00.{4}(\d[\w.+-]{0,30})\x00", reply, re.DOTALL)
+    return f"MongoDB {found[1].decode()}" if found else None
 
 
 def _mqtt_connect() -> bytes:
@@ -1407,9 +1421,7 @@ def datastore_login(ip: str, port: int, timeout: float = 3.0) -> dict | None:
     ``reply`` say what was sent and what came back, cleaned for printing.
     """
     if port in _MONGO_PORTS:
-        reply = _exchange(ip, port, _mongo_request(),
-                          lambda r: len(r) >= 4 and len(r) >= struct.unpack_from("<i", r)[0],
-                          timeout)
+        reply = _exchange(ip, port, _mongo_request(), _mongo_whole, timeout)
         at = reply.rfind(b"\x01ok\x00")              # the reply's top-level ok, a double
         if at < 0 or len(reply) < at + 12:
             return None
@@ -1461,6 +1473,8 @@ def inspect_datastore(ip: str, result: PortResult, hostname: str | None = None,
         result.version = f"memcached {reply.split()[1]}"
     if (result.datastore or {}).get("version") and not result.version:
         result.version = result.datastore["version"]
+    if result.port in _MONGO_PORTS and not result.version:
+        result.version = mongo_version(ip, result.port, timeout)
 
 
 # --- Docker ---------------------------------------------------------------------

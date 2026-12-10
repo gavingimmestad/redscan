@@ -455,11 +455,12 @@ EOL_SOFTWARE = Rule(
     "Its release branch no longer gets security fixes upstream.")
 
 # When each release branch stopped getting security fixes upstream: Apache, nginx, PHP,
-# OpenSSL, MySQL and MariaDB from endoflife.date, IIS from the Windows Server release it
-# shipped with (IIS 10 spans 2016 to 2025, so it is never flagged). Future dates wait
-# their turn.
-# shortcut: dated 2026-12-02 (MySQL and MariaDB 2026-12-09), and a branch released since
-# is never flagged; refresh it from https://endoflife.date/api/<product>.json once a year.
+# OpenSSL, MySQL, MariaDB and MongoDB from endoflife.date, IIS from the Windows Server
+# release it shipped with (IIS 10 spans 2016 to 2025, so it is never flagged). Future
+# dates wait their turn.
+# shortcut: dated 2026-12-02 (MySQL, MariaDB and MongoDB 2026-12-09), and a branch
+# released since is never flagged; refresh it from endoflife.date/api/<product>.json
+# once a year.
 _END_OF_LIFE: dict[str, dict[str, str]] = {
     "apache": {"2.2": "2017-07-11", "2.0": "2013-07-10", "1.3": "2010-02-03"},
     "nginx": {"1.29": "2026-05-13", "1.28": "2026-04-14", "1.27": "2025-06-24",
@@ -505,9 +506,20 @@ _END_OF_LIFE: dict[str, dict[str, str]] = {
         "10.2": "2022-05-23", "10.1": "2020-10-17", "10.0": "2019-03-31",
         "5.5": "2020-04-11", "5.3": "2017-03-01", "5.2": "2015-11-10",
         "5.1": "2015-02-01"},
+    "mongodb": {"9.0": "2031-10-31", "8.3": "2029-10-31", "8.2": "2026-07-31",
+        "8.1": "2025-09-30", "8.0": "2029-10-31", "7.3": "2024-10-02",
+        "7.2": "2024-03-27", "7.1": "2024-01-23", "7.0": "2027-08-31",
+        "6.3": "2023-08-31", "6.2": "2023-04-24", "6.1": "2023-02-09",
+        "6.0": "2025-07-31", "5.3": "2022-07-19", "5.2": "2022-03-23",
+        "5.1": "2022-01-19", "5.0": "2024-10-31", "4.4": "2024-02-29",
+        "4.2": "2023-04-30", "4.0": "2022-04-30", "3.6": "2021-04-30",
+        "3.4": "2020-01-31", "3.2": "2018-09-30", "3.0": "2018-02-28",
+        "2.6": "2016-10-31", "2.4": "2013-03-31", "2.2": "2014-02-28",
+        "2.0": "2013-03-31", "1.8": "2012-09-30", "1.6": "2012-02-28",
+        "1.4": "2012-09-30", "1.2": "2011-06-30", "1.0": "2010-08-31"},
 }
 # A product as a header names it (nginx/1.18.0) or as the VERSION column does (MySQL 8.0.36)
-_ANNOUNCED = re.compile(r"\b(Apache|nginx|PHP|OpenSSL|Microsoft-IIS|MySQL|MariaDB)[/ ]"
+_ANNOUNCED = re.compile(r"\b(Apache|nginx|PHP|OpenSSL|Microsoft-IIS|MySQL|MariaDB|MongoDB)[/ ]"
                         r"(\d[\w.-]{0,30})", re.IGNORECASE)
 
 
