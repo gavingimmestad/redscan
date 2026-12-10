@@ -269,6 +269,14 @@ HTTP_DOTENV = Rule(
     "every password and key it held.", "T1552.001", "CWE-538",
     "It holds the application's settings, which usually means its database password and "
     "API keys.")
+APACHE_TRAVERSAL = Rule(
+    "apache-path-traversal", "Apache version that serves files outside the web root "
+    "(CVE-2021-41773)", "high", "critical",
+    "Upgrade Apache httpd to 2.4.51 or later.", "T1190", "CWE-22",
+    "A URL with an encoded ../ in it reaches files outside the document root that "
+    "'Require all denied' does not guard, and runs commands where CGI is on; 2.4.50's fix "
+    "missed a second encoding (CVE-2021-42013).")
+_APACHE_TRAVERSAL = re.compile(r"\bApache/2\.4\.(?:49|50)(?!\d)")
 JENKINS_FILE_READ = Rule(
     "jenkins-file-read", "Jenkins version whose CLI reads any file (CVE-2024-23897)",
     "high", "critical",
@@ -356,6 +364,10 @@ def _http_findings(port: int, http: dict, over_tls: bool, public: bool) -> Itera
         yield HTTP_DOTENV.at(port, public, f"GET /.env answered with settings for {names}. "
                                            f"{HTTP_DOTENV.why}")
     yield from _jenkins_findings(port, headers.get("x-jenkins", ""), public)
+    apache = _APACHE_TRAVERSAL.search(headers.get("server", ""))
+    if apache:
+        yield APACHE_TRAVERSAL.at(port, public, f"Its Server header says {apache[0]}. "
+                                                f"{APACHE_TRAVERSAL.why}")
     risky = [name for name in http.get("actuator") or () if name in _ACTUATOR_RISKY]
     if risky:
         yield HTTP_ACTUATOR.at(port, public, f"GET /actuator listed {_listed(risky)}. "

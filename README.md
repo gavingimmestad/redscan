@@ -41,7 +41,7 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   `dnsmasq 2.80`, `nginx 1.24.0`), and the title of every web page it finds.
 - Probes eight UDP services with `-U`: DNS, NTP, NetBIOS, SNMP, IPMI, SSDP, mDNS and
   memcached.
-- Audits every open port against 78 rules, each finding with a severity, a fix, and
+- Audits every open port against 79 rules, each finding with a severity, a fix, and
   MITRE ATT&CK and CWE ids. It checks TLS certificates, protocols and ciphers, STARTTLS
   on mail and FTP, HTTP security headers and cookies, and the algorithms SSH servers
   offer. It asks services how they let people in: whether Redis, Memcached, MongoDB,
@@ -343,8 +343,10 @@ After a scan, RedScan looks more closely at what answered:
   internet): their CLI hands anyone the first lines of any file on the controller, and
   whoever may read Jenkins whole files.
 - **Banners** are checked for SSH protocol 1, OpenSSH releases affected by regreSSHion
-  (CVE-2024-6387), the backdoored vsftpd 2.3.4 and ProFTPD 1.3.3c, and, by its `Server`
-  header, Webmin 1.890 to 1.920, whose SourceForge downloads carried a backdoor
+  (CVE-2024-6387), and the backdoored vsftpd 2.3.4 and ProFTPD 1.3.3c. `Server` headers
+  are checked for Apache 2.4.49 and 2.4.50, flagged `apache-path-traversal`
+  (CVE-2021-41773 and CVE-2021-42013, `high` on a LAN, `critical` on the internet), and
+  Webmin 1.890 to 1.920, whose SourceForge downloads carried a backdoor
   (CVE-2019-15107). An SMTP greeting from Exim before 4.94.2, the mail server on most
   cPanel hosts, is flagged `exim-vulnerable` for 21Nails, and 4.87 to 4.91 for the
   Return of the WIZard (CVE-2019-10149) as well. A DNS server on 53 is asked for

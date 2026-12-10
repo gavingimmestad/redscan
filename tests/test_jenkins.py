@@ -1,4 +1,4 @@
-"""Jenkins by its X-Jenkins header: releases whose CLI reads any file (CVE-2024-23897)."""
+"""Jenkins by its X-Jenkins header, and Apache by its Server header: releases with known holes."""
 
 from __future__ import annotations
 
@@ -40,3 +40,16 @@ def test_the_finding_quotes_the_header():
                 if f.id == "jenkins-file-read"]
     assert (finding.severity, finding.cwe) == ("critical", "CWE-22")
     assert finding.detail.startswith("Its X-Jenkins header says 2.426.2. Its CLI expands")
+
+
+@pytest.mark.parametrize("server, flagged", [
+    ("Apache/2.4.49 (Unix)", True), ("Apache/2.4.50", True), ("Apache/2.4.51 (Debian)", False),
+    ("Apache/2.4.5", False), ("Apache/2.4.490", False), ("Apache", False), ("nginx/1.24.0", False),
+])
+def test_apache_releases_with_the_traversal_are_flagged(server, flagged):
+    result = PortResult(80, "open", "http", http={
+        "status": 200, "headers": {"server": server}, "cookies": [], "title": "Home"})
+    found = [f for f in audit.analyze(WAN, [result]) if f.id == "apache-path-traversal"]
+    assert [f.severity for f in found] == (["critical"] if flagged else [])
+    if flagged:
+        assert found[0].detail.startswith(f"Its Server header says {server.split()[0]}. A URL")
