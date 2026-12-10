@@ -940,7 +940,8 @@ def inspect_port(ip: str, result: PortResult, hostname: str | None = None,
     """Fill in ``result.tls`` and ``result.http`` for one open port.
 
     A port nothing is known about is renamed after what it turned out to speak:
-    ``https``, ``tls`` or ``http``. A web server is also asked for ``/.git/HEAD`` and ``/.env``.
+    ``https``, ``tls`` or ``http``. A web server is also asked for ``/.git/HEAD`` and
+    ``/.env``, and one that looks like Jupyter whether it runs code without a token.
     """
     if not unrecognised(result):
         _inspect_port(ip, result, hostname, timeout)
@@ -958,6 +959,10 @@ def inspect_port(ip: str, result: PortResult, hostname: str | None = None,
         names = dotenv_names(ip, result.port, hostname, bool(result.tls), timeout)
         if names:
             result.http["dotenv"] = names
+        if _jupyter_like(result.http):
+            verdict = jupyter_open(ip, result.port, hostname, bool(result.tls), timeout)
+            if verdict is not None:
+                result.http["jupyter"] = {"open": verdict}
 
 
 # The whole of a HEAD file, after a chunk size when the reply is chunked.
@@ -1001,6 +1006,29 @@ def dotenv_names(ip: str, port: int, hostname: str | None, over_tls: bool,
     if not lines or not found[0] or len(names) < 2 or 2 * sum(map(bool, found)) < len(lines):
         return None
     return names[:50]
+
+
+def _jupyter_like(http: dict) -> bool:
+    """Jupyter's own server header, its redirect to /tree or /lab, or its name in the title."""
+    headers = http.get("headers") or {}
+    return (headers.get("server", "").startswith("TornadoServer")
+            or bool(re.search(r"/(?:tree|lab)/?(?:\?|$)", headers.get("location", "")))
+            or "jupyter" in (http.get("title") or "").lower())
+
+
+def jupyter_open(ip: str, port: int, hostname: str | None, over_tls: bool,
+                 timeout: float = 3.0) -> bool | None:
+    """Whether a Jupyter server lists its kernels, so runs code, for a client with no token."""
+    reply = _http_get(ip, port, "/api/kernels", timeout, hostname, over_tls)
+    status = re.match(rb"HTTP/\d\.\d (\d{3})", reply)
+    if not status:
+        return None
+    if status[1] in (b"401", b"403"):
+        return False
+    body = reply.partition(b"\r\n\r\n")[2]
+    if status[1] == b"200" and re.match(rb"(?:[0-9a-fA-F]{1,8}\r\n)?\s*\[", body):
+        return True
+    return None
 
 
 def _inspect_port(ip: str, result: PortResult, hostname: str | None, timeout: float,

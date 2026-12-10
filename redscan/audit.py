@@ -269,6 +269,11 @@ HTTP_DOTENV = Rule(
     "every password and key it held.", "T1552.001", "CWE-538",
     "It holds the application's settings, which usually means its database password and "
     "API keys.")
+JUPYTER_OPEN = Rule(
+    "jupyter-no-token", "Jupyter runs code for anyone", "high", "critical",
+    "Set a token or a password (jupyter server password), never start it with an empty "
+    "token, and reach it over SSH or a VPN.", "T1059.006", "CWE-306",
+    "Whoever reaches it can start a kernel and run any code as the account it runs under.")
 COOKIE_NOT_SECURE = Rule(
     "http-cookie-not-secure", "Cookie on an HTTPS service lacks the Secure flag", "low", "medium",
     "Add Secure, so browsers never send the cookie over plain HTTP.", "T1539", "CWE-614")
@@ -319,6 +324,9 @@ def _http_findings(port: int, http: dict, over_tls: bool, public: bool) -> Itera
         names = _listed([clean(name, 60) for name in http["dotenv"]])
         yield HTTP_DOTENV.at(port, public, f"GET /.env answered with settings for {names}. "
                                            f"{HTTP_DOTENV.why}")
+    if (http.get("jupyter") or {}).get("open"):
+        yield JUPYTER_OPEN.at(port, public, "GET /api/kernels answered without a token. "
+                                            f"{JUPYTER_OPEN.why}")
     yield from _cookie_findings(port, http.get("cookies", []), over_tls, public)
     redirect = 300 <= status < 400
     if not over_tls and not (redirect and
