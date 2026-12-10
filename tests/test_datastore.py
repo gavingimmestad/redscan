@@ -1,24 +1,27 @@
-"""Confirming whether Redis, Memcached and MongoDB want a login."""
+"""Confirming whether Redis, Memcached, MongoDB, Elasticsearch and MQTT want a login."""
 
 from __future__ import annotations
 
 import contextlib
 import socket
 import socketserver
+import ssl
 import struct
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
 from redscan import audit, net
 from redscan.net import PortResult, Target
 
+CERT = Path(__file__).with_name("selfsigned.pem")
 LAN = Target(raw="127.0.0.1", ip="127.0.0.1")
 WAN = Target(raw="8.8.8.8", ip="8.8.8.8")
 
 
-def serve(request, handle) -> int:
+def serve(request, handle, tls: bool = False) -> int:
     """A threaded loopback server on a free port, for the length of one test."""
     class Handler(socketserver.BaseRequestHandler):
         def handle(self):
@@ -27,6 +30,10 @@ def serve(request, handle) -> int:
 
     server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
     server.daemon_threads = True
+    if tls:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(CERT)
+        server.socket = context.wrap_socket(server.socket, server_side=True)
     threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
     request.addfinalizer(server.server_close)
     request.addfinalizer(server.shutdown)
@@ -137,6 +144,92 @@ def test_what_the_far_end_says_is_cleaned_before_it_is_kept(request, monkeypatch
     assert facts["open"] is False and "\x1b" not in facts["reply"] and "\x07" not in facts["reply"]
 
 
+def mqtt_server(request, monkeypatch, code: int, seen: list | None = None) -> int:
+    """An MQTT broker: answers a CONNECT with a CONNACK carrying ``code``."""
+    def handle(conn: socket.socket) -> None:
+        packet = conn.recv(256)
+        if seen is not None:
+            seen.append(packet)
+        if packet[:1] == b"\x10":
+            conn.sendall(bytes([0x20, 0x02, 0x00, code]))
+    port = serve(request, handle)
+    monkeypatch.setattr(net, "_MQTT_PORTS", {port})
+    return port
+
+
+@pytest.mark.parametrize("code, open_", [(0, True), (5, False), (4, False), (2, None)])
+def test_an_mqtt_broker_is_offered_a_connect_with_no_login(request, monkeypatch, code, open_):
+    port = mqtt_server(request, monkeypatch, code)
+    facts = net.datastore_login("127.0.0.1", port, timeout=1.0)
+    assert (facts or {}).get("open") is open_
+    if facts:
+        assert facts["asked"] == "CONNECT" and facts["reply"].startswith(f"CONNACK {code} (")
+
+
+def test_the_mqtt_connect_carries_no_credentials_and_a_fresh_id(request, monkeypatch):
+    seen: list[bytes] = []
+    port = mqtt_server(request, monkeypatch, 0, seen)
+    net.datastore_login("127.0.0.1", port, timeout=1.0)
+    net.datastore_login("127.0.0.1", port, timeout=1.0)
+    first, second = seen
+    assert first[0] == 0x10 and first[1] == len(first) - 2
+    # MQTT 3.1.1, and flags 0x02: a clean session with no user name, password or will.
+    assert first[2:10] == b"\x00\x04MQTT\x04\x02"
+    size = struct.unpack(">H", first[12:14])[0]
+    assert first[14:14 + size].isalnum() and 1 <= size <= 23 and len(first) == 14 + size
+    assert first[14:] != second[14:]        # a real client's id is never claimed
+
+
+ROOT = (b'{\n  "name" : "node-1",\n  "cluster_name" : "prod",\n  "version" : {\n'
+        b'    "number" : "8.15.0",\n    "build_flavor" : "default"\n  },\n'
+        b'  "tagline" : "You Know, for Search"\n}\n')
+
+
+def elastic_server(request, monkeypatch, status: bytes, body: bytes = b"",
+                   tls: bool = False) -> int:
+    """Elasticsearch: answers GET / with ``status`` and ``body``."""
+    def handle(conn: socket.socket) -> None:
+        if conn.recv(4096).startswith(b"GET / "):
+            conn.sendall(b"HTTP/1.1 " + status + b"\r\ncontent-type: application/json\r\n"
+                         b"content-length: " + str(len(body)).encode() + b"\r\n\r\n" + body)
+    port = serve(request, handle, tls)
+    monkeypatch.setattr(net, "_ELASTIC_PORTS", {port})
+    return port
+
+
+@pytest.mark.parametrize("tls", [False, True])
+def test_elasticsearch_that_shows_its_cluster_needs_no_login(request, monkeypatch, tls):
+    port = elastic_server(request, monkeypatch, b"200 OK", ROOT, tls)
+    result = PortResult(port, "open", "elasticsearch")
+    net.inspect_datastore("127.0.0.1", result, timeout=1.0)
+    assert result.datastore == {"open": True, "asked": "GET /", "reply": "its cluster details",
+                                "version": "Elasticsearch 8.15.0"}      # no cluster name kept
+    assert result.version == "Elasticsearch 8.15.0"
+
+
+def test_opensearch_is_named_for_what_it_is(request, monkeypatch):
+    body = ROOT.replace(b'"build_flavor" : "default"', b'"distribution" : "opensearch"') \
+               .replace(b"8.15.0", b"2.11.0")
+    port = elastic_server(request, monkeypatch, b"200 OK", body)
+    assert net.datastore_login("127.0.0.1", port, timeout=1.0)["version"] == "OpenSearch 2.11.0"
+
+
+def test_elasticsearch_that_asks_for_a_login_wants_one(request, monkeypatch):
+    port = elastic_server(request, monkeypatch, b"401 Unauthorized",
+                          b'{"error":{"type":"security_exception"},"status":401}', tls=True)
+    assert net.datastore_login("127.0.0.1", port, timeout=1.0) == {
+        "open": False, "asked": "GET /", "reply": "HTTP 401"}
+
+
+def test_some_other_web_app_on_9200_settles_nothing(request, monkeypatch):
+    port = elastic_server(request, monkeypatch, b"200 OK", b'{"status": "ok"}')
+    assert net.datastore_login("127.0.0.1", port, timeout=1.0) is None
+
+
+def test_elasticsearch_and_mqtt_are_data_store_ports():
+    assert {1883, 9200} <= net.DATASTORE_PORTS
+
+
 def test_inspection_asks_the_data_store_ports(request, monkeypatch):
     port = line_server(request, monkeypatch, "PING", b"+PONG\r\n")
     monkeypatch.setattr(net, "DATASTORE_PORTS", {port})
@@ -165,6 +258,20 @@ def test_a_data_store_that_wants_a_login_is_only_an_exposed_database():
     facts = {"open": False, "asked": "PING", "reply": "-NOAUTH Authentication required."}
     assert ids(LAN, facts) == {"exposed-database": "low"}
     assert ids(WAN, facts) == {"exposed-database": "high"}
+
+
+def test_an_mqtt_broker_that_wants_a_login_is_only_exposed():
+    facts = {"open": False, "asked": "CONNECT", "reply": "CONNACK 5 (not authorized)"}
+    result = PortResult(1883, "open", "mqtt", datastore=facts)
+    assert {f.id: f.severity for f in audit.analyze(LAN, [result])} == {"exposed-mqtt": "low"}
+    assert {f.id: f.severity for f in audit.analyze(WAN, [result])} == {"exposed-mqtt": "high"}
+
+
+def test_an_mqtt_broker_that_takes_anyone_has_no_login():
+    facts = {"open": True, "asked": "CONNECT", "reply": "CONNACK 0 (accepted)"}
+    finding, = audit.analyze(WAN, [PortResult(1883, "open", "mqtt", datastore=facts)])
+    assert (finding.id, finding.severity) == ("datastore-no-login", "critical")
+    assert "CONNECT with CONNACK 0 (accepted) without a login" in finding.detail
 
 
 def test_without_an_answer_the_port_rule_stands():

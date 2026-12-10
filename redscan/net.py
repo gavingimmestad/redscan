@@ -11,6 +11,7 @@ import math
 import os
 import platform
 import re
+import secrets
 import socket
 import ssl
 import struct
@@ -392,7 +393,7 @@ class PortResult:
     proto: str = "tcp"
     probe: dict | None = None   # what a UDP probe's reply said, for the audit
     ssh: dict | None = None     # the algorithms an SSH server offers, from inspect_ports
-    datastore: dict | None = None   # did Redis, Memcached or MongoDB need a login? inspect_ports
+    datastore: dict | None = None   # did a data store or MQTT broker need a login? inspect_ports
 
     @property
     def is_open(self) -> bool:
@@ -991,13 +992,17 @@ def inspect_ssh(ip: str, result: PortResult, hostname: str | None = None,
 
 # --- Data stores ----------------------------------------------------------------
 #
-# Redis, Memcached and MongoDB are often left with no login at all. Each gets one
-# request that needs a login when one is set, and only the verdict is kept: a PING,
-# memcached's version, and MongoDB's database list, whose names are thrown away.
+# Redis, Memcached, MongoDB, Elasticsearch and MQTT brokers are often left with no login
+# at all. Each gets one request that needs a login when one is set, and only the verdict
+# is kept: a PING, memcached's version, MongoDB's database list (the names are thrown
+# away), Elasticsearch's GET / and an MQTT CONNECT with no user name.
 
 _MONGO_PORTS = {27017, 27018}
-DATASTORE_PORTS = {6379, 11211, *_MONGO_PORTS}
+_ELASTIC_PORTS = {9200}
+_MQTT_PORTS = {1883}
+DATASTORE_PORTS = {6379, 11211, *_MONGO_PORTS, *_ELASTIC_PORTS, *_MQTT_PORTS}
 _ASKED = {6379: "PING", 11211: "version"}
+_CONNACK = {0: "accepted", 4: "bad user name or password", 5: "not authorized"}
 
 
 def _mongo_request() -> bytes:
@@ -1008,12 +1013,45 @@ def _mongo_request() -> bytes:
     return struct.pack("<iiii", 16 + len(msg), 1, 0, 2013) + msg    # 2013 is OP_MSG
 
 
-def _exchange(ip: str, port: int, request: bytes, complete, timeout: float) -> bytes:
+def _mqtt_connect() -> bytes:
+    """An MQTT 3.1.1 CONNECT with no user name, no will and a throwaway client id.
+
+    The id is random so it can never knock a real client off: a broker drops whoever
+    already holds an id when another connection claims it.
+    """
+    client = f"redscan{secrets.token_hex(4)}".encode()
+    body = b"\x00\x04MQTT\x04\x02\x00\x3c" + struct.pack(">H", len(client)) + client
+    return b"\x10" + bytes([len(body)]) + body          # 0x02: clean session, nothing else
+
+
+def _elastic_root(ip: str, port: int, timeout: float) -> bytes:
+    """``GET /`` over TLS, which Elasticsearch 8 serves out of the box, then plain HTTP."""
+    host = f"[{ip.partition('%')[0]}]" if ":" in ip else ip
+    request = (f"GET / HTTP/1.1\r\nHost: {host}\r\nUser-Agent: RedScan\r\n"
+               "Accept: application/json\r\nConnection: close\r\n\r\n").encode("ascii", "replace")
+
+    def whole(reply: bytes) -> bool:
+        head, gap, body = reply.partition(b"\r\n\r\n")
+        length = _LENGTH.search(head)
+        return bool(gap and length and len(body) >= int(length[1]))
+
+    def tls(address: tuple, timeout: float) -> ssl.SSLSocket:
+        return _tls_connect(address[0], address[1], "any", None, timeout)
+
+    for connect in (tls, socket.create_connection):
+        reply = _exchange(ip, port, request, whole, timeout, connect)
+        if reply.startswith(b"HTTP/"):
+            return reply
+    return b""
+
+
+def _exchange(ip: str, port: int, request: bytes, complete, timeout: float,
+              connect=None) -> bytes:
     """Send ``request``; read until ``complete(reply)``, a hang-up, 64 KB or the deadline."""
     deadline = time.monotonic() + timeout
     reply = b""
     try:
-        with socket.create_connection((ip, port), timeout=timeout) as sock:
+        with (connect or socket.create_connection)((ip, port), timeout=timeout) as sock:
             sock.sendall(request)
             while not complete(reply) and len(reply) < 65536:
                 sock.settimeout(max(deadline - time.monotonic(), 0.01))
@@ -1021,7 +1059,7 @@ def _exchange(ip: str, port: int, request: bytes, complete, timeout: float) -> b
                 if not chunk:
                     break
                 reply += chunk
-    except OSError:
+    except (OSError, ValueError):        # ValueError: no TLS context on this build
         pass
     return reply
 
@@ -1045,6 +1083,27 @@ def datastore_login(ip: str, port: int, timeout: float = 3.0) -> dict | None:
         if b"Unauthorized" in reply or b"requires authentication" in reply:
             return {"open": False, "asked": "listDatabases", "reply": "Unauthorized"}
         return None
+    if port in _MQTT_PORTS:
+        reply = _exchange(ip, port, _mqtt_connect(), lambda r: len(r) >= 4, timeout)
+        if len(reply) < 4 or reply[:2] != b"\x20\x02" or reply[3] not in _CONNACK:
+            return None
+        return {"open": reply[3] == 0, "asked": "CONNECT",
+                "reply": f"CONNACK {reply[3]} ({_CONNACK[reply[3]]})"}
+    if port in _ELASTIC_PORTS:
+        reply = _elastic_root(ip, port, timeout)
+        status = re.match(rb"HTTP/\d\.\d (\d{3})", reply)
+        body = reply.partition(b"\r\n\r\n")[2]
+        if status and status[1] in (b"401", b"403"):
+            return {"open": False, "asked": "GET /", "reply": f"HTTP {status[1].decode()}"}
+        if not (status and status[1] == b"200" and re.search(rb'"cluster_name"\s*:', body)):
+            return None
+        facts = {"open": True, "asked": "GET /", "reply": "its cluster details"}
+        number = re.search(rb'"number"\s*:\s*"(\d[\w.\-]{0,30})"', body)
+        if number:
+            opensearch = re.search(rb'"distribution"\s*:\s*"opensearch"', body)
+            facts["version"] = f"{'OpenSearch' if opensearch else 'Elasticsearch'} " \
+                               f"{number[1].decode()}"
+        return facts
     if port not in _ASKED:
         return None
     raw = _exchange(ip, port, _ASKED[port].encode() + b"\r\n", lambda r: b"\n" in r, timeout)
@@ -1060,11 +1119,13 @@ def datastore_login(ip: str, port: int, timeout: float = 3.0) -> dict | None:
 
 def inspect_datastore(ip: str, result: PortResult, hostname: str | None = None,
                       timeout: float = 3.0) -> None:
-    """Fill in ``result.datastore``, and memcached's version, for one open port."""
+    """Fill in ``result.datastore``, and a version where the reply gave one away."""
     result.datastore = datastore_login(ip, result.port, timeout)
     reply = (result.datastore or {}).get("reply", "")
     if reply.startswith("VERSION ") and not result.version:   # clean() leaves a word after it
         result.version = f"memcached {reply.split()[1]}"
+    if (result.datastore or {}).get("version") and not result.version:
+        result.version = result.datastore["version"]
 
 
 def warm_tls() -> None:

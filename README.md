@@ -38,10 +38,11 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   `Server` headers (`OpenSSH 9.6p1`, `nginx 1.24.0`), and the title of every web page
   it finds.
 - Probes seven UDP services with `-U`: DNS, NTP, NetBIOS, SNMP, SSDP, mDNS and memcached.
-- Audits every open port against 50 rules. It checks TLS certificates, protocol versions
+- Audits every open port against 51 rules. It checks TLS certificates, protocol versions
   and ciphers, STARTTLS on mail and FTP, HTTP security headers and cookies, the key
-  exchanges, ciphers, MACs and host keys SSH servers offer, whether Redis, Memcached
-  and MongoDB want a login, web servers and PHP past their end of life, and banners
+  exchanges, ciphers, MACs and host keys SSH servers offer, whether Redis, Memcached,
+  MongoDB, Elasticsearch and MQTT brokers want a login, web servers and PHP past their
+  end of life, and banners
   from releases with known backdoors or bugs.
   Each finding has a severity, a fix, and MITRE ATT&CK and CWE ids.
 - Pings over ICMP or TCP, with loss, jitter, a latency chart and a TTL-based OS guess.
@@ -313,15 +314,20 @@ After a scan, RedScan looks more closely at what answered:
   neither can be forged in practice. A stock OpenSSH 9.x trips none of these. The
   offer is saved under `ssh` in `--json`.
 - **Data stores** on their usual ports get one request that needs a login when one is
-  set: Redis (6379) a `PING`, Memcached (11211) a `version`, and MongoDB (27017, 27018)
-  a `listDatabases`, whose database names are thrown away unread. One that does as asked
-  is flagged `datastore-no-login` (`high` on a LAN, `critical` on the internet) in place
-  of the guess that it often runs without one. One that asks for a login, or turns
-  outside clients away as Redis's protected mode does, is reported as an exposed
-  database. Any other reply leaves the guess as it was. The verdict is saved under
-  `datastore` in `--json`.
+  set: Redis (6379) a `PING`, Memcached (11211) a `version`, MongoDB (27017, 27018)
+  a `listDatabases`, whose database names are thrown away unread, Elasticsearch (9200)
+  a `GET /` over HTTPS and then HTTP, and an MQTT broker (1883) a `CONNECT` with no user
+  name and a random client id, so no real client is ever pushed off. One that does as
+  asked is flagged `datastore-no-login` (`high` on a LAN, `critical` on the internet)
+  in place of the guess that it often runs without one. One that asks for a login, or
+  turns outside clients away as Redis's protected mode does, is reported as an exposed
+  database, or as `exposed-mqtt` for a broker, whose login crosses 1883 in the clear.
+  Any other reply leaves the guess as it was. The verdict is saved under `datastore` in
+  `--json`, and the version Elasticsearch, OpenSearch or Memcached gives fills in the
+  report's version column.
 
-The audit talks to SSH servers, to Redis, Memcached and MongoDB, to ports where TLS, HTTP
+The audit talks to SSH servers, to Redis, Memcached, MongoDB, Elasticsearch and MQTT
+brokers, to ports where TLS, HTTP
 or STARTTLS is expected, and to
 open ports that sent no banner and that RedScan has no name for. Those get a TLS
 handshake and then a `GET /`, two seconds each at most, and are renamed `https`, `tls`

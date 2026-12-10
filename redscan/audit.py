@@ -500,8 +500,14 @@ def _eol_findings(port: int, http: dict, public: bool) -> Iterator[Finding]:
 DATASTORE_NO_LOGIN = Rule(
     "datastore-no-login", "Data service works without a login", "high", "critical",
     "Turn on authentication (requirepass or ACLs in Redis, authorization in MongoDB, SASL "
-    "in Memcached), then bind the service to a private interface.", "T1190", "CWE-306",
+    "in Memcached, security in Elasticsearch, allow_anonymous false in Mosquitto), then "
+    "bind the service to a private interface.", "T1190", "CWE-306",
     "Anyone who can reach it can read and change its data.")
+MQTT_EXPOSED = Rule(
+    "exposed-mqtt", "MQTT broker exposed", "low", "high",
+    "Firewall 1883 to the devices that publish, and move them to TLS on 8883.",
+    "T1190", "CWE-319",
+    "Plain MQTT sends the login, and every message after it, in the clear.")
 
 
 def _datastore_finding(port: int, facts: dict, public: bool) -> Finding:
@@ -510,7 +516,7 @@ def _datastore_finding(port: int, facts: dict, public: bool) -> Finding:
     if facts["open"]:
         return DATASTORE_NO_LOGIN.at(port, public,
                                      f"{said} without a login. {DATASTORE_NO_LOGIN.why}")
-    rule = RULES["exposed-database"]
+    rule = MQTT_EXPOSED if facts["asked"] == "CONNECT" else RULES["exposed-database"]
     return rule.at(port, public, f"{said}, so it wants a login. {rule.why}")
 
 
