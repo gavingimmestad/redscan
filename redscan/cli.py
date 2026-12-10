@@ -165,11 +165,12 @@ def rule_ids(text: str) -> list[Ignore]:
     return [_ignore(item) for item in items]
 
 
-def build_console(color: str = "auto", quiet: bool = False) -> Console:
+def build_console(color: str = "auto", quiet: bool = False, stderr: bool = False) -> Console:
     """A console that renders UTF-8 and colour on every Windows terminal.
 
     ``color`` is auto, always or never; Rich already honours NO_COLOR under auto.
     ``quiet`` silences it entirely, for -q, where only plain lines reach stdout.
+    ``stderr`` moves it off stdout, for an export written there.
     """
     if sys.platform == "win32":  # make box drawing survive legacy code pages
         try:
@@ -179,10 +180,11 @@ def build_console(color: str = "auto", quiet: bool = False) -> Console:
             kernel32.SetConsoleOutputCP(65001)
             kernel32.SetConsoleCP(65001)
             # Classic conhost starts with VT off, which drops Rich to 16 colours.
-            handle = kernel32.GetStdHandle(-11)  # STD_OUTPUT_HANDLE
-            mode = ctypes.c_uint32()
-            if kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
-                kernel32.SetConsoleMode(handle, mode.value | 0x0004)  # VT processing
+            for std in (-11, -12):           # STD_OUTPUT_HANDLE, STD_ERROR_HANDLE
+                handle = kernel32.GetStdHandle(std)
+                mode = ctypes.c_uint32()
+                if kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+                    kernel32.SetConsoleMode(handle, mode.value | 0x0004)  # VT processing
         except Exception:  # pragma: no cover - cosmetic only
             pass
         for stream in (sys.stdout, sys.stderr):
@@ -190,7 +192,7 @@ def build_console(color: str = "auto", quiet: bool = False) -> Console:
                 stream.reconfigure(encoding="utf-8", errors="replace")
             except Exception:  # pragma: no cover - cosmetic only
                 pass
-    return Console(theme=THEME, highlight=False, soft_wrap=False, quiet=quiet,
+    return Console(theme=THEME, highlight=False, soft_wrap=False, quiet=quiet, stderr=stderr,
                    force_terminal=True if color == "always" else None,
                    no_color=color == "never")
 
@@ -813,7 +815,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--fail-on", metavar="SEVERITY", choices=SEVERITIES[::-1],
                         help="exit 1 when a finding is this severe or worse: "
                              + ", ".join(SEVERITIES[::-1]))
-    parser.add_argument("--json", metavar="FILE", help="write results to JSON")
+    parser.add_argument("--json", metavar="FILE",
+                        help="write results to JSON. For this and the other exports, a FILE "
+                             "of - is standard output, and the report moves to stderr")
     parser.add_argument("--csv", metavar="FILE", help="write open ports, live hosts or pings to CSV")
     parser.add_argument("--sarif", metavar="FILE",
                         help="write findings as SARIF 2.1.0 for code scanning")
@@ -885,7 +889,15 @@ def main(argv: list[str] | None = None) -> int:
                      "or --tcp-ping, or give no target to preview it")
     if args.quiet and not (specs or args.diff):
         parser.error("-q needs a target: the menu has nothing to be quiet about")
-    console = build_console(args.color, args.quiet)
+    piped = [flag for flag in ("--json", "--csv", "--sarif", "--html", "--markdown", "--junit")
+             if getattr(args, flag[2:]) == "-"]
+    if len(piped) > 1:
+        parser.error(f"{' and '.join(piped)} cannot both write to standard output")
+    if piped and args.quiet:
+        parser.error(f"-q and {piped[0]} - would both write to standard output")
+    if piped and not specs:
+        parser.error(f"{piped[0]} - needs a target: the menu writes to standard output")
+    console = build_console(args.color, args.quiet, stderr=bool(piped))
     launched_bare = not argv
 
     if args.list_rules:

@@ -101,6 +101,7 @@ redscan router.lan -P                 # ping first, then scan
 redscan 192.168.1.0/24                # find the hosts on a subnet
 
 redscan 10.0.0.5 --json scan.json     # save a scan
+redscan 10.0.0.5 --json - | jq .findings   # or pipe it on; the report goes to stderr
 redscan 10.0.0.5 --baseline scan.json # what opened and closed since then
 redscan --diff old.json new.json      # compare two saved scans, no network
 redscan 10.0.0.5 --watch 300          # rescan every 5 minutes, print what moved
@@ -270,6 +271,10 @@ files are treated as untrusted input.
 | `--color WHEN` | `auto` (default, honours `NO_COLOR`), `always` or `never` |
 | `--nuke` | Play the detonation when a pinged host goes offline; on its own, preview it |
 | `--net-info` | Show this machine's addresses and exit |
+
+Any export can be written to standard output by giving `-` as its file. The report then
+goes to stderr, so the pipe carries only the export. One export at a time can do this,
+and not with `-q`, which uses standard output itself.
 
 Exit codes: `0` success, `1` a `--fail-on` or `--fail-on-change` gate tripped or an
 export failed, `2` bad input (unresolvable host, bad port list, unreadable baseline),

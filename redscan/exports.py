@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import sys
 import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
@@ -231,7 +232,7 @@ def export_scans(console: Console, scans: list[HostScan], json_path: str | None 
     if json_path:
         hosts = [scan_payload(scan, audited) for scan in scans]
         payload = hosts[0] if len(hosts) == 1 else {"redscan": __version__, "hosts": hosts}
-        ok &= _save(console, "json", json_path, _text(json.dumps(payload, indent=2)))
+        ok &= _save(console, "json", json_path, json.dumps(payload, indent=2))
     if csv_path:
         ok &= _save(console, "csv", csv_path, _csv(
             ["host", "port", "proto", "state", "service", "version", "latency_ms", "title",
@@ -244,13 +245,13 @@ def export_scans(console: Console, scans: list[HostScan], json_path: str | None 
              for result in sorted(scan.view.open_ports + scan.view.udp_open,
                                   key=lambda r: (r.proto, r.port))]))
     if sarif_path:
-        ok &= _save(console, "sarif", sarif_path, _text(json.dumps(sarif_logs(scans), indent=2)))
+        ok &= _save(console, "sarif", sarif_path, json.dumps(sarif_logs(scans), indent=2))
     if html_path:
-        ok &= _save(console, "html", html_path, _text(html_page(scans, audited)))
+        ok &= _save(console, "html", html_path, html_page(scans, audited))
     if markdown_path:
-        ok &= _save(console, "markdown", markdown_path, _text(markdown_page(scans, audited)))
+        ok &= _save(console, "markdown", markdown_path, markdown_page(scans, audited))
     if junit_path:
-        ok &= _save(console, "junit", junit_path, _text(junit_reports(scans, fail_on)))
+        ok &= _save(console, "junit", junit_path, junit_reports(scans, fail_on))
     return ok
 
 
@@ -276,7 +277,7 @@ def export_hosts(console: Console, subnet: str, found: list[Host], finished: boo
         payload = {"subnet": subnet, "complete": finished, "hosts": [
             {"ip": host.ip, "name": host.name, "latency_ms": host.pong.latency_ms,
              "ttl": host.pong.ttl} for host in hosts]}
-        ok &= _save(console, "json", json_path, _text(json.dumps(payload, indent=2)))
+        ok &= _save(console, "json", json_path, json.dumps(payload, indent=2))
     if csv_path:
         # A PTR name is remote text, as able to be a formula as any banner.
         ok &= _save(console, "csv", csv_path, _csv(
@@ -304,7 +305,7 @@ def export_pings(console: Console, target: Target, stats: PingStats, history: li
             "jitter_ms": None if stats.jitter is None else round(stats.jitter, 2),
             "replies": [asdict(pong) for pong in history],
         }
-        ok &= _save(console, "json", json_path, _text(json.dumps(payload, indent=2)))
+        ok &= _save(console, "json", json_path, json.dumps(payload, indent=2))
     if csv_path:
         ok &= _save(console, "csv", csv_path, _csv(
             ["seq", "latency_ms", "ttl", "error"],
@@ -312,11 +313,17 @@ def export_pings(console: Console, target: Target, stats: PingStats, history: li
     return ok
 
 
-def _save(console: Console, kind: str, where: str, write) -> bool:
-    """Run one export's ``write(path)``, reporting rather than raising on a bad path."""
+def _save(console: Console, kind: str, where: str, content: str) -> bool:
+    """Write one export, reporting rather than raising on a bad path. ``-`` is stdout."""
+    data = content.encode("utf-8")      # bytes, so no platform rewrites the line ends
+    if where == "-":
+        sys.stdout.flush()
+        sys.stdout.buffer.write(data)
+        sys.stdout.buffer.flush()
+        return True
     path = Path(where)
     try:
-        write(path)
+        path.write_bytes(data)
     except OSError as exc:
         notice(console, f"could not write {path}: {exc.strerror or exc}", "rs.bad")
         return False
@@ -324,17 +331,12 @@ def _save(console: Console, kind: str, where: str, write) -> bool:
     return True
 
 
-def _text(content: str):
-    return lambda path: path.write_text(content, encoding="utf-8")
-
-
-def _csv(header: list[str], rows: list[list]):
-    def write(path: Path) -> None:
-        with path.open("w", newline="", encoding="utf-8") as handle:
-            writer = csv.writer(handle)
-            writer.writerow(header)
-            writer.writerows(rows)
-    return write
+def _csv(header: list[str], rows: list[list]) -> str:
+    out = io.StringIO()
+    writer = csv.writer(out)            # CRLF after every row, as RFC 4180 has it
+    writer.writerow(header)
+    writer.writerows(rows)
+    return out.getvalue()
 
 
 HTML_PAGE = """<!DOCTYPE html>
