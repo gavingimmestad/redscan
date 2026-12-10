@@ -355,16 +355,17 @@ After a scan, RedScan looks more closely at what answered:
   rules can't see distribution backports, so treat a hit as a reason to check the
   package.
 - **End of life**: a `Server` or `X-Powered-By` header that names Apache httpd, nginx,
-  PHP, OpenSSL or IIS, or a MySQL, MariaDB, MongoDB, PostgreSQL, SQL Server, Grafana,
-  Node.js or RabbitMQ version the scan read, on a release branch that no longer gets
-  security fixes upstream is flagged `eol-software`, with the day each branch ended
+  PHP, OpenSSL, IIS or Boa, or a MySQL, MariaDB, MongoDB, PostgreSQL, SQL Server,
+  Grafana, Node.js or RabbitMQ version the scan read, on a release branch that no longer
+  gets security fixes upstream is flagged `eol-software`, with the day each branch ended
   (nginx 1.18 on 2021-04-20, PHP 7.4 on 2022-11-28, IIS 8.5 with Windows Server 2012 R2
   on 2023-10-10, MySQL 8.0 on 2026-04-30, SQL Server 2016 on 2026-07-14). RabbitMQ goes
-  by its community support, which ends each branch within a year of its release. Azure
-  SQL, which says it is 12.0.2000 (2014) whatever it runs, is never flagged. The dates
-  come from [endoflife.date](https://endoflife.date) and are built in, so nothing is
-  looked up. A branch released after this version of RedScan is never flagged.
-  Distributions backport fixes too, so here also a hit means check the package.
+  by its community support, which ends each branch within a year of its release. Boa,
+  the web server in many cameras and DVRs, has had no release since 2005, so any Boa is
+  flagged. Azure SQL, which says it is 12.0.2000 (2014) whatever it runs, is never
+  flagged. The dates come from [endoflife.date](https://endoflife.date) and are built
+  in, so nothing is looked up. A branch released after this version of RedScan is never
+  flagged. Distributions backport fixes too, so here also a hit means check the package.
 - **SSH** servers list every algorithm they will use before anyone logs in. RedScan
   sends its version line, reads that list and hangs up. It flags SHA-1 key exchange,
   CBC, RC4, 3DES and Blowfish ciphers, MD5 and truncated MACs, DSA and SHA-1 RSA host

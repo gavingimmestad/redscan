@@ -45,6 +45,7 @@ def test_severity_rises_on_the_internet():
     ("Apache/2.2.34", "2.2"),
     ("Microsoft-IIS/7.5", "7.5"),
     ("Microsoft-IIS/8.0", "8.0"),
+    ("Boa/0.94.14rc21", "0.94"),      # the web server of many cameras, abandoned in 2005
 ])
 def test_the_version_lands_in_its_own_branch(server, branch):
     assert f"the {branch} branch" in eol(server)[0].detail
