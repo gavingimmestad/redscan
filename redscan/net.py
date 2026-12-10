@@ -429,15 +429,23 @@ def _grab_banner(sock: socket.socket, port: int) -> str | None:
         return None
     if not raw:
         return None
+    hello = _MYSQL_HELLO.match(raw)
+    if hello:                     # binary, but for the version in it
+        return f"MySQL {hello[1].decode('ascii')}"
     text = raw.decode("utf-8", errors="replace")
     first = next((ln for ln in text.splitlines() if ln.strip()), "")
     cleaned = _BANNER_STRIP.sub("", first).strip()
     return cleaned[:96] or None
 
 
+# MySQL's greeting, which MariaDB shares: a 3-byte length, sequence 0, protocol 10, and
+# the server version up to a NUL.
+_MYSQL_HELLO = re.compile(rb"[\s\S]{3}\x00\x0a(\d[\w.+~-]{0,60})\x00")
+
 # Protocols that introduce themselves the moment you connect. HTTP is not here: it
 # only answers our HEAD, which only goes to ports already labelled as web ports.
 _FINGERPRINTS = (
+    (re.compile(r"^MySQL \d"), "mysql"),
     (re.compile(r"^SSH-\d"), "ssh"),
     (re.compile(r"^220[ -].*(FTP|FileZilla)", re.IGNORECASE), "ftp"),
     (re.compile(r"^220[ -].*\bE?SMTP\b", re.IGNORECASE), "smtp"),
@@ -479,6 +487,9 @@ _PRODUCTS = (
     (re.compile(r"\bDovecot\b"), "Dovecot"),
     (re.compile(r"\bCyrus\b.*?v?(\d[\d.]+)"), "Cyrus IMAP {0}"),
     (re.compile(r"^RFB (\d{3})\.(\d{3})"), "RFB {0}.{1}"),
+    # MariaDB once put 5.5.5- in front, for clients that only knew MySQL 5
+    (re.compile(r"^MySQL (?:5\.5\.5-)?(\d+\.\d+\.\d+)-MariaDB"), "MariaDB {0}"),
+    (re.compile(r"^MySQL (\d+\.\d+\.\d+)"), "MySQL {0}"),
 )
 # The first product/version token of a Server header: "nginx/1.24.0 (Ubuntu)".
 _SERVER = re.compile(r"^\s*([A-Za-z][\w.+-]*)(?:/([\w.+-]+))?")

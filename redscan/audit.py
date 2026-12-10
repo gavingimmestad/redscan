@@ -454,11 +454,12 @@ EOL_SOFTWARE = Rule(
     "Upgrade to a release branch that still gets security fixes.", "T1190", "CWE-1104",
     "Its release branch no longer gets security fixes upstream.")
 
-# When each release branch stopped getting security fixes upstream: Apache, nginx, PHP
-# and OpenSSL from endoflife.date, IIS from the Windows Server release it shipped with
-# (IIS 10 spans 2016 to 2025, so it is never flagged). Future dates wait their turn.
-# shortcut: dated 2026-12-02, and a branch released since is never flagged; refresh it
-# from https://endoflife.date/api/<product>.json once a year.
+# When each release branch stopped getting security fixes upstream: Apache, nginx, PHP,
+# OpenSSL, MySQL and MariaDB from endoflife.date, IIS from the Windows Server release it
+# shipped with (IIS 10 spans 2016 to 2025, so it is never flagged). Future dates wait
+# their turn.
+# shortcut: dated 2026-12-02 (MySQL and MariaDB 2026-12-09), and a branch released since
+# is never flagged; refresh it from https://endoflife.date/api/<product>.json once a year.
 _END_OF_LIFE: dict[str, dict[str, str]] = {
     "apache": {"2.2": "2017-07-11", "2.0": "2013-07-10", "1.3": "2010-02-03"},
     "nginx": {"1.29": "2026-05-13", "1.28": "2026-04-14", "1.27": "2025-06-24",
@@ -485,9 +486,29 @@ _END_OF_LIFE: dict[str, dict[str, str]] = {
         "1.0.0": "2015-12-31", "0.9.8": "2015-12-31"},
     "microsoft-iis": {"8.5": "2023-10-10", "8.0": "2023-10-10", "7.5": "2020-01-14",
         "7.0": "2020-01-14", "6.0": "2015-07-14"},
+    "mysql": {"26.7": "2026-10-20", "9.7": "2034-04-30", "9.6": "2026-04-21",
+        "9.5": "2026-01-20", "9.4": "2025-10-21", "9.3": "2025-07-22",
+        "9.2": "2025-04-15", "9.1": "2025-01-21", "9.0": "2024-10-15",
+        "8.4": "2032-04-30", "8.3": "2024-04-30", "8.2": "2024-01-16",
+        "8.1": "2023-10-25", "8.0": "2026-04-30", "5.7": "2023-10-31",
+        "5.6": "2021-02-28", "5.5": "2018-12-31", "5.1": "2013-12-31",
+        "5.0": "2011-12-31", "4.1": "2009-12-31", "4.0": "2008-09-30",
+        "3.23": "2006-12-31"},
+    "mariadb": {"13.1": "2027-03-31", "13.0": "2026-12-31", "12.3": "2029-06-12",
+        "12.2": "2026-05-28", "12.1": "2026-02-13", "12.0": "2025-11-18",
+        "11.8": "2028-06-04", "11.7": "2025-05-12", "11.6": "2025-02-13",
+        "11.5": "2024-11-21", "11.4": "2029-05-29", "11.3": "2024-05-29",
+        "11.2": "2024-11-21", "11.1": "2024-08-21", "11.0": "2024-06-06",
+        "10.11": "2028-02-16", "10.10": "2023-11-17", "10.9": "2023-08-22",
+        "10.8": "2023-05-20", "10.7": "2023-02-09", "10.6": "2026-07-06",
+        "10.5": "2025-06-24", "10.4": "2024-06-18", "10.3": "2023-05-25",
+        "10.2": "2022-05-23", "10.1": "2020-10-17", "10.0": "2019-03-31",
+        "5.5": "2020-04-11", "5.3": "2017-03-01", "5.2": "2015-11-10",
+        "5.1": "2015-02-01"},
 }
-_ANNOUNCED = re.compile(r"\b(Apache|nginx|PHP|OpenSSL|Microsoft-IIS)/(\d[\w.-]{0,30})",
-                        re.IGNORECASE)
+# A product as a header names it (nginx/1.18.0) or as the VERSION column does (MySQL 8.0.36)
+_ANNOUNCED = re.compile(r"\b(Apache|nginx|PHP|OpenSSL|Microsoft-IIS|MySQL|MariaDB)[/ ]"
+                        r"(\d[\w.-]{0,30})", re.IGNORECASE)
 
 
 def _today() -> date:
@@ -505,9 +526,8 @@ def _ended(product: str, version: str) -> tuple[str, str] | None:
     return (branch, branches[branch]) if branches[branch] <= _today().isoformat() else None
 
 
-def _eol_findings(port: int, http: dict, public: bool) -> Iterator[Finding]:
-    headers = http.get("headers") or {}
-    said = " ".join(headers.get(name) or "" for name in ("server", "x-powered-by"))
+def _eol_findings(port: int, said: str, public: bool) -> Iterator[Finding]:
+    """``said``: the Server and X-Powered-By headers, and the version the scan read."""
     ended = []
     for product, version in dict.fromkeys(_ANNOUNCED.findall(said)):
         hit = _ended(product, version)
@@ -757,5 +777,7 @@ def analyze(target: Target, results: Iterable[PortResult]) -> list[Finding]:
         if result.http:
             findings.extend(_http_findings(result.port, result.http,
                                            bool(result.tls), public))
-            findings.extend(_eol_findings(result.port, result.http, public))
+        headers = (result.http or {}).get("headers") or {}
+        said = (headers.get("server"), headers.get("x-powered-by"), result.version)
+        findings.extend(_eol_findings(result.port, " ".join(filter(None, said)), public))
     return sorted(findings, key=lambda f: (-SEVERITIES.index(f.severity), f.port, f.proto))
