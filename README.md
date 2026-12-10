@@ -35,12 +35,13 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
 - Grabs banners and names services by what they say, so SSH on 2222 shows up as `ssh`. A
   silent port it has no name for is asked whether it speaks TLS or HTTP, so a web app on
   4180 shows up as `http` and gets audited. Reads product versions from banners, the
-  greeting MySQL and MariaDB send, SQL Server's answer to a PRELOGIN, and `Server`
-  headers (`OpenSSH 9.6p1`, `MariaDB 10.11.6`, `SQL Server 2019 15.0.2000`,
-  `nginx 1.24.0`), and the title of every web page it finds.
+  greeting MySQL and MariaDB send, SQL Server's answer to a PRELOGIN, a DNS server's
+  answer for `version.bind`, and `Server` headers (`OpenSSH 9.6p1`, `MariaDB 10.11.6`,
+  `SQL Server 2019 15.0.2000`, `dnsmasq 2.80`, `nginx 1.24.0`), and the title of every
+  web page it finds.
 - Probes eight UDP services with `-U`: DNS, NTP, NetBIOS, SNMP, IPMI, SSDP, mDNS and
   memcached.
-- Audits every open port against 69 rules. It checks TLS certificates, protocol versions
+- Audits every open port against 70 rules. It checks TLS certificates, protocol versions
   and ciphers, STARTTLS on mail and FTP, HTTP security headers and cookies, git
   repositories and `.env` files left in the web root, the key exchanges, ciphers, MACs
   and host keys SSH servers offer, whether Redis, Memcached, MongoDB, Elasticsearch,
@@ -325,8 +326,11 @@ After a scan, RedScan looks more closely at what answered:
   `jupyter-no-token` (`high` on a LAN, `critical` on the internet): anyone there can run
   code.
 - **Banners** are checked for SSH protocol 1, OpenSSH releases affected by regreSSHion
-  (CVE-2024-6387), and the backdoored vsftpd 2.3.4 and ProFTPD 1.3.3c. Version rules
-  can't see distribution backports, so treat a hit as a reason to check the package.
+  (CVE-2024-6387), and the backdoored vsftpd 2.3.4 and ProFTPD 1.3.3c. A DNS server on
+  53 is asked for `version.bind`, and dnsmasq before 2.83, the DNS server in many home
+  routers, is flagged `dnsmasq-vulnerable` for DNSpooq (and before 2.78,
+  CVE-2017-14491). Version rules can't see distribution backports, so treat a hit as a
+  reason to check the package.
 - **End of life**: a `Server` or `X-Powered-By` header that names Apache httpd, nginx,
   PHP, OpenSSL or IIS, or a MySQL, MariaDB, MongoDB, PostgreSQL or SQL Server version
   the scan read, on a release branch that no longer gets security fixes upstream is

@@ -1955,6 +1955,62 @@ def inspect_mssql(ip: str, result: PortResult, hostname: str | None = None,
     result.version = result.version or mssql_version(ip, result.port, timeout)
 
 
+# --- DNS servers ----------------------------------------------------------------
+#
+# Most DNS servers say what they run when asked for version.bind in the CHAOS class:
+# BIND gives its number, a router's dnsmasq "dnsmasq-2.80".
+
+DNS_PORTS = {53}
+_VERSION_BIND = b"\x07version\x04bind\x00" + struct.pack(">HH", 16, 3)   # TXT, CHAOS
+
+
+def _skip_name(data: bytes, at: int) -> int:
+    """Where the DNS name that starts at ``at`` ends: after its last label or a pointer."""
+    while data[at] and data[at] < 0xC0:
+        at += 1 + data[at]
+    return at + (2 if data[at] else 1)
+
+
+def _dns_product(said: str) -> str | None:
+    said = clean(said, 60)
+    dnsmasq = re.match(r"dnsmasq-(?:pi-hole-)?v?(\d+\.\d+[\w.]*)", said, re.IGNORECASE)
+    if dnsmasq:
+        return f"dnsmasq {dnsmasq[1]}"
+    if re.match(r"9\.\d+\.\d+", said):                 # BIND 9 gives just its number
+        return f"BIND {said.split()[0]}"
+    if re.match(r"[A-Za-z][\w .]{0,30}[ -]v?\d+\.\d+", said):   # unbound 1.17.1, NSD 4.3.5
+        return said
+    return None                                          # "none", "go away", nothing
+
+
+def dns_version(ip: str, port: int, timeout: float = 3.0) -> str | None:
+    """``dnsmasq 2.80``, ``BIND 9.18.24``: what a DNS server says it runs, over TCP."""
+    txid = secrets.randbits(16)
+    query = struct.pack(">6H", txid, 0, 1, 0, 0, 0) + _VERSION_BIND    # no recursion
+    reply = _exchange(ip, port, struct.pack(">H", len(query)) + query,
+                      lambda r: len(r) >= 2 and len(r) >= 2 + int.from_bytes(r[:2], "big"),
+                      timeout)[2:]
+    try:
+        reply_id, flags, questions, answers = struct.unpack_from(">4H", reply)
+        if reply_id != txid or not flags & 0x8000 or flags & 0x000F or not answers:
+            return None
+        at = 12
+        for _ in range(questions):
+            at = _skip_name(reply, at) + 4
+        at = _skip_name(reply, at)
+        kind = struct.unpack_from(">H", reply, at)[0]
+        said = reply[at + 11:at + 11 + reply[at + 10]]     # the TXT's first string
+    except (struct.error, IndexError):
+        return None
+    return _dns_product(said.decode("ascii", "replace")) if kind == 16 else None
+
+
+def inspect_dns(ip: str, result: PortResult, hostname: str | None = None,
+                timeout: float = 3.0) -> None:
+    """Fill in ``result.version`` for one open DNS port."""
+    result.version = result.version or dns_version(ip, result.port, timeout)
+
+
 def warm_tls() -> None:
     """Build the TLS contexts before any thread needs one: catch_warnings is not thread-safe.
 
@@ -1991,6 +2047,7 @@ def inspect_ports(target: Target, results: Iterable[PortResult],
     jobs += [(inspect_ldap, r) for r in results if r.port in LDAP_PORTS | LDAPS_PORTS]
     jobs += [(inspect_nfs, r) for r in results if r.port in NFS_PORTS]
     jobs += [(inspect_mssql, r) for r in results if r.port in MSSQL_PORTS]
+    jobs += [(inspect_dns, r) for r in results if r.port in DNS_PORTS]
     if not jobs:
         return
     warm_tls()

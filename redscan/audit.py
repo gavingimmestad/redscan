@@ -392,6 +392,28 @@ def _banner_findings(port: int, banner: str, public: bool) -> Iterator[Finding]:
             yield BACKDOORED.at(port, public, why)
 
 
+DNSMASQ_FLAWED = Rule(
+    "dnsmasq-vulnerable", "dnsmasq version with known remote flaws", "medium", "high",
+    "Upgrade dnsmasq to 2.83 or later; on a router, that means its current firmware.",
+    "T1190", "CWE-787")
+_DNSMASQ = re.compile(r"dnsmasq (\d+)\.(\d+)")
+
+
+def _dnsmasq_findings(port: int, version: str, public: bool) -> Iterator[Finding]:
+    """dnsmasq, as version.bind gives it: before 2.83 DNSpooq, before 2.78 worse."""
+    found = _DNSMASQ.match(version)
+    if not found or (int(found[1]), int(found[2])) >= (2, 83):
+        return
+    flaws = ("DNSpooq (CVE-2020-25681 to 25687): cache poisoning, and buffer overflows "
+             "when DNSSEC is on")
+    if (int(found[1]), int(found[2])) < (2, 78):
+        flaws = ("CVE-2017-14491, a heap overflow a crafted reply turns into code "
+                 f"execution, and {flaws}")
+    yield DNSMASQ_FLAWED.at(port, public, f"It announces {found[0]}, so it has {flaws}. "
+                                          "Distributions often backport fixes without "
+                                          "changing the number, so check the package.")
+
+
 # --- SSH: what the server offers in its key exchange ----------------------------
 
 SSH_WEAK_KEX = Rule(
@@ -834,4 +856,5 @@ def analyze(target: Target, results: Iterable[PortResult]) -> list[Finding]:
         headers = (result.http or {}).get("headers") or {}
         said = (headers.get("server"), headers.get("x-powered-by"), result.version)
         findings.extend(_eol_findings(result.port, " ".join(filter(None, said)), public))
+        findings.extend(_dnsmasq_findings(result.port, result.version or "", public))
     return sorted(findings, key=lambda f: (-SEVERITIES.index(f.severity), f.port, f.proto))
