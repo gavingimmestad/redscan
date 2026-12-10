@@ -522,11 +522,11 @@ EOL_SOFTWARE = Rule(
     "Its release branch no longer gets security fixes upstream.")
 
 # When each release branch stopped getting security fixes upstream: Apache, nginx, PHP,
-# OpenSSL, MySQL, MariaDB, MongoDB, PostgreSQL and Grafana from endoflife.date, IIS from
-# the Windows Server release it shipped with (IIS 10 spans 2016 to 2025, so it is never
-# flagged), SQL Server by release, ending with its last service pack. Future dates wait
-# their turn.
-# shortcut: dated 2026-12-02 (the databases and Grafana 2026-12-09), and a branch
+# OpenSSL, MySQL, MariaDB, MongoDB, PostgreSQL, Grafana and Node.js from endoflife.date,
+# IIS from the Windows Server release it shipped with (IIS 10 spans 2016 to 2025, so it
+# is never flagged), SQL Server by release, ending with its last service pack. Future
+# dates wait their turn.
+# shortcut: dated 2026-12-02 (the databases, Grafana and Node.js 2026-12-09), and a branch
 # released since is never flagged; refresh it from endoflife.date/api/<product>.json
 # once a year.
 _END_OF_LIFE: dict[str, dict[str, str]] = {
@@ -609,10 +609,17 @@ _END_OF_LIFE: dict[str, dict[str, str]] = {
         "9.5": "2024-05-14", "9.4": "2023-06-09", "9.3": "2023-04-06",
         "9.2": "2023-02-27", "9.1": "2022-11-29", "9.0": "2022-10-11",
         "8": "2023-06-09", "7": "2022-06-14", "6": "2021-06-08"},
+    "node.js": {"26": "2029-04-30", "25": "2026-06-01", "24": "2028-04-30",
+        "23": "2025-06-01", "22": "2027-04-30", "21": "2024-06-01", "20": "2026-04-30",
+        "19": "2023-06-01", "18": "2025-04-30", "17": "2022-06-01", "16": "2023-09-11",
+        "15": "2021-06-01", "14": "2023-04-30", "13": "2020-06-01", "12": "2022-04-30",
+        "11": "2019-06-30", "10": "2021-04-30", "9": "2018-06-30", "8": "2019-12-31",
+        "7": "2017-06-30", "6": "2019-04-30", "5": "2016-06-30", "4": "2018-04-30"},
 }
 # A product as a header names it (nginx/1.18.0) or as the VERSION column does (MySQL 8.0.36)
 _ANNOUNCED = re.compile(r"\b(Apache|nginx|PHP|OpenSSL|Microsoft-IIS|MySQL|MariaDB|MongoDB"
-                        r"|PostgreSQL|SQL Server|Grafana)[/ ](\d[\w.-]{0,30})", re.IGNORECASE)
+                        r"|PostgreSQL|SQL Server|Grafana|Node\.js)[/ ](\d[\w.-]{0,30})",
+                        re.IGNORECASE)
 
 
 def _today() -> date:
@@ -760,6 +767,12 @@ REGISTRY_OPEN = Rule(
     "over TLS.", "T1525", "CWE-306",
     "Anyone who reaches it can pull its images, and with the registry's defaults push "
     "over them, so whatever deploys from it runs their code.")
+DEBUGGER_OPEN = Rule(
+    "debugger-exposed", "Node.js or Chrome debugger open to the network", "high", "critical",
+    "Keep --inspect on 127.0.0.1, its default, leave out --remote-debugging-address, and "
+    "reach a debugger over an SSH tunnel.", "T1059.007", "CWE-489",
+    "A debugger runs whatever code it is handed: anyone who reaches it controls the "
+    "process, and a browser's hands over every site it is logged in to as well.")
 FASTCGI_OPEN = Rule(
     "fastcgi-exposed", "FastCGI (PHP-FPM) open to the network", "high", "critical",
     "Have PHP-FPM listen on 127.0.0.1 or a Unix socket (listen = /run/php/php-fpm.sock), "
@@ -897,8 +910,12 @@ def analyze(target: Target, results: Iterable[PortResult]) -> list[Finding]:
             listed = f"repositories {_listed(names)}" if names else "an empty catalog"
             findings.append(REGISTRY_OPEN.at(result.port, public, "Without a login it listed "
                                              f"{listed}. {REGISTRY_OPEN.why}"))
+        if result.devtools:
+            findings.append(DEBUGGER_OPEN.at(result.port, public, "It answered GET "
+                                             f"/json/version as {result.devtools['browser']}. "
+                                             f"{DEBUGGER_OPEN.why}"))
         if result.fastcgi:
-            values = ", ".join(f"{name} {value}" for name, value
+            values =", ".join(f"{name} {value}" for name, value
                                in result.fastcgi.get("values", {}).items())
             findings.append(FASTCGI_OPEN.at(result.port, public, "It answered FCGI_GET_VALUES "
                                             f"with {result.fastcgi['record']}"

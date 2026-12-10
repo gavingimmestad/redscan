@@ -61,8 +61,9 @@ SERVICES: dict[int, str] = {
     8008: "http-alt", 8080: "http-proxy", 8081: "http-alt", 8086: "influxdb",
     8088: "http-alt", 8123: "home-assistant", 8443: "https-alt",
     8888: "http-alt", 9000: "sonarqube", 9090: "prometheus", 9092: "kafka",
-    9200: "elasticsearch", 9300: "elastic-nodes", 10000: "webmin",
-    11211: "memcached", 15672: "rabbitmq-ui", 27017: "mongodb",
+    9200: "elasticsearch", 9222: "chrome-devtools", 9229: "node-inspector",
+    9300: "elastic-nodes", 10000: "webmin", 11211: "memcached",
+    15672: "rabbitmq-ui", 27017: "mongodb",
     27018: "mongodb-shard", 32400: "plex", 50000: "sap",
 }
 
@@ -407,6 +408,7 @@ class PortResult:
     nfs: dict | None = None     # what an NFS server exports, and to whom, from inspect_ports
     registry: dict | None = None    # does a Docker registry list images without a login?
     fastcgi: dict | None = None     # does FastCGI, PHP-FPM most often, answer anyone?
+    devtools: dict | None = None    # does a Node.js or Chrome debugger answer anyone?
 
     @property
     def is_open(self) -> bool:
@@ -2162,6 +2164,39 @@ def inspect_fastcgi(ip: str, result: PortResult, hostname: str | None = None,
         result.service = "fastcgi"
 
 
+# --- Debuggers -------------------------------------------------------------------
+#
+# Node's --inspect and Chrome's remote debugging take a debugger from anyone who reaches
+# them, and a debugger runs code. Both say what they are at /json/version first.
+
+DEVTOOLS_PORTS = {9222, 9229}
+_DEVTOOLS_BROWSER = re.compile(rb'"Browser"\s*:\s*"([^"]{1,80})"')
+
+
+def devtools_version(ip: str, port: int, timeout: float = 3.0) -> str | None:
+    """What a Node.js or Chrome debugger calls itself (``node.js/v24.18.0``), if one answers.
+
+    The Host header is the address, as both turn names away against DNS rebinding.
+    """
+    head, _, body = _http_get(ip, port, "/json/version", timeout, None,
+                              False).partition(b"\r\n\r\n")
+    browser = _DEVTOOLS_BROWSER.search(body)
+    if re.match(rb"HTTP/\d\.\d 200", head) and browser and b'"Protocol-Version"' in body:
+        return clean(browser[1].decode("utf-8", "replace"), 80)
+    return None
+
+
+def inspect_devtools(ip: str, result: PortResult, hostname: str | None = None,
+                     timeout: float = 3.0) -> None:
+    """Fill in ``result.devtools``, and the version it gives, for one open debugger port."""
+    browser = devtools_version(ip, result.port, timeout)
+    if browser:
+        result.devtools = {"browser": browser}
+        node = re.fullmatch(r"node\.js/v(\d[\w.]*)", browser)
+        result.version = result.version or (f"Node.js {node[1]}" if node
+                                             else browser.replace("/", " ", 1))
+
+
 def warm_tls() -> None:
     """Build the TLS contexts before any thread needs one: catch_warnings is not thread-safe.
 
@@ -2201,6 +2236,7 @@ def inspect_ports(target: Target, results: Iterable[PortResult],
     jobs += [(inspect_dns, r) for r in results if r.port in DNS_PORTS]
     jobs += [(inspect_registry, r) for r in results if r.port in REGISTRY_PORTS]
     jobs += [(inspect_fastcgi, r) for r in results if r.port in FASTCGI_PORTS]
+    jobs += [(inspect_devtools, r) for r in results if r.port in DEVTOOLS_PORTS]
     if not jobs:
         return
     warm_tls()

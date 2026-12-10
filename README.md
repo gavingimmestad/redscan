@@ -41,7 +41,7 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   web page it finds.
 - Probes eight UDP services with `-U`: DNS, NTP, NetBIOS, SNMP, IPMI, SSDP, mDNS and
   memcached.
-- Audits every open port against 73 rules, each finding with a severity, a fix, and
+- Audits every open port against 74 rules, each finding with a severity, a fix, and
   MITRE ATT&CK and CWE ids. It checks TLS certificates, protocols and ciphers, STARTTLS
   on mail and FTP, HTTP security headers and cookies, and the algorithms SSH servers
   offer. It asks services how they let people in: whether Redis, Memcached, MongoDB,
@@ -49,9 +49,10 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   password, ADB a key, X11 credentials, Jupyter a token, and the Docker API, Docker
   registries and SOCKS proxies a login; SMBv1 and SMB signing, NLA on Remote Desktop,
   LDAP directories anyone can read, anonymous FTP, rsync modules and NFS exports open to
-  anyone, and PHP-FPM that answers beyond its web server. It looks for git repositories
-  and `.env` files in the web root, and flags web servers, PHP, Grafana and databases
-  past their end of life, and releases with known backdoors or bugs.
+  anyone, and PHP-FPM, and Node.js or Chrome debuggers, that answer anyone who reaches
+  them. It looks for git repositories and `.env` files in the web root, and flags web
+  servers, PHP, Node.js, Grafana and databases past their end of life, and releases with
+  known backdoors or bugs.
 - Pings over ICMP or TCP, with loss, jitter, a latency chart and a TTL-based OS guess.
 - Scans several hosts in one run, from the command line, a file, or a subnet: it finds
   the live hosts first, then scans each one.
@@ -339,12 +340,12 @@ After a scan, RedScan looks more closely at what answered:
   (and before 2.78, CVE-2017-14491). Version rules can't see distribution backports, so
   treat a hit as a reason to check the package.
 - **End of life**: a `Server` or `X-Powered-By` header that names Apache httpd, nginx,
-  PHP, OpenSSL or IIS, or a MySQL, MariaDB, MongoDB, PostgreSQL, SQL Server or Grafana
-  version the scan read, on a release branch that no longer gets security fixes upstream
-  is flagged `eol-software`, with the day each branch ended (nginx 1.18 on 2021-04-20,
-  PHP 7.4 on 2022-11-28, IIS 8.5 with Windows Server 2012 R2 on 2023-10-10, MySQL 8.0 on
-  2026-04-30, SQL Server 2016 on 2026-07-14). Azure SQL, which says it is 12.0.2000
-  (2014) whatever it runs, is never flagged. The dates come from
+  PHP, OpenSSL or IIS, or a MySQL, MariaDB, MongoDB, PostgreSQL, SQL Server, Grafana or
+  Node.js version the scan read, on a release branch that no longer gets security fixes
+  upstream is flagged `eol-software`, with the day each branch ended (nginx 1.18 on
+  2021-04-20, PHP 7.4 on 2022-11-28, IIS 8.5 with Windows Server 2012 R2 on 2023-10-10,
+  MySQL 8.0 on 2026-04-30, SQL Server 2016 on 2026-07-14). Azure SQL, which says it is
+  12.0.2000 (2014) whatever it runs, is never flagged. The dates come from
   [endoflife.date](https://endoflife.date) and are built in, so nothing is looked up. A
   branch released after this version of RedScan is never flagged. Distributions backport
   fixes too, so here also a hit means check the package.
@@ -442,6 +443,12 @@ After a scan, RedScan looks more closely at what answered:
   LAN, `critical` on the internet): anyone who reaches it can have PHP run any file on
   the server with settings of their choosing. The port is renamed `fastcgi`, and the
   answer is saved under `fastcgi` in `--json`.
+- **Debuggers** on 9229 and 9222, where Node's `--inspect` and Chrome's remote debugging
+  listen, get a `GET /json/version`, with the address as the Host header, since both
+  turn names away. One that answers is flagged `debugger-exposed` (`high` on a LAN,
+  `critical` on the internet): a debugger runs whatever code it is handed. What it calls
+  itself is saved under `devtools` in `--json`, and Node's version fills the VERSION
+  column and is checked for end of life.
 - **SOCKS** on 1080 gets a SOCKS5 greeting that offers no login and nothing else. A
   proxy that takes it is flagged `socks-no-auth` (`medium` on a LAN, `critical` on the
   internet) in place of `exposed-proxy`: anyone could relay through it, out to the
