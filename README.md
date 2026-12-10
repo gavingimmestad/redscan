@@ -36,9 +36,9 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   silent port it has no name for is asked whether it speaks TLS or HTTP, so a web app on
   4180 shows up as `http` and gets audited. Reads product versions from banners, the
   greeting MySQL and MariaDB send, SQL Server's answer to a PRELOGIN, a DNS server's
-  answer for `version.bind`, and `Server` headers (`OpenSSH 9.6p1`, `MariaDB 10.11.6`,
-  `SQL Server 2019 15.0.2000`, `dnsmasq 2.80`, `nginx 1.24.0`), and the title of every
-  web page it finds.
+  answer for `version.bind`, the Connection.Start a RabbitMQ broker opens AMQP with, and
+  `Server` headers (`OpenSSH 9.6p1`, `MariaDB 10.11.6`, `SQL Server 2019 15.0.2000`,
+  `dnsmasq 2.80`, `nginx 1.24.0`), and the title of every web page it finds.
 - Probes eight UDP services with `-U`: DNS, NTP, NetBIOS, SNMP, IPMI, SSDP, mDNS and
   memcached.
 - Audits every open port against 77 rules, each finding with a severity, a fix, and
@@ -52,8 +52,8 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   exports open to anyone, and PHP-FPM, and Node.js or Chrome debuggers, that answer
   anyone who reaches them. It looks for git repositories and `.env` files in the web
   root and Spring Boot actuators that hand out memory or settings, and flags web
-  servers, PHP, Node.js, Grafana and databases past their end of life, and releases with
-  known backdoors or bugs.
+  servers, PHP, Node.js, Grafana, RabbitMQ and databases past their end of life, and
+  releases with known backdoors or bugs.
 - Pings over ICMP or TCP, with loss, jitter, a latency chart and a TTL-based OS guess.
 - Scans several hosts in one run, from the command line, a file, or a subnet: it finds
   the live hosts first, then scans each one.
@@ -348,15 +348,16 @@ After a scan, RedScan looks more closely at what answered:
   rules can't see distribution backports, so treat a hit as a reason to check the
   package.
 - **End of life**: a `Server` or `X-Powered-By` header that names Apache httpd, nginx,
-  PHP, OpenSSL or IIS, or a MySQL, MariaDB, MongoDB, PostgreSQL, SQL Server, Grafana or
-  Node.js version the scan read, on a release branch that no longer gets security fixes
-  upstream is flagged `eol-software`, with the day each branch ended (nginx 1.18 on
-  2021-04-20, PHP 7.4 on 2022-11-28, IIS 8.5 with Windows Server 2012 R2 on 2023-10-10,
-  MySQL 8.0 on 2026-04-30, SQL Server 2016 on 2026-07-14). Azure SQL, which says it is
-  12.0.2000 (2014) whatever it runs, is never flagged. The dates come from
-  [endoflife.date](https://endoflife.date) and are built in, so nothing is looked up. A
-  branch released after this version of RedScan is never flagged. Distributions backport
-  fixes too, so here also a hit means check the package.
+  PHP, OpenSSL or IIS, or a MySQL, MariaDB, MongoDB, PostgreSQL, SQL Server, Grafana,
+  Node.js or RabbitMQ version the scan read, on a release branch that no longer gets
+  security fixes upstream is flagged `eol-software`, with the day each branch ended
+  (nginx 1.18 on 2021-04-20, PHP 7.4 on 2022-11-28, IIS 8.5 with Windows Server 2012 R2
+  on 2023-10-10, MySQL 8.0 on 2026-04-30, SQL Server 2016 on 2026-07-14). RabbitMQ goes
+  by its community support, which ends each branch within a year of its release. Azure
+  SQL, which says it is 12.0.2000 (2014) whatever it runs, is never flagged. The dates
+  come from [endoflife.date](https://endoflife.date) and are built in, so nothing is
+  looked up. A branch released after this version of RedScan is never flagged.
+  Distributions backport fixes too, so here also a hit means check the package.
 - **SSH** servers list every algorithm they will use before anyone logs in. RedScan
   sends its version line, reads that list and hangs up. It flags SHA-1 key exchange,
   CBC, RC4, 3DES and Blowfish ciphers, MD5 and truncated MACs, DSA and SHA-1 RSA host

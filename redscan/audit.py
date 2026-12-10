@@ -562,13 +562,13 @@ EOL_SOFTWARE = Rule(
     "Its release branch no longer gets security fixes upstream.")
 
 # When each release branch stopped getting security fixes upstream: Apache, nginx, PHP,
-# OpenSSL, MySQL, MariaDB, MongoDB, PostgreSQL, Grafana and Node.js from endoflife.date,
-# IIS from the Windows Server release it shipped with (IIS 10 spans 2016 to 2025, so it
-# is never flagged), SQL Server by release, ending with its last service pack. Future
-# dates wait their turn.
-# shortcut: dated 2026-12-02 (the databases, Grafana and Node.js 2026-12-09), and a branch
-# released since is never flagged; refresh it from endoflife.date/api/<product>.json
-# once a year.
+# OpenSSL, MySQL, MariaDB, MongoDB, PostgreSQL, Grafana, Node.js and RabbitMQ (community
+# support) from endoflife.date, IIS from the Windows Server release it shipped with (IIS
+# 10 spans 2016 to 2025, so it is never flagged), SQL Server by release, ending with its
+# last service pack. Future dates wait their turn.
+# shortcut: dated 2026-12-02 (the databases, Grafana and Node.js 2026-12-09, RabbitMQ
+# 2026-12-10), and a branch released since is never flagged; refresh it from
+# endoflife.date/api/<product>.json once a year.
 _END_OF_LIFE: dict[str, dict[str, str]] = {
     "apache": {"2.2": "2017-07-11", "2.0": "2013-07-10", "1.3": "2010-02-03"},
     "nginx": {"1.29": "2026-05-13", "1.28": "2026-04-14", "1.27": "2025-06-24",
@@ -655,10 +655,15 @@ _END_OF_LIFE: dict[str, dict[str, str]] = {
         "15": "2021-06-01", "14": "2023-04-30", "13": "2020-06-01", "12": "2022-04-30",
         "11": "2019-06-30", "10": "2021-04-30", "9": "2018-06-30", "8": "2019-12-31",
         "7": "2017-06-30", "6": "2019-04-30", "5": "2016-06-30", "4": "2018-04-30"},
+    "rabbitmq": {"4.4": "2027-07-31", "4.3": "2027-01-31", "4.2": "2026-07-31",
+        "4.1": "2026-01-30", "4.0": "2025-04-30", "3.13": "2024-09-30", "3.12": "2024-02-29",
+        "3.11": "2023-06-01", "3.10": "2022-09-28", "3.9": "2023-01-31", "3.8": "2022-07-31",
+        "3.7": "2020-09-30", "3.6": "2018-05-31", "3.5": "2016-10-31", "3.4": "2015-10-31",
+        "3.3": "2015-03-31", "3.2": "2014-10-31", "3.1": "2014-04-30", "3.0": "2013-11-30"},
 }
 # A product as a header names it (nginx/1.18.0) or as the VERSION column does (MySQL 8.0.36)
 _ANNOUNCED = re.compile(r"\b(Apache|nginx|PHP|OpenSSL|Microsoft-IIS|MySQL|MariaDB|MongoDB"
-                        r"|PostgreSQL|SQL Server|Grafana|Node\.js)[/ ](\d[\w.-]{0,30})",
+                        r"|PostgreSQL|SQL Server|Grafana|Node\.js|RabbitMQ)[/ ](\d[\w.-]{0,30})",
                         re.IGNORECASE)
 
 

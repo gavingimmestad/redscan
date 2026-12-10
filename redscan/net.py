@@ -2243,6 +2243,45 @@ def inspect_devtools(ip: str, result: PortResult, hostname: str | None = None,
                                              else browser.replace("/", " ", 1))
 
 
+# --- AMQP ------------------------------------------------------------------------
+#
+# A broker says nothing until a client names the protocol. RabbitMQ then opens with
+# Connection.Start, whose server properties name the product and its version, and
+# RedScan hangs up before any login.
+
+AMQP_PORTS = {5672}
+_AMQP_0_9_1 = b"AMQP\x00\x00\x09\x01"
+
+
+def _amqp_whole(reply: bytes) -> bool:
+    return len(reply) >= 7 and len(reply) >= 8 + int.from_bytes(reply[3:7], "big")
+
+
+def _amqp_property(payload: bytes, name: bytes) -> str | None:
+    """A long-string server property, found by its length-prefixed name and type S."""
+    found = re.search(re.escape(bytes([len(name)]) + name) + rb"S(.{4})", payload, re.S)
+    if not found:
+        return None
+    value = payload[found.end():found.end() + int.from_bytes(found[1], "big")]
+    return clean(value.decode("utf-8", "replace"), 40) or None
+
+
+def amqp_version(ip: str, port: int, timeout: float = 3.0) -> str | None:
+    """``RabbitMQ 3.12.4``, from the Connection.Start an AMQP 0-9-1 broker opens with."""
+    reply = _exchange(ip, port, _AMQP_0_9_1, _amqp_whole, timeout)
+    if not _amqp_whole(reply) or reply[0] != 1 or reply[7:11] != b"\x00\x0a\x00\x0a":
+        return None                                  # not a method frame, not Connection.Start
+    payload = reply[7:7 + int.from_bytes(reply[3:7], "big")]
+    product, version = _amqp_property(payload, b"product"), _amqp_property(payload, b"version")
+    return f"{product} {version}" if product and version else None
+
+
+def inspect_amqp(ip: str, result: PortResult, hostname: str | None = None,
+                 timeout: float = 3.0) -> None:
+    """Fill in the version an AMQP broker gives before any login."""
+    result.version = result.version or amqp_version(ip, result.port, timeout)
+
+
 def warm_tls() -> None:
     """Build the TLS contexts before any thread needs one: catch_warnings is not thread-safe.
 
@@ -2283,6 +2322,7 @@ def inspect_ports(target: Target, results: Iterable[PortResult],
     jobs += [(inspect_registry, r) for r in results if r.port in REGISTRY_PORTS]
     jobs += [(inspect_fastcgi, r) for r in results if r.port in FASTCGI_PORTS]
     jobs += [(inspect_devtools, r) for r in results if r.port in DEVTOOLS_PORTS]
+    jobs += [(inspect_amqp, r) for r in results if r.port in AMQP_PORTS]
     if not jobs:
         return
     warm_tls()
