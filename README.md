@@ -41,14 +41,14 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   `dnsmasq 2.80`, `nginx 1.24.0`), and the title of every web page it finds.
 - Probes eight UDP services with `-U`: DNS, NTP, NetBIOS, SNMP, IPMI, SSDP, mDNS and
   memcached.
-- Audits every open port against 79 rules, each finding with a severity, a fix, and
+- Audits every open port against 80 rules, each finding with a severity, a fix, and
   MITRE ATT&CK and CWE ids. It checks TLS certificates, protocols and ciphers, STARTTLS
   on mail and FTP, HTTP security headers and cookies, and the algorithms SSH servers
   offer. It asks services how they let people in: whether Redis, Memcached, MongoDB,
   Elasticsearch, Kibana, PostgreSQL, InfluxDB, Prometheus and MQTT brokers want a login,
   VNC a password, ADB a key, X11 credentials, Jupyter a token, and the Docker API,
-  Docker registries and SOCKS proxies a login; SMBv1 and SMB signing, NLA on Remote
-  Desktop, LDAP directories anyone can read, anonymous FTP, rsync modules and NFS
+  Docker registries, Grafana and SOCKS proxies a login; SMBv1 and SMB signing, NLA on
+  Remote Desktop, LDAP directories anyone can read, anonymous FTP, rsync modules and NFS
   exports open to anyone, and PHP-FPM, and Node.js or Chrome debuggers, that answer
   anyone who reaches them. It looks for git repositories and `.env` files in the web
   root and Spring Boot actuators that hand out memory or settings, and flags web
@@ -336,7 +336,10 @@ After a scan, RedScan looks more closely at what answered:
   `/login`, is asked `GET /api/health` for its version, which is saved as `app` under
   `http` and checked for end of life even behind nginx. Grafana 8.0.0 to 8.3.0, short of
   the patch releases that fixed it, is flagged `grafana-file-read` (CVE-2021-43798,
-  `high` on a LAN, `critical` on the internet): it hands any file to anyone.
+  `high` on a LAN, `critical` on the internet): it hands any file to anyone. Once it is
+  known to be Grafana, it is asked `GET /api/search?limit=1` with no login: a list of
+  dashboards means anonymous access is on, flagged `grafana-anonymous` (`medium` on a
+  LAN, `high` on the internet), since anyone can then query its data sources through it.
 - **Jenkins** stamps its version on every response, the login page included, in an
   `X-Jenkins` header. Weekly releases before 2.442 and LTS releases before 2.426.3 are
   flagged `jenkins-file-read` (CVE-2024-23897, `high` on a LAN, `critical` on the

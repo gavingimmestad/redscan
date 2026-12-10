@@ -976,6 +976,10 @@ def inspect_port(ip: str, result: PortResult, hostname: str | None = None,
             if grafana:
                 result.http["app"] = f"Grafana {grafana}"     # nginx may hold the VERSION
                 result.version = result.version or result.http["app"]
+                anonymous = _lists_for_anyone(ip, result.port, "/api/search?limit=1",
+                                              hostname, bool(result.tls), timeout)
+                if anonymous is not None:
+                    result.http["grafana_anonymous"] = anonymous
 
 
 # The whole of a HEAD file, after a chunk size when the reply is chunked.
@@ -1064,7 +1068,14 @@ def grafana_version(ip: str, port: int, hostname: str | None, over_tls: bool,
 def jupyter_open(ip: str, port: int, hostname: str | None, over_tls: bool,
                  timeout: float = 3.0) -> bool | None:
     """Whether a Jupyter server lists its kernels, so runs code, for a client with no token."""
-    reply = _http_get(ip, port, "/api/kernels", timeout, hostname, over_tls)
+    return _lists_for_anyone(ip, port, "/api/kernels", hostname, over_tls, timeout)
+
+
+def _lists_for_anyone(ip: str, port: int, path: str, hostname: str | None, over_tls: bool,
+                      timeout: float) -> bool | None:
+    """Whether ``GET path`` gives a JSON list to a client with no credentials: True, False
+    for a 401 or 403, None for anything else."""
+    reply = _http_get(ip, port, path, timeout, hostname, over_tls)
     status = re.match(rb"HTTP/\d\.\d (\d{3})", reply)
     if not status:
         return None

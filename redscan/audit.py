@@ -308,6 +308,12 @@ HTTP_ACTUATOR = Rule(
 # The actuator endpoints that leak secrets or take orders; the rest only describe the app.
 _ACTUATOR_RISKY = {"heapdump", "env", "configprops", "logfile", "threaddump", "httptrace",
                    "httpexchanges", "sessions", "jolokia", "gateway", "shutdown"}
+GRAFANA_ANONYMOUS = Rule(
+    "grafana-anonymous", "Grafana lets anyone in without a login", "medium", "high",
+    "Turn [auth.anonymous] off in grafana.ini, and share the dashboards meant for everyone "
+    "as public dashboards instead.", "T1213", "CWE-306",
+    "Anyone can open its dashboards and, through the API they use, query every data "
+    "source the anonymous role may read, with that data source's own credentials.")
 JUPYTER_OPEN = Rule(
     "jupyter-no-token", "Jupyter runs code for anyone", "high", "critical",
     "Set a token or a password (jupyter server password), never start it with an empty "
@@ -372,6 +378,9 @@ def _http_findings(port: int, http: dict, over_tls: bool, public: bool) -> Itera
     if risky:
         yield HTTP_ACTUATOR.at(port, public, f"GET /actuator listed {_listed(risky)}. "
                                              f"{HTTP_ACTUATOR.why}")
+    if http.get("grafana_anonymous"):
+        yield GRAFANA_ANONYMOUS.at(port, public, "GET /api/search listed dashboards without a "
+                                                 f"login. {GRAFANA_ANONYMOUS.why}")
     if (http.get("jupyter") or {}).get("open"):
         yield JUPYTER_OPEN.at(port, public, "GET /api/kernels answered without a token. "
                                             f"{JUPYTER_OPEN.why}")

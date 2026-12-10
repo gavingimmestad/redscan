@@ -74,3 +74,28 @@ def test_cve_2021_43798_takes_the_fixed_releases_into_account(app, flagged):
     if flagged:
         assert found[0] == "high" and findings(WAN, app)["grafana-file-read"][0] == "critical"
         assert found[1].startswith(f"It announces {app.split('-')[0]}. A plugin URL")
+
+
+@pytest.mark.parametrize("search, anonymous", [
+    ((200, b'[{"id":1,"uid":"a1","title":"Plant floor","type":"dash-db"}]', b""), True),
+    ((200, b"[]", b""), True),                     # anonymous on, nothing in its org yet
+    ((401, b'{"message":"Unauthorized"}', b""), False),
+    ((404, b"not found", b""), None),
+])
+def test_anonymous_access_is_asked_once_it_is_known_to_be_grafana(request, search, anonymous):
+    pages = {"/": TO_LOGIN, "/api/health": health(b"10.4.2"), "/api/search?limit=1": search}
+    assert inspected(site(request, pages)).http.get("grafana_anonymous") is anonymous
+
+
+def test_anonymous_access_is_flagged():
+    def grafana(anonymous: bool) -> PortResult:
+        return PortResult(3000, "open", "dev-http", http={
+            "status": 302, "headers": {"location": "/login"}, "cookies": [], "title": None,
+            "app": "Grafana 10.4.2", "grafana_anonymous": anonymous})
+
+    finding, = [f for f in audit.analyze(WAN, [grafana(True)]) if f.id == "grafana-anonymous"]
+    assert (finding.severity, finding.cwe) == ("high", "CWE-306")
+    assert finding.detail.startswith("GET /api/search listed dashboards without a login.")
+    assert [f.severity for f in audit.analyze(LAN, [grafana(True)])
+            if f.id == "grafana-anonymous"] == ["medium"]
+    assert "grafana-anonymous" not in {f.id for f in audit.analyze(LAN, [grafana(False)])}
