@@ -2055,7 +2055,8 @@ def inspect_ports(target: Target, results: Iterable[PortResult],
 
     def run(job) -> None:
         _pacing.pacer = pacer                # what _connect waits on, on this thread
-        job[0](target.ip, job[1], target.hostname, timeout)
+        with contextlib.suppress(Exception):     # an odd reply costs one fact, not the scan
+            job[0](target.ip, job[1], target.hostname, timeout)
 
     with ThreadPoolExecutor(max_workers=min(16, len(jobs))) as pool:
         try:

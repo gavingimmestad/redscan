@@ -182,6 +182,16 @@ def test_a_reply_it_cannot_parse_still_means_open(monkeypatch):
     assert result.state == "open" and result.banner is None and result.probe == {}
 
 
+def test_a_reader_that_trips_still_means_open(monkeypatch):
+    def trips(data, txid):
+        raise IndexError("a reply shorter than it said")
+
+    with udp_service(lambda question: b"\x00garbage") as port:
+        monkeypatch.setitem(udp.UDP_PROBES, port, ("dns", udp.dns_query, trips))
+        result = udp.probe_udp("127.0.0.1", port, timeout=1.0)
+    assert result.state == "open" and result.probe == {}
+
+
 def test_silence_is_open_or_filtered(monkeypatch):
     with udp_service() as port:
         as_probe(monkeypatch, port, 123)

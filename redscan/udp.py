@@ -228,7 +228,10 @@ def probe_udp(ip: str, port: int, timeout: float = UDP_TIMEOUT, tries: int = 2) 
             except socket.timeout:
                 continue
             latency = round((time.perf_counter() - sent) * 1000, 2)
-            facts = understand(data, txid) or {}
+            try:
+                facts = understand(data, txid) or {}
+            except Exception:                   # a reply it can't read still means open
+                facts = {}
             return PortResult(port, "open", service, latency, facts.pop("banner", None),
                               version=facts.pop("version", None), proto="udp", probe=facts)
     except _GONE:

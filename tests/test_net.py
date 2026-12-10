@@ -426,6 +426,23 @@ def test_the_audit_keeps_to_the_rate_as_well(monkeypatch, rate):
         assert max(starts) - min(starts) < 0.2
 
 
+def test_a_probe_that_trips_costs_its_own_fact_and_nothing_more(monkeypatch):
+    def trips(ip, result, hostname=None, timeout=3.0):
+        raise IndexError("a reply shorter than it said")
+
+    def answers(ip, result, hostname=None, timeout=3.0):
+        result.version = "fine"
+
+    monkeypatch.setattr(net, "unrecognised", lambda result: False)
+    monkeypatch.setattr(net, "MSSQL_PORTS", {1433})
+    monkeypatch.setattr(net, "DNS_PORTS", {53})
+    monkeypatch.setattr(net, "inspect_mssql", trips)
+    monkeypatch.setattr(net, "inspect_dns", answers)
+    results = [net.PortResult(1433, "open", "mssql"), net.PortResult(53, "open", "domain")]
+    net.inspect_ports(net.Target(raw="127.0.0.1", ip="127.0.0.1"), results, 1.0)
+    assert [r.version for r in results] == [None, "fine"]
+
+
 def test_a_rate_limited_scan_still_finds_everything_and_takes_its_time():
     ports = [free_port() for _ in range(8)]
     started = time.perf_counter()
