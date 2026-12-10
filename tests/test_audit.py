@@ -70,6 +70,15 @@ class AuditTests(unittest.TestCase):
         self.assertEqual((lan[0].attack, lan[0].cwe), ("T1040", "CWE-319"))
         self.assertEqual(ids(LAN, PortResult(23, "closed", "telnet")), [])
 
+    def test_printers_matter_only_on_the_internet(self):
+        for port in (515, 631, 9100, 9107):
+            with self.subTest(port=port):
+                printer = PortResult(port, "open", "printer")
+                lan, wan = audit.analyze(LAN, [printer]), audit.analyze(WAN, [printer])
+                self.assertEqual([(f.id, f.severity) for f in lan], [("exposed-printer", "info")])
+                self.assertEqual([f.severity for f in wan], ["high"])
+        self.assertNotIn(9108, audit.PORT_RULES)
+
     def test_inspects_a_live_tls_service(self):
         result = PortResult(self.serve(tls=True), "open", "https")
         net.inspect_port("127.0.0.1", result)

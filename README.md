@@ -41,7 +41,7 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   `dnsmasq 2.80`, `nginx 1.24.0`), and the title of every web page it finds.
 - Probes eight UDP services with `-U`: DNS, NTP, NetBIOS, SNMP, IPMI, SSDP, mDNS and
   memcached.
-- Audits every open port against 80 rules, each finding with a severity, a fix, and
+- Audits every open port against 81 rules, each finding with a severity, a fix, and
   MITRE ATT&CK and CWE ids. It checks TLS certificates, protocols and ciphers, STARTTLS
   on mail and FTP, HTTP security headers and cookies, and the algorithms SSH servers
   offer. It asks services how they let people in: whether Redis, Memcached, MongoDB,

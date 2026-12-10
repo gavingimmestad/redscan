@@ -145,6 +145,12 @@ _EXPOSED: dict[tuple[int, ...], Rule] = {
         "exposed-pptp", "PPTP VPN exposed", "medium", "high",
         "Migrate to WireGuard, IKEv2 or OpenVPN.", "T1133", "CWE-327",
         "PPTP's MS-CHAPv2 handshake can be cracked offline; the protocol is broken."),
+    (515, 631, *range(9100, 9108)): Rule(
+        "exposed-printer", "Printer exposed", "info", "high",
+        "Keep printers off the internet: block 515, 631 and 9100 at the perimeter.",
+        "T1190", "CWE-284",
+        "Anyone who reaches it can print, read the queue and, on many printers, change "
+        "settings or firmware; printers on the internet get made to print spam."),
 }
 PORT_RULES: dict[int, Rule] = {port: rule for ports, rule in _EXPOSED.items()
                                for port in ports}
