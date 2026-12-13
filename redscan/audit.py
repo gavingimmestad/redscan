@@ -105,7 +105,7 @@ _EXPOSED: dict[tuple[int, ...], Rule] = {
         "Bind to a private interface and firewall the port to the app servers.",
         "T1190", "CWE-284",
         "Databases should answer their application tier, not the whole network."),
-    (1883, 2181, 6379, 9092, 9200, 9300, 11211, 27017, 27018): Rule(
+    (1883, 2181, 2379, 5984, 6379, 9092, 9200, 9300, 11211, 27017, 27018): Rule(
         "unauthenticated-datastore", "Data service that often runs without authentication",
         "medium", "critical",
         "Bind to a private interface, then turn on authentication and TLS.",
@@ -771,7 +771,8 @@ DATASTORE_NO_LOGIN = Rule(
     "Turn on authentication (requirepass or ACLs in Redis, authorization in MongoDB, SASL "
     "in Memcached, security in Elasticsearch, allow_anonymous false in Mosquitto, "
     "scram-sha-256 in place of trust in PostgreSQL's pg_hba.conf, auth-enabled in InfluxDB, "
-    "basic_auth_users in Prometheus's web config file, enforce.auth.enabled in ZooKeeper), "
+    "basic_auth_users in Prometheus's web config file, enforce.auth.enabled in ZooKeeper, an "
+    "admin in CouchDB's local.ini, etcdctl auth enable in etcd), "
     "then bind the service to a private interface.", "T1190", "CWE-306",
     "Anyone who can reach it can read and change its data.")
 MQTT_EXPOSED = Rule(

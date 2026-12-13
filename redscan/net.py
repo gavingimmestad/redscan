@@ -36,8 +36,8 @@ TOP_PORTS: tuple[int, ...] = (
     21, 22, 23, 25, 53, 67, 69, 80, 81, 88, 110, 111, 123, 135, 137, 139, 143,
     161, 389, 443, 445, 465, 514, 515, 548, 554, 587, 631, 636, 873, 902, 989,
     990, 993, 995, 1080, 1194, 1433, 1521, 1723, 1883, 2049, 2082, 2083, 2086,
-    2181, 2375, 2376, 3000, 3128, 3268, 3306, 3389, 4444, 4567, 5000, 5060,
-    5432, 5555, 5601, 5672, 5900, 5985, 5986, 6000, 6379, 6667, 7001, 8000,
+    2181, 2375, 2376, 2379, 3000, 3128, 3268, 3306, 3389, 4444, 4567, 5000, 5060,
+    5432, 5555, 5601, 5672, 5900, 5984, 5985, 5986, 6000, 6379, 6667, 7001, 8000,
     8008, 8080, 8081, 8086, 8088, 8123, 8443, 8888, 9000, 9090, 9092, 9200,
     9222, 9229, 9300, 10000, 11211, 15672, 27017, 27018, 32400, 50000,
 )
@@ -52,11 +52,11 @@ SERVICES: dict[int, str] = {
     989: "ftps-data", 990: "ftps", 993: "imaps", 995: "pop3s",
     1080: "socks", 1194: "openvpn", 1433: "mssql", 1521: "oracle",
     1723: "pptp", 1883: "mqtt", 2049: "nfs", 2082: "cpanel", 2083: "cpanel-s",
-    2086: "whm", 2181: "zookeeper", 2375: "docker", 2376: "docker-s",
+    2086: "whm", 2181: "zookeeper", 2375: "docker", 2376: "docker-s", 2379: "etcd",
     3000: "dev-http", 3128: "squid", 3268: "globalcat", 3306: "mysql",
     3389: "rdp", 4444: "krb524", 4567: "galera", 5000: "upnp",
     5060: "sip", 5432: "postgres", 5555: "adb", 5601: "kibana",
-    5672: "amqp", 5900: "vnc", 5985: "winrm", 5986: "winrm-s", 6000: "x11",
+    5672: "amqp", 5900: "vnc", 5984: "couchdb", 5985: "winrm", 5986: "winrm-s", 6000: "x11",
     6379: "redis", 6667: "irc", 7001: "weblogic", 8000: "http-alt",
     8008: "http-alt", 8080: "http-proxy", 8081: "http-alt", 8086: "influxdb",
     8088: "http-alt", 8123: "home-assistant", 8443: "https-alt",
@@ -75,7 +75,7 @@ HTTP_PORTS = {80, 81, 443, 591, 2082, 2083, 2086, 3000, 5000, 5601, 8000,
 PORT_GROUPS: dict[str, tuple[int, ...]] = {
     "web": tuple(sorted(HTTP_PORTS)),
     "mail": (25, 110, 143, 465, 587, 993, 995),
-    "db": (1433, 1521, 3306, 5432, 6379, 8086, 9200, 11211, 27017, 27018),
+    "db": (1433, 1521, 2379, 3306, 5432, 5984, 6379, 8086, 9200, 11211, 27017, 27018),
     "remote": (22, 23, 3389, 5555, 5900, 5985, 5986, 6000),
     "files": (20, 21, 69, 139, 445, 548, 873, 989, 990, 2049),
 }
@@ -1468,7 +1468,8 @@ def inspect_x11(ip: str, result: PortResult, hostname: str | None = None,
 # away), Elasticsearch's GET / and an MQTT CONNECT with no user name. PostgreSQL gets a
 # startup message for its usual superuser, and says whether it wants a password,
 # InfluxDB a SHOW DATABASES, Kibana a search of its saved objects, Prometheus a look at
-# its build and ZooKeeper a session that lists the children of /.
+# its build, ZooKeeper a session that lists the children of /, CouchDB a look at the roles
+# it gives a caller with no login, and etcd a count of its keys (the keys stay put).
 
 _MONGO_PORTS = {27017, 27018}
 _ELASTIC_PORTS = {9200}
@@ -1478,8 +1479,11 @@ _INFLUX_PORTS = {8086}
 _KIBANA_PORTS = {5601}
 _PROMETHEUS_PORTS = {9090}
 _ZOOKEEPER_PORTS = {2181}
+_COUCHDB_PORTS = {5984}
+_ETCD_PORTS = {2379}
 DATASTORE_PORTS = {6379, 11211, *_MONGO_PORTS, *_ELASTIC_PORTS, *_MQTT_PORTS, *_POSTGRES_PORTS,
-                   *_INFLUX_PORTS, *_KIBANA_PORTS, *_PROMETHEUS_PORTS, *_ZOOKEEPER_PORTS}
+                   *_INFLUX_PORTS, *_KIBANA_PORTS, *_PROMETHEUS_PORTS, *_ZOOKEEPER_PORTS,
+                   *_COUCHDB_PORTS, *_ETCD_PORTS}
 _ASKED = {6379: "PING", 11211: "version"}
 _CONNACK = {0: "accepted", 4: "bad user name or password", 5: "not authorized"}
 
@@ -1518,15 +1522,19 @@ def _mqtt_connect() -> bytes:
 
 
 def _http_get(ip: str, port: int, path: str, timeout: float, hostname: str | None = None,
-              over_tls: bool | None = None) -> bytes:
+              over_tls: bool | None = None, post: bytes | None = None) -> bytes:
     """``GET path`` over TLS, which Elasticsearch 8 serves out of the box, then plain HTTP.
 
     ``over_tls`` keeps to the one that is known to work, and ``hostname`` goes in the
-    Host header and the TLS server name, as a browser would send them.
+    Host header and the TLS server name, as a browser would send them. With ``post`` it
+    is a POST of that JSON instead.
     """
     host = hostname or (f"[{ip.partition('%')[0]}]" if ":" in ip else ip)
-    request = (f"GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: RedScan\r\n"
-               "Accept: application/json\r\nConnection: close\r\n\r\n").encode("ascii", "replace")
+    sent = "" if post is None else \
+        f"Content-Type: application/json\r\nContent-Length: {len(post)}\r\n"
+    request = (f"{'GET' if post is None else 'POST'} {path} HTTP/1.1\r\nHost: {host}\r\n"
+               f"User-Agent: RedScan\r\nAccept: application/json\r\n{sent}"
+               "Connection: close\r\n\r\n").encode("ascii", "replace") + (post or b"")
 
     def whole(reply: bytes) -> bool:
         head, gap, body = reply.partition(b"\r\n\r\n")
@@ -1610,6 +1618,10 @@ def datastore_login(ip: str, port: int, timeout: float = 3.0) -> dict | None:
         return prometheus_login(ip, port, timeout)
     if port in _ZOOKEEPER_PORTS:
         return zookeeper_login(ip, port, timeout)
+    if port in _COUCHDB_PORTS:
+        return couchdb_login(ip, port, timeout)
+    if port in _ETCD_PORTS:
+        return etcd_login(ip, port, timeout)
     if port not in _ASKED:
         return None
     raw = _exchange(ip, port, _ASKED[port].encode() + b"\r\n", lambda r: b"\n" in r, timeout)
@@ -1695,6 +1707,56 @@ def prometheus_login(ip: str, port: int, timeout: float = 3.0) -> dict | None:
             and re.search(rb'"status"\s*:\s*"success"', body)):
         return {"open": True, "asked": "GET /api/v1/status/buildinfo", "reply": "its build",
                 "version": f"Prometheus {version[1].decode()}"}
+    return None
+
+
+def couchdb_login(ip: str, port: int, timeout: float = 3.0) -> dict | None:
+    """Whether CouchDB makes anyone a server admin: the admin party 1.x and 2.x start in.
+
+    ``GET /_session`` names the roles of whoever asks, and until an admin is set up a
+    caller with no login has ``_admin``.
+    """
+    head, _, body = _http_get(ip, port, "/_session", timeout).partition(b"\r\n\r\n")
+    status = re.match(rb"HTTP/\d\.\d (\d{3})", head)
+    version = re.search(rb"(?im)^Server:[ \t]*CouchDB/(\d[\w.-]{0,30})", head)
+    if not (status and version):                 # every CouchDB reply names it
+        return None
+    facts = {"asked": "GET /_session", "version": f"CouchDB {version[1].decode()}"}
+    if status[1] in (b"401", b"403"):            # require_valid_user: a login before anything
+        return {"open": False, "reply": f"HTTP {status[1].decode()}", **facts}
+    roles = re.search(rb'"userCtx"\s*:\s*\{[^}]*?"roles"\s*:\s*\[([^\]]*)\]', body)
+    if status[1] != b"200" or not roles:
+        return None
+    if b'"_admin"' in roles[1]:
+        return {"open": True, "reply": "the _admin role", **facts}
+    return {"open": False, "reply": "no admin rights", **facts}
+
+
+_ETCD_COUNT = b'{"key":"AA==","range_end":"AA==","count_only":true}'   # every key, counted
+
+
+def etcd_login(ip: str, port: int, timeout: float = 3.0) -> dict | None:
+    """Whether etcd answers a read without a login, as it does until auth is enabled.
+
+    It asks for a count of the keys, so no key or value comes back. The JSON gateway moved
+    from /v3alpha (up to 3.2) through /v3beta (3.3) to /v3 (3.4 on), so the version, which
+    etcd gives anyone, picks the path.
+    """
+    head, _, body = _http_get(ip, port, "/version", timeout).partition(b"\r\n\r\n")
+    found = re.search(rb'"etcdserver"\s*:\s*"((\d+)\.(\d+)[\w.+-]{0,30})"', body)
+    if not (re.match(rb"HTTP/\d\.\d 200", head) and found):
+        return None
+    release = (int(found[2]), int(found[3]))
+    gateway = "/v3alpha" if release < (3, 3) else "/v3beta" if release < (3, 4) else "/v3"
+    path = f"{gateway}/kv/range"
+    facts = {"asked": f"POST {path}", "version": f"etcd {found[1].decode()}"}
+    head, _, body = _http_get(ip, port, path, timeout, post=_ETCD_COUNT).partition(b"\r\n\r\n")
+    if re.match(rb"HTTP/\d\.\d 200", head) and b'"cluster_id"' in body:
+        return {"open": True, "reply": "a count of its keys", **facts}
+    denied = re.search(rb"etcdserver: (?:user name is empty|permission denied|invalid auth token)",
+                       body)
+    if denied:
+        return {"open": False, "reply": denied[0].decode(), **facts}
     return None
 
 

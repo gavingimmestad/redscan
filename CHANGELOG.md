@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.4.0 - 2026-12-13
+
+Two more stores are asked how they let people in. Nothing from 2.3.0 changes meaning.
+
+### Added
+- **CouchDB logins**: CouchDB (5984) gets a `GET /_session`, which names the roles of
+  whoever asks. The `_admin` role for a caller with no login, the admin party CouchDB 1.x
+  and 2.x start in, is flagged `datastore-no-login`, and no admin rights confirm
+  `exposed-database`. The `Server` header every reply carries fills the VERSION column.
+- **etcd logins**: etcd (2379) is asked for its version, which it gives anyone, and then
+  for a count of its keys, at the JSON gateway that version serves (`/v3`, `/v3beta` or
+  `/v3alpha`). A count, which etcd gives until auth is enabled, is flagged
+  `datastore-no-login`. Only the count comes back, never a key or a value.
+- 2379 and 5984 join the default ports, now 93, and the `db` group.
+
 ## 2.3.0 - 2026-12-09
 
 The audit asks more services how they let people in, instead of guessing from the port

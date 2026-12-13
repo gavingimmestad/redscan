@@ -22,18 +22,21 @@ HOME = b"<html><title>Home</title></html>"
 
 def site(request, pages: dict, fallback: tuple | None = None, tls: bool = False,
          hosts: list | None = None) -> int:
-    """A web server on loopback: ``pages`` maps a path to (status, body, extra headers)."""
+    """A web server on loopback: ``pages`` maps a path to (status, body, extra headers).
+
+    A POST is looked up as ``"POST /path"``.
+    """
     class Handler(socketserver.BaseRequestHandler):
         def handle(self):
             with contextlib.suppress(OSError):
                 asked = self.request.recv(4096)
-                line = re.match(rb"GET (\S+) HTTP/1\.1\r\n", asked)
+                line = re.match(rb"(GET|POST) (\S+) HTTP/1\.1\r\n", asked)
                 if not line:
                     return
                 if hosts is not None:
                     hosts.append(re.search(rb"\r\nHost: ([^\r]*)", asked)[1].decode())
-                status, body, extra = pages.get(line[1].decode(), fallback) or \
-                    (404, b"not found", b"")
+                path = line[2].decode() if line[1] == b"GET" else f"POST {line[2].decode()}"
+                status, body, extra = pages.get(path, fallback) or (404, b"not found", b"")
                 first = b"HTTP/1.1 %d X" % status if isinstance(status, int) else status
                 self.request.sendall(first + b"\r\nContent-Type: text/html\r\n"
                                      + (extra or b"Content-Length: %d\r\n" % len(body))

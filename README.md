@@ -31,7 +31,7 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
 ...
 ```
 
-- Scans the 91 ports worth checking by default, or any list, range, group, or all 65,535.
+- Scans the 93 ports worth checking by default, or any list, range, group, or all 65,535.
 - Grabs banners and names services by what they say, so SSH on 2222 shows up as `ssh`. A
   silent port it has no name for is asked whether it speaks TLS or HTTP, so a web app on
   4180 shows up as `http` and gets audited. Reads product versions from banners, the
@@ -45,8 +45,8 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   MITRE ATT&CK and CWE ids. It checks TLS certificates, protocols and ciphers, STARTTLS
   on mail and FTP, HTTP security headers and cookies, and the algorithms SSH servers
   offer. It asks services how they let people in: whether Redis, Memcached, MongoDB,
-  Elasticsearch, Kibana, PostgreSQL, InfluxDB, Prometheus, ZooKeeper and MQTT brokers
-  want a login, VNC a password, ADB a key, X11 credentials, Jupyter a token, and the
+  Elasticsearch, Kibana, PostgreSQL, CouchDB, InfluxDB, Prometheus, ZooKeeper, etcd and
+  MQTT brokers want a login, VNC a password, ADB a key, X11 credentials, Jupyter a token, and the
   Docker API, Docker registries, Grafana, SOCKS proxies and RTSP cameras a login; SMBv1
   and SMB signing, NLA on Remote Desktop, LDAP directories anyone can read, anonymous
   FTP, rsync modules and NFS exports open to anyone, and PHP-FPM, Node.js or Chrome
@@ -91,7 +91,7 @@ python -m redscan --help
 
 ```bash
 redscan                               # interactive menu
-redscan 192.168.1.1                   # the 91 common ports
+redscan 192.168.1.1                   # the 93 common ports
 redscan example.com -p 1-1024         # a range
 redscan 10.0.0.5 -p full              # all 65,535 ports
 redscan 10.0.0.5 -p web,mail          # groups: web, mail, db, remote, files
@@ -401,8 +401,11 @@ After a scan, RedScan looks more closely at what answered:
   metrics and the targets it scrapes, a map of the network behind it, and one that asks
   for a login settles nothing, since Cockpit, a login page, also takes 9090. ZooKeeper
   (2181) gets a session with no login that asks `getChildren /` and then closes, and
-  `srvr`, the one four-letter word it allows by default, for its version. One that does
-  as asked is flagged `datastore-no-login` (`high` on a LAN, `critical` on the internet)
+  `srvr`, the one four-letter word it allows by default, for its version. CouchDB
+  (5984) gets a `GET /_session`, which names the roles of whoever asks: `_admin` for a
+  caller with no login is the admin party 1.x and 2.x start in. etcd (2379) is asked for
+  its version, then for a count of its keys at the gateway that version serves, so no
+  key or value ever comes back. One that does as asked is flagged `datastore-no-login` (`high` on a LAN, `critical` on the internet)
   in place of the guess the port number made. One that asks for a login, or turns
   outside clients away as Redis's protected mode does, is reported as an exposed
   database, or as `exposed-mqtt` for a broker, whose login crosses 1883 in the clear.
