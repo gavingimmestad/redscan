@@ -141,8 +141,9 @@ def test_lines_before_the_version_string_are_skipped():
 
 
 def test_a_kexinit_split_across_reads_is_put_back_together():
+    # 134 chunks, 5 ms apart: a busy macOS runner oversleeps each gap past the default 3 s
     with ssh_server(packet(kexinit(MODERN)), chunk=7) as (port, _):
-        assert net.ssh_algorithms("127.0.0.1", port)["macs"] == MODERN["macs"]
+        assert net.ssh_algorithms("127.0.0.1", port, timeout=15.0)["macs"] == MODERN["macs"]
 
 
 @pytest.mark.parametrize("reply", [
