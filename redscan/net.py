@@ -1718,10 +1718,12 @@ def couchdb_login(ip: str, port: int, timeout: float = 3.0) -> dict | None:
     """
     head, _, body = _http_get(ip, port, "/_session", timeout).partition(b"\r\n\r\n")
     status = re.match(rb"HTTP/\d\.\d (\d{3})", head)
-    version = re.search(rb"(?im)^Server:[ \t]*CouchDB/(\d[\w.-]{0,30})", head)
-    if not (status and version):                 # every CouchDB reply names it
+    server = re.search(rb"(?im)^Server:[ \t]*CouchDB\b(?:/(\d[\w.-]{0,30}))?", head)
+    if not (status and server):                  # every CouchDB reply names it
         return None
-    facts = {"asked": "GET /_session", "version": f"CouchDB {version[1].decode()}"}
+    facts = {"asked": "GET /_session"}
+    if server[1]:                                # server_header_versions = false leaves it out
+        facts["version"] = f"CouchDB {server[1].decode()}"
     if status[1] in (b"401", b"403"):            # require_valid_user: a login before anything
         return {"open": False, "reply": f"HTTP {status[1].decode()}", **facts}
     roles = re.search(rb'"userCtx"\s*:\s*\{[^}]*?"roles"\s*:\s*\[([^\]]*)\]', body)

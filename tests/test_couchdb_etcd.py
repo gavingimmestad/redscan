@@ -35,6 +35,13 @@ def test_an_admin_set_up_wants_a_login(request, page, reply):
     assert found == {**COUCH_OPEN, "open": False, "reply": reply}
 
 
+def test_a_couchdb_that_hides_its_version_is_still_asked(request):
+    # CouchDB 3 with server_header_versions = false says only "Server: CouchDB"
+    port = site(request, {"/_session": couch(200, NOBODY, server=b"CouchDB")})
+    assert net.couchdb_login("127.0.0.1", port, timeout=1.0) == {
+        "open": False, "asked": "GET /_session", "reply": "no admin rights"}
+
+
 @pytest.mark.parametrize("page", [
     couch(200, PARTY, server=b"nginx/1.24.0"),          # not CouchDB, whatever it says
     couch(404, b'{"error":"not_found"}'),
