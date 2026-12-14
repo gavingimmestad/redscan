@@ -3,6 +3,8 @@
 ## 2.4.0 - 2026-12-13
 
 Two more stores are asked how they let people in. Nothing from 2.3.0 changes meaning.
+Both checks were tried on real servers: etcd 3.7.4 with auth off and on, CouchDB 2.3.1
+with no admin, and CouchDB 3.3.0 with an admin, then with `require_valid_user`.
 
 ### Added
 - **CouchDB logins**: CouchDB (5984) gets a `GET /_session`, which names the roles of
