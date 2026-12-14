@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.5.0 - 2026-12-14
+
+The audit now says what its findings add up to. Nothing from 2.4.0 changes meaning.
+
+### Added
+- **Attack path**: every audit ends by laying its findings on the MITRE ATT&CK matrix:
+  which of the 14 tactics they open, in the order an intrusion moves through them, the
+  worst severity at each, and the techniques behind it. HTML and Markdown reports carry
+  it too, and `--json` saves it as `attack_path`. Each of the 33 techniques the rules
+  cite is filed under the tactics ATT&CK gives it, and a test keeps new rules mapped.
+- **`-n` / `--no-dns`** skips reverse DNS, like nmap's `-n`: scans start sooner, and a
+  report to share names no machines.
+- `tools/demo_lab.py` runs a lab of badly run stand-in services on 127.0.0.1, for demos
+  and the sample report.
+
 ## 2.4.0 - 2026-12-13
 
 Two more stores are asked how they let people in. Nothing from 2.3.0 changes meaning.

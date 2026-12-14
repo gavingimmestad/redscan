@@ -28,6 +28,7 @@ def test_json_to_stdout_leaves_stdout_to_the_json(telnet, capsysbinary):
     payload = json.loads(out)
     assert payload["open_ports"][0]["port"] == 23
     assert [finding["id"] for finding in payload["findings"]] == ["exposed-telnet"]
+    assert [step["tactic"] for step in payload["attack_path"]] == ["Credential Access", "Discovery"]
     assert b"exposed-telnet" in err and b"written to" not in err
 
 

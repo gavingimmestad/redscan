@@ -174,12 +174,17 @@ def resolve(host: str, ipv6: bool = False) -> Target:
     return Target(raw=host, ip=ip, hostname=name, reverse=_reverse_dns(ip))
 
 
+REVERSE_DNS = True   # -n turns it off: no PTR lookups, and no machine names in reports
+
+
 def _reverse_dns(ip: str, deadline: float = 1.5) -> str | None:
     """The PTR name for an address, if it turns up in time.
 
     gethostbyaddr ignores socket timeouts and can sit for several seconds on an address
     with no PTR record, so a deadline has to come from outside the call.
     """
+    if not REVERSE_DNS:
+        return None
     found: list[str] = []
 
     def look_up() -> None:

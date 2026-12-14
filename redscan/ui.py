@@ -27,6 +27,7 @@ from rich.text import Text
 
 from .audit import SEVERITIES, Finding
 from .audit import Rule as AuditRule
+from .attack import TACTICS, TECHNIQUES, attack_path, worst
 from .net import SERVICES, Host, PingStats, Pong, PortResult, Target, address_order, guess_os
 from .theme import THEME
 
@@ -340,7 +341,28 @@ def audit_panel(results: list[PortResult], findings: list[Finding]) -> Renderabl
         pieces += [Text(""), tls_table(with_tls)]
     if findings:
         pieces += [Text(""), findings_table(findings)]
+    path = attack_panel(findings)
+    if path:
+        pieces += [Text(""), path]
     return Group(*pieces)
+
+
+def attack_panel(findings: list[Finding]) -> RenderableType | None:
+    """The findings on the ATT&CK matrix: every tactic they open, in intrusion order."""
+    path = attack_path(findings)
+    if not path:
+        return None
+    head = Text("Attack path: ", style="rs.head")
+    head.append(f"{len(path)} of {len(TACTICS)} ATT&CK tactics, ")
+    head.append(" → ".join(tactic.lower() for tactic, _ in path), style="rs.muted")
+    table = listing("TACTIC", "WORST", "TECHNIQUES")
+    table.columns[2].no_wrap = False
+    for tactic, found in path:
+        counts = Counter(finding.attack for finding in found)
+        how = ", ".join(f"{tid} {TECHNIQUES[tid][0]}" + (f" ×{n}" if n > 1 else "")
+                        for tid, n in sorted(counts.items()))
+        table.add_row(tactic, severity_label(worst(found)), Text(how, style="rs.muted"))
+    return Group(head, table)
 
 
 def rules_panel(rules: Iterable[AuditRule], width: int = 120) -> RenderableType:

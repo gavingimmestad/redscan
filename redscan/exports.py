@@ -17,6 +17,7 @@ from rich.terminal_theme import MONOKAI
 from rich.text import Text
 
 from . import __version__
+from .attack import TECHNIQUES, attack_path, worst
 from .audit import SEVERITIES, Finding
 from .net import Host, PingStats, Pong, Target, address_order, clean, endpoint, port_spec
 from .theme import THEME
@@ -209,6 +210,11 @@ def scan_payload(scan: HostScan, audited: bool) -> dict:
     }
     if audited and view.done >= view.total:
         payload["risk"] = {"score": risk_score(findings), "level": risk_level(risk_score(findings))}
+        payload["attack_path"] = [
+            {"tactic": tactic, "worst": worst(found),
+             "techniques": sorted({finding.attack for finding in found}),
+             "findings": sorted({finding.id for finding in found})}
+            for tactic, found in attack_path(findings)]
     if view.udp:
         payload["udp"] = [asdict(result) for result in view.udp]
     if scan.changes is not None:
@@ -470,4 +476,11 @@ def markdown_report(target: Target, view: ScanView, findings: list[Finding],
                       f"- **Rule:** {', '.join(refs)}", ""]
         if not findings:
             lines += ["Nothing here trips a rule.", ""]
+        path = attack_path(findings)
+        if path:
+            lines += ["## Attack path (MITRE ATT&CK)", "", *_rows(
+                ["Tactic", "Worst", "Techniques"],
+                [[tactic, worst(found), ", ".join(
+                    f"{tid} {TECHNIQUES[tid][0]}" for tid in sorted({f.attack for f in found}))]
+                 for tactic, found in path])]
     return "\n".join(lines)

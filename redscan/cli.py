@@ -20,7 +20,7 @@ from rich.console import Console
 from rich.live import Live
 from rich.text import Text
 
-from . import __version__
+from . import __version__, net
 from .audit import RULES, SEVERITIES, Finding, analyze
 from .compare import Baseline, baseline_for, do_compare, do_diff, load_baseline
 from .net import (
@@ -755,6 +755,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-iL", "--input-list", metavar="FILE",
                         help="read more targets from a file, one or more per line, # for "
                              "comments; - reads standard input")
+    parser.add_argument("-n", "--no-dns", action="store_true",
+                        help="skip reverse DNS: faster, and reports name no machines")
     parser.add_argument("-6", "--ipv6", action="store_true",
                         help="use host names' IPv6 addresses; by default a name with both "
                              "kinds of address is scanned over IPv4")
@@ -849,6 +851,7 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     parser = build_parser()
     args = parser.parse_args(argv)
+    net.REVERSE_DNS = not args.no_dns
     specs = list(args.targets)
     if args.input_list:
         try:

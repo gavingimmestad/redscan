@@ -55,6 +55,10 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   that hand out memory or settings, and flags web servers, PHP, Node.js, Grafana,
   RabbitMQ, ZooKeeper and databases past their end of life, and releases with known
   backdoors or bugs.
+- Lays the audit out on the MITRE ATT&CK matrix as an attack path: which of the 14
+  tactics the findings open, in the order an intrusion moves through them, with the
+  worst severity at each step. It closes every audit, in the terminal and in HTML and
+  Markdown reports, and is saved as `attack_path` in `--json`.
 - Pings over ICMP or TCP, with loss, jitter, a latency chart and a TTL-based OS guess.
 - Scans several hosts in one run, from the command line, a file, or a subnet: it finds
   the live hosts first, then scans each one.
@@ -257,6 +261,7 @@ files are treated as untrusted input.
 | `-x, --exclude` | Ports to leave out, same syntax |
 | `-U, --udp` | Probe the eight UDP services as well |
 | `-iL FILE` | Read more targets from a file, `-` for standard input |
+| `-n, --no-dns` | Skip reverse DNS: faster, and reports name no machines |
 | `-6, --ipv6` | Scan names over IPv6. Without it a name with both kinds of address is scanned over IPv4 |
 | `--all-hosts` | With a subnet, scan every address instead of only the ones that answer ping |
 | `-P, --ping` | Ping before scanning |
