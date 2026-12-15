@@ -28,6 +28,8 @@ from rich.text import Text
 from .audit import SEVERITIES, Finding
 from .audit import Rule as AuditRule
 from .attack import TACTICS, TECHNIQUES, attack_path, worst
+from .plan import (GRADE_STYLE, RISK_LEVELS, RISK_WEIGHT, fix_plan, risk_level,  # noqa: F401
+                   risk_score, tls_grades)
 from .net import SERVICES, Host, PingStats, Pong, PortResult, Target, address_order, guess_os
 from .theme import THEME
 
@@ -230,26 +232,12 @@ def scan_summary(target: Target, view: ScanView) -> RenderableType:
 
 # --- Audit --------------------------------------------------------------------
 
-RISK_WEIGHT = {"critical": 40, "high": 18, "medium": 7, "low": 2, "info": 0}
-RISK_LEVELS = ((70, "critical"), (40, "high"), (15, "medium"), (1, "low"), (0, "none"))
-
-
-def risk_score(findings: Iterable[Finding]) -> int:
-    """One number for the audit: severities weighted and summed, capped at 100.
-
-    A single critical finding is enough for "high" on its own; info weighs nothing.
-    """
-    return min(100, sum(RISK_WEIGHT[finding.severity] for finding in findings))
-
-
-def risk_level(score: int) -> str:
-    return next(label for floor_, label in RISK_LEVELS if score >= floor_)
-
-
-def tls_table(results: list[PortResult]) -> Table:
-    """What each TLS port negotiated and which certificate it presented."""
-    table = listing("PORT", "PROTOCOL", "CIPHER", "CERTIFICATE", "ISSUER", "EXPIRES", "TRUST")
-    for column in table.columns[2:5]:     # these give way first on a narrow terminal
+def tls_table(results: list[PortResult], grades: dict[int, str] | None = None) -> Table:
+    """What each TLS port negotiated and which certificate it presented, with its grade."""
+    graded = grades is not None
+    table = listing("PORT", *(["GRADE"] if graded else []), "PROTOCOL", "CIPHER", "CERTIFICATE",
+                    "ISSUER", "EXPIRES", "TRUST")
+    for column in table.columns[2 + graded:5 + graded]:   # these give way first when narrow
         column.no_wrap, column.overflow = False, "ellipsis"
     for result in sorted(results, key=lambda r: r.port):
         tls = result.tls
@@ -262,7 +250,8 @@ def tls_table(results: list[PortResult]) -> Table:
             expires.append(" (expired)" if days < 0 else f" ({plural(days, 'day')})",
                            style="rs.bad" if days < 0 else "rs.muted")
         # Text, not str: certificate names are remote input, same as banners.
-        table.add_row(port_label(result), protocol, one_line(tls["cipher"], "rs.muted"),
+        grade = [Text(grades[result.port], style=GRADE_STYLE[grades[result.port]])] if graded else []
+        table.add_row(port_label(result), *grade, protocol, one_line(tls["cipher"], "rs.muted"),
                       one_line(tls["subject"]), one_line(tls["issuer"], "rs.muted"),
                       expires,
                       Text("trusted", style="rs.good") if tls["trusted"]
@@ -338,12 +327,43 @@ def audit_panel(results: list[PortResult], findings: list[Finding]) -> Renderabl
     pieces: list[RenderableType] = [audit_headline(findings)]
     with_tls = [result for result in results if result.tls]
     if with_tls:
-        pieces += [Text(""), tls_table(with_tls)]
+        pieces += [Text(""), tls_table(with_tls, tls_grades(with_tls, findings))]
     if findings:
         pieces += [Text(""), findings_table(findings)]
-    path = attack_panel(findings)
-    if path:
-        pieces += [Text(""), path]
+    for panel in (attack_panel(findings), fix_panel(findings)):
+        if panel:
+            pieces += [Text(""), panel]
+    return Group(*pieces)
+
+
+FIX_ROWS = 8
+
+
+def fix_panel(findings: list[Finding]) -> RenderableType | None:
+    """What to fix first: the fixes that take the most risk off, in order."""
+    steps = [step for step in fix_plan(findings) if step.points]
+    if len(steps) < 2:      # one fix is not a plan: the finding already says it
+        return None
+    score = risk_score(findings)
+    # how many it takes to get out of "high"; from lower down, just the first three
+    top = next((n for n, step in enumerate(steps, 1) if step.risk_after < 40), len(steps)) \
+        if score >= 40 else min(3, len(steps))
+    head = Text("Fix first: ", style="rs.head")
+    head.append(f"the top {top} of {plural(len(steps), 'fix', 'fixes')} take risk from "
+                f"{score}/100 to {steps[top - 1].risk_after}/100 "
+                f"({risk_level(steps[top - 1].risk_after)})")
+    table = listing("#", "PORT", "WHAT TO FIX", "CLEARS", "RISK AFTER")
+    table.columns[2].no_wrap = False
+    for n, step in enumerate(steps[:FIX_ROWS], start=1):
+        worst_ = max(step.findings, key=lambda f: SEVERITIES.index(f.severity))
+        clears = severity_label(worst_.severity)
+        clears.append(" " + ", ".join(f.id for f in step.findings), style="rs.muted")
+        what = worst_.title + (f" (+{len(step.findings) - 1})" if len(step.findings) > 1 else "")
+        table.add_row(str(n), f"{step.port}/{step.proto}", what, clears, f"{step.risk_after}/100")
+    pieces: list[RenderableType] = [head, table]
+    if len(steps) > FIX_ROWS:
+        pieces.append(Text(f"and {plural(len(steps) - FIX_ROWS, 'more fix', 'more fixes')}, "
+                           "in the JSON and Markdown reports", style="rs.muted"))
     return Group(*pieces)
 
 

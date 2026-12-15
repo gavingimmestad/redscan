@@ -59,6 +59,9 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   tactics the findings open, in the order an intrusion moves through them, with the
   worst severity at each step. It closes every audit, in the terminal and in HTML and
   Markdown reports, and is saved as `attack_path` in `--json`.
+- Ends with a plan: the fixes in the order that takes the most risk off, the score left
+  after each, and how many it takes to get out of "high". Each TLS port gets a grade from
+  A to F, in the spirit of SSL Labs.
 - Pings over ICMP or TCP, with loss, jitter, a latency chart and a TTL-based OS guess.
 - Scans several hosts in one run, from the command line, a file, or a subnet: it finds
   the live hosts first, then scans each one.

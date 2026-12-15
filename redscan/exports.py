@@ -18,6 +18,7 @@ from rich.text import Text
 
 from . import __version__
 from .attack import TECHNIQUES, attack_path, worst
+from .plan import fix_plan, tls_grades
 from .audit import SEVERITIES, Finding
 from .net import Host, PingStats, Pong, Target, address_order, clean, endpoint, port_spec
 from .theme import THEME
@@ -215,6 +216,14 @@ def scan_payload(scan: HostScan, audited: bool) -> dict:
              "techniques": sorted({finding.attack for finding in found}),
              "findings": sorted({finding.id for finding in found})}
             for tactic, found in attack_path(findings)]
+        payload["fix_plan"] = [
+            {"fix": step.fix, "port": step.port, "proto": step.proto,
+             "findings": [finding.id for finding in step.findings], "points": step.points,
+             "risk_after": step.risk_after}
+            for step in fix_plan(findings)]
+        grades = tls_grades(view.open_ports, findings)
+        if grades:
+            payload["tls_grades"] = {str(port): grade for port, grade in sorted(grades.items())}
     if view.udp:
         payload["udp"] = [asdict(result) for result in view.udp]
     if scan.changes is not None:
@@ -483,4 +492,11 @@ def markdown_report(target: Target, view: ScanView, findings: list[Finding],
                 [[tactic, worst(found), ", ".join(
                     f"{tid} {TECHNIQUES[tid][0]}" for tid in sorted({f.attack for f in found}))]
                  for tactic, found in path])]
+        steps = [step for step in fix_plan(findings) if step.points]
+        if len(steps) > 1:
+            lines += ["## Fix first", "", *_rows(
+                ["#", "Port", "Fix", "Clears", "Risk after"],
+                [[n, f"{step.port}/{step.proto}", step.fix,
+                  ", ".join(f"`{f.id}`" for f in step.findings), f"{step.risk_after}/100"]
+                 for n, step in enumerate(steps, start=1)])]
     return "\n".join(lines)

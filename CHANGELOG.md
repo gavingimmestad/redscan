@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.6.0 - 2026-12-14
+
+The audit now says what to do about its findings. Nothing from 2.5.0 changes meaning.
+
+### Added
+- **Fix first**: every audit ends with its fixes in the order that takes the most risk
+  off, with the risk score left after each. Findings on one port with the same fix are
+  one step. The headline counts the fixes it takes to get the score out of "high". The
+  terminal shows the top eight; Markdown reports list them all, and `--json` saves them
+  as `fix_plan`.
+- **TLS grades**: each TLS port gets a letter in the spirit of SSL Labs. A is sound; B
+  still accepts TLS 1.0 or 1.1, or has a short key or a SHA-1 or MD5 signature; T has a
+  certificate clients will not trust; F has an expired certificate or a broken cipher.
+  It leads the TLS table, and `--json` saves the letters as `tls_grades`.
+- The demo lab serves its web site over TLS on 8443 too, with a self-signed certificate.
+
+### Changed
+- The risk score moved to `redscan.plan`; `redscan.ui` still exports it.
+
 ## 2.5.0 - 2026-12-14
 
 The audit now says what its findings add up to. Nothing from 2.4.0 changes meaning.

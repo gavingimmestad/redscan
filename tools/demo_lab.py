@@ -1,7 +1,7 @@
 """A throwaway lab of badly run services on 127.0.0.1, for demos and the sample report.
 
     python tools/demo_lab.py        # leave it running, then in another terminal:
-    redscan 127.0.0.1 -p 21,23,2375,6379,8080 --html report.html
+    redscan 127.0.0.1 -p 21,23,2375,6379,8080,8443 --html report.html
 
 Nothing here is real: each port answers just enough, the way a careless server would.
 Ctrl+C stops it.
@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import ssl
+from pathlib import Path
 
 PAGE = b"<html><head><title>Staging admin</title></head><body>hi</body></html>"
 DOCKER = json.dumps({"Version": "20.10.7", "ApiVersion": "1.41", "Os": "linux"}).encode()
@@ -56,7 +58,9 @@ LAB = {
     2375: (b"", docker),
     6379: (b"", redis),
     8080: (b"", web),
+    8443: (b"", web),     # the same site over TLS, with a self-signed certificate
 }
+CERT = Path(__file__).resolve().parents[1] / "tests" / "selfsigned.pem"
 
 
 async def serve(port: int) -> asyncio.base_events.Server:
@@ -75,7 +79,11 @@ async def serve(port: int) -> asyncio.base_events.Server:
         finally:
             writer.close()
 
-    return await asyncio.start_server(handle, "127.0.0.1", port)
+    tls = None
+    if port == 8443:
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(CERT)
+    return await asyncio.start_server(handle, "127.0.0.1", port, ssl=tls)
 
 
 async def main() -> None:
