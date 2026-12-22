@@ -3,6 +3,7 @@
 # Each command and what it answers, in the order --help lists them.
 COMMANDS = {
     "check": "what publishing a file, folder or git repo gives away",
+    "code": "known holes in a project's packages and GitHub workflows",
     "clean": "copy photos and Office files without their hidden data",
     "seal": "fingerprint a folder, and later see what changed",
     "file": "whether a download is what it claims to be",

@@ -64,7 +64,8 @@ def test_json_goes_to_a_file_or_alone_to_standard_output(tmp_path, capsysbinary)
     assert cli.main(["check", str(tmp_path / "a"), "--json", "-"]) == 1
     captured = capsysbinary.readouterr()
     found = json.loads(captured.out)
-    assert [leak["kind"] for leak in found["leaks"]] == ["secret"] and SECRET.encode() not in captured.out
+    assert [leak["kind"] for leak in found["leaks"]] == ["secret"]
+    assert SECRET.encode() not in captured.out
     assert b"GitHub token" in captured.err
 
 

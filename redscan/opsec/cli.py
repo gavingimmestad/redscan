@@ -15,7 +15,7 @@ from typing import NamedTuple
 from .. import __version__
 from ..cli import Parser, build_console, build_parser
 from ..exports import _save
-from . import (COMMANDS, access, domain, download, extensions, hijack, links, mail, pc, seal,
+from . import (COMMANDS, access, code, domain, download, extensions, hijack, links, mail, pc, seal,
                startup, wifi)
 from .base import Check, on_windows, powershell
 from .leaks import check
@@ -88,6 +88,19 @@ def do_check(path: Path, words_file: Path | None) -> Answer:
                   for leak, count in leaks],
         "files": looked["files"], "history": looked["history"],
         "unread": [{"where": where, "why": why} for where, why in looked["unread"]]})
+
+
+def do_code(folder: Path) -> Answer:
+    if not folder.is_dir():
+        say(f"redscan: no such folder: {folder}", "red")
+        return Answer(2)
+    checks = code.look(folder.resolve())
+    if not checks:
+        say("Nothing to check: no lock file, requirements.txt or GitHub workflow here.", "yellow")
+        return Answer(2)
+    result = show(checks)
+    return result._replace(code=result.code or
+                           (2 if any(check.state == "unknown" for check in checks) else 0))
 
 
 def do_clean(paths: list[Path]) -> int:
@@ -264,6 +277,10 @@ def _parser(name: str) -> argparse.ArgumentParser:
         add("path", nargs="?", type=Path, default=Path("."), help="default: this folder")
         add("--words", type=Path, metavar="FILE",
             help=f"your private words, one a line (default {WORDS})")
+    elif name == "code":
+        add("path", nargs="?", type=Path, default=Path("."), metavar="FOLDER",
+            help="default: this one")
+        parser.epilog = "It asks osv.dev about the name and version of each package."
     elif name == "clean":
         add("files", nargs="+", type=Path, metavar="FILE")
     elif name == "file":
@@ -291,6 +308,7 @@ def _run(name: str, args: argparse.Namespace) -> Answer:
         return Answer(2)
     return {
         "check": lambda: do_check(args.path, args.words),
+        "code": lambda: do_code(args.path),
         "clean": lambda: Answer(do_clean(args.files)),
         "file": lambda: show(download.inspect_file(args.path, args.sha256)),
         "link": lambda: do_link(args.url),

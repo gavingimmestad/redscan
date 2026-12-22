@@ -224,29 +224,33 @@ def _added(command: list[str], words: Iterable[str]) -> Iterator[Leak]:
         raise OSError("git could not read it all")
 
 
+def files_in(root: Path) -> tuple[list[Path], str | None, list[tuple[str, str]]]:
+    """The files git would publish, or all of them outside git. Then what git listed, None
+    outside it, and what couldn't be read, and why."""
+    unread: list[tuple[str, str]] = []
+    if root.is_file():
+        return [root], None, unread
+    listed = _git_text(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    if listed is None and any(os.path.exists(folder / ".git") for folder in (root, *root.parents)):
+        unread.append((".git", "git couldn't open this repository, so its history wasn't read"))
+    if listed:                           # it lists nothing in a folder it ignores: walk that
+        return ([root / name for name in dict.fromkeys(listed.split("\0")) if name], listed,
+                unread)
+    files: list[Path] = []
+
+    def closed(error: OSError) -> None:
+        unread.append((os.path.relpath(error.filename, root), error.strerror))
+
+    for folder, folders, names in os.walk(root, onerror=closed):
+        folders[:] = set(folders) - SKIPPED_FOLDERS
+        files += [Path(folder, name) for name in names]
+    return files, listed, unread
+
+
 def check(root: Path, words: Iterable[str] = ()) -> tuple[list[tuple[Leak, int]], dict]:
     """Each different leak once, with how many times it turned up, and what was looked at."""
-    words = list(words)
-    listed = None
-    unread, count = [], 0
-    if root.is_file():
-        files = [root]
-    else:
-        listed = _git_text(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
-        if listed is None and any(os.path.exists(folder / ".git")
-                                  for folder in (root, *root.parents)):
-            unread.append((".git", "git couldn't open this repository, so its history wasn't read"))
-        if listed:                       # it lists nothing in a folder it ignores: walk that
-            files = [root / name for name in dict.fromkeys(listed.split("\0")) if name]
-        else:
-            files = []
-
-            def closed(error: OSError) -> None:
-                unread.append((os.path.relpath(error.filename, root), error.strerror))
-
-            for folder, folders, names in os.walk(root, onerror=closed):
-                folders[:] = set(folders) - SKIPPED_FOLDERS
-                files += [Path(folder, name) for name in names]
+    words, count = list(words), 0
+    files, listed, unread = files_in(root)
     seen: dict[tuple[str, str], tuple[Leak, int]] = {}
 
     def add(leaks: Iterable[Leak]) -> None:
