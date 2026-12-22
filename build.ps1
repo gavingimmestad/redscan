@@ -53,7 +53,7 @@ VSVersionInfo(
       StringStruct('FileDescription', 'RedScan - port scanner and IP pinger'),
       StringStruct('FileVersion', '$version'),
       StringStruct('InternalName', 'redscan'),
-      StringStruct('LegalCopyright', 'Copyright (c) 2026 Gavin Gimmestad. MIT License.'),
+      StringStruct('LegalCopyright', 'Copyright (c) 2026 gavingimmestad. MIT License.'),
       StringStruct('OriginalFilename', 'redscan.exe'),
       StringStruct('ProductName', 'RedScan'),
       StringStruct('ProductVersion', '$version')])]),
