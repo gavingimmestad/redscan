@@ -1,5 +1,78 @@
 # Changelog
 
+## 2.7.0 - 2026-12-22
+
+The audit now covers AI model servers and cluster software, can speak to a card payment
+audit, and says how several hosts add up. The reports, the menu and the help are easier to
+use. One thing from 2.6.0 changes meaning: addresses in 100.64.0.0/10, which Tailscale and
+carrier NAT use, now count as private.
+
+### Added
+- **A web report made for reading**: `--html` used to save the terminal's text on a dark
+  page. It now opens with the score on its scale and the plan, with the risk left after each
+  fix, then puts every finding beside its fix. A run over several hosts starts with a table
+  of them. It fits a phone, follows the light or dark setting, prints, and still loads
+  nothing and runs no script.
+- **Targets as you have them**: `10.0.0.5:8080`, `[::1]:22` and whole web addresses work on
+  the command line, in an `-iL` file and in the menu. A port named that way joins `-p`, or
+  stands in for the default. `-iL` also reads the UTF-16 that PowerShell's `>` writes.
+- **A menu that remembers**: it offers the last host again, scans the hosts it has just
+  found, takes every kind of target the command line does, and saves the last scan as a web
+  page. After its first showing it takes one or two lines.
+- **Time left**, on scans long enough to wonder about.
+- **Several hosts, added up**: a run over more than one host now ends by ranking them, worst
+  first, and naming the problems that two or more of them share, most risk first, so one fix
+  can be rolled out everywhere it is needed. It is in the terminal and HTML reports. Markdown
+  reports list the shared problems with their fixes, and `--json` saves them as
+  `shared_findings`.
+- **`--pci`** lists the PCI DSS 4.0.1 requirements the findings bear on, 14 of which a scan
+  can say something about, with the worst severity and the findings behind each. It is in
+  the terminal, HTML and Markdown reports, and saved as `pci_dss` in `--json`. The three
+  requirements about traffic from untrusted networks count only for a public address.
+  Every audit rule is either mapped or listed as saying nothing about a requirement, and a
+  test keeps it that way. The numbers were checked against the PCI Council's
+  Self-Assessment Questionnaire D for 4.0.1.
+- **Ollama, Consul, Nomad and Kubernetes kubelets** that answer without a login are flagged
+  by four new rules: `model-server-no-auth`, `cluster-api-no-acl`, `kubelet-no-auth` and
+  `kubelet-read-only`. Their ports, 4646, 8500, 10250, 10255 and 11434, join the default
+  scan, which makes 98.
+- **`--explain RULE`** shows what one rule means: how it rates, why it matters, how to fix
+  it, and its ATT&CK, CWE and PCI DSS references. A misspelt rule gets a suggestion.
+
+### Changed
+- A problem on several ports is told once, with its ports listed and any difference between
+  them, in the terminal, HTML and Markdown reports. Counts, the score, the plan and the other
+  exports still go by port.
+- A data store without a login gets the fix for that store and not a list for eleven.
+- `--help` is grouped by what you want to do and ends with examples. A wrong option or value
+  gets two lines and a suggestion in place of the whole usage text.
+- When nothing on a host answers, the report says it may be off or behind a firewall.
+- In a terminal, a sweep ends with the command that scans what it found, and an audit with
+  the one that explains its first finding.
+- Every rule now says why it matters. 23 of them, most about TLS, SSH and HTTP, did not.
+
+### Fixed
+- The first request to a web port sent a made-up Host header, which Ollama refuses, so the
+  INFO column could say 403 for a server that answers. It sends the address now.
+- A long Content-Security-Policy, Set-Cookie or WWW-Authenticate header was cut at 200
+  characters before it was judged, so sound sites were told their policy or cookie flags
+  were missing. A header sent more than once is now read whole too.
+- Ctrl+C while open ports were being inspected threw away the scan. What was found is now
+  shown and saved, marked as cut short, and never given a risk score.
+- The path of a saved file was broken over two lines on a narrow terminal.
+- A target after an option, as in `redscan web1 -p 22 web2`, was refused.
+- A negative `--count` pinged for ever.
+- `--diff` called findings "no longer found" when the second scan had not been audited, or had
+  not tried that UDP port. It also crashed on some broken files, and refused the UTF-16 that
+  PowerShell's `>` writes.
+- A web page with an unusable charset or an absurd length, or a title with characters XML
+  can't hold, lost the port's details or a whole report.
+- A Kubernetes or Consul port that speaks plain HTTP was not audited.
+- A Docker API without a login was missing from the PCI DSS list.
+- A Markdown report made with `--no-audit` said "0 findings" for hosts nobody had audited.
+- Names in other alphabets can be scanned, text from reverse DNS is cleaned like any other,
+  and a server that trickles its answer can no longer hold up a scan.
+
 ## 2.6.0 - 2026-12-14
 
 The audit now says what to do about its findings. Nothing from 2.5.0 changes meaning.

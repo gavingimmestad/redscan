@@ -47,8 +47,12 @@ def _export_entry(data: dict) -> dict:
     scanned, queued = data.get("scanned"), data.get("queued")
     covered = data.get("ports_queued")      # missing from exports before 2.3.0
     covered = set(parse_ports(covered)) if isinstance(covered, str) and covered.strip() else None
+    if not all(isinstance(count, (int, type(None))) for count in (scanned, queued)):
+        raise ValueError("not a count of ports")
+    udp = {int(entry["port"]) for entry in data.get("udp") or []}
     return {"ip": ip, "ports": ports, "findings": findings,
-            "complete": scanned == queued, "queued": queued, "covered": covered}
+            "complete": scanned == queued, "queued": queued, "covered": covered,
+            "udp": udp, "audited": "risk" in data or bool(findings)}
 
 
 def load_exports(console: Console, path: str, what: str = "") -> list[dict] | None:
@@ -59,14 +63,14 @@ def load_exports(console: Console, path: str, what: str = "") -> list[dict] | No
     untrusted, the way a banner is.
     """
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        data = json.loads(Path(path).read_bytes())    # bytes, so UTF-16 from PowerShell works
         hosts = data["hosts"] if isinstance(data, dict) and "hosts" in data else [data]
         if not isinstance(hosts, list) or not hosts:
             raise ValueError("no hosts")
         return [_export_entry(host) for host in hosts]
     except OSError as exc:
         notice(console, f"could not read {what}{path}: {exc.strerror or exc}", "rs.bad")
-    except (ValueError, KeyError, TypeError, AttributeError):
+    except (ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError):
         notice(console, f"{path} is not a RedScan --json export", "rs.bad")
     return None
 
@@ -116,7 +120,8 @@ def do_diff(console: Console, old_path: str, new_path: str) -> dict | None:
     else:
         before = {entry["ip"]: entry for entry in old}
         after = {entry["ip"]: entry for entry in new}
-        nothing = {"ports": {}, "findings": [], "complete": True, "queued": None, "covered": None}
+        nothing = {"ports": {}, "findings": [], "complete": True, "queued": None, "covered": None,
+                   "udp": None, "audited": True}
         pairs = [(before.get(ip, nothing | {"ip": ip}), after.get(ip, nothing | {"ip": ip}))
                  for ip in sorted(set(before) | set(after), key=address_order)]
     total: dict = {"opened": [], "closed": [], "new_findings": [], "resolved_findings": []}
@@ -156,11 +161,18 @@ def _diff_host(console: Console, old: dict, new: dict, alone: bool) -> dict:
         notice(console, "left out, as only one of the scans tried them: "
                         + ", ".join(map(str, sorted(unseen))), "rs.warn")
 
+    if not (old["audited"] and new["audited"]):
+        notice(console, "findings are not compared, as not both of the scans were audited",
+               "rs.warn")
+        return {"opened": opened, "closed": closed, "new_findings": [], "resolved_findings": []}
+
     def key(finding: Finding) -> tuple[str, int, str]:
         return finding.id, finding.port, finding.proto
 
     def tried(port: int, proto: str) -> bool:
-        return not both or proto != "tcp" or (port in old["covered"] and port in new["covered"])
+        if proto == "udp":
+            return None in (old["udp"], new["udp"]) or port in old["udp"] & new["udp"]
+        return not both or (port in old["covered"] and port in new["covered"])
 
     before = {key(finding) for finding in old["findings"]}
     after = {key(finding) for finding in new["findings"]}

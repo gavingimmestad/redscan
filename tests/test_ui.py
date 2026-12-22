@@ -130,6 +130,44 @@ def test_scan_summary_with_nothing_open():
     assert "No open ports." in out and "PORT" not in out
 
 
+def a_silent_view(*states: str, udp: tuple = ()) -> ui.ScanView:
+    view = ui.ScanView(target=a_target(), total=len(states))
+    for port, state in enumerate(states, 1):
+        view.record(PortResult(port, state, "x"))
+    view.udp = [PortResult(53, state, "dns", proto="udp") for state in udp]
+    return view
+
+
+def test_a_host_that_never_answers_is_told_apart_from_one_with_nothing_open():
+    said = "Nothing answered, not even to refuse"
+    assert said in render(ui.scan_summary(a_target(), a_silent_view("filtered", "filtered")))
+    for view in (a_silent_view("filtered", "closed"), a_silent_view("filtered", udp=("closed",)),
+                 a_silent_view("filtered", "open")):
+        assert said not in render(ui.scan_summary(a_target(), view))
+
+
+def progress_after(seconds: float, done: int, total: int = 60_000) -> str:
+    """The progress line of a scan that has been going at a steady pace."""
+    clock = [0.0]
+    progress = ui.make_progress()
+    progress.get_time = lambda: clock[0]
+    task = progress.add_task("scanning", total=total)
+    for step in range(1, 11):
+        clock[0] = seconds * step / 10
+        progress.update(task, completed=done * step // 10)
+    return render(progress, 140)
+
+
+def test_a_long_scan_says_how_long_is_left():
+    assert "about 4 min left" in progress_after(60, 12_000)
+    assert "about 30s left" in progress_after(30, 30_000)
+
+
+def test_a_short_scan_does_not_bother():
+    assert "left" not in progress_after(2, 12_000)            # too soon to guess
+    assert "left" not in progress_after(60, 58_000)           # nearly there
+
+
 def test_scan_summary_of_an_interrupted_scan_does_not_call_the_host_quiet():
     out = render(ui.scan_summary(a_target(), a_view(done=40, ports=[])))
     assert "No open ports so far." in out
@@ -181,6 +219,29 @@ def test_findings_table_carries_the_why_the_fix_and_the_references():
     for piece in ("HIGH", "443/tcp", "Weak TLS cipher negotiated", "tls-weak-cipher",
                   "DES-CBC3-SHA", "Fix: Offer AES-GCM.", "T1557, CWE-327"):
         assert piece in out
+
+
+def on_two_ports(first: str, second: str) -> list[Finding]:
+    return [Finding("http-missing-headers", "low", port, "Missing HTTP security headers", detail,
+                    "Set them.", None, "CWE-693") for port, detail in ((8080, first), (8443, second))]
+
+
+def test_a_problem_on_two_ports_is_told_once():
+    out = render(ui.findings_table(on_two_ports("Not set: CSP.", "Not set: CSP.")))
+    assert out.count("Missing HTTP security headers") == out.count("Not set: CSP.") == 1
+    assert out.count("Fix: Set them.") == out.count("CWE-693") == 1
+    assert "8080/tcp" in out and "8443/tcp" in out
+
+
+def test_what_differs_between_the_ports_is_kept_apart():
+    out = render(ui.findings_table(on_two_ports("Not set: CSP.", "Not set: CSP, HSTS.")))
+    assert out.count("Missing HTTP security headers") == 1
+    assert "8080/tcp: Not set: CSP.\n" in out and "8443/tcp: Not set: CSP, HSTS." in out
+
+
+def test_two_problems_on_one_port_stay_two():
+    out = render(ui.findings_table([a_finding(rule="a"), a_finding(rule="b")]))
+    assert out.count("Weak TLS cipher negotiated") == 2
 
 
 def tls_result(**changes) -> PortResult:

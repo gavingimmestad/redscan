@@ -3,19 +3,24 @@
 from __future__ import annotations
 
 import argparse
+import codecs
 import contextlib
+import difflib
 import io
 import ipaddress
+import re
 import socket
 import sys
 import threading
 import time
+import webbrowser
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
 
+from rich.columns import Columns
 from rich.console import Console
 from rich.live import Live
 from rich.text import Text
@@ -26,6 +31,7 @@ from .compare import Baseline, baseline_for, do_compare, do_diff, load_baseline
 from .net import (
     PORT_GROUPS,
     SWEEP_WORKERS,
+    TOP_PORTS,
     Host,
     OutageWatch,
     PingStats,
@@ -45,7 +51,8 @@ from .net import (
     warm_tls,
 )
 from .nuke import can_play, detonate
-from .exports import HostScan, export_hosts, export_pings, export_results, export_scans
+from .exports import HostScan, export_hosts, export_pings, export_scans
+from .pci import pci_gaps
 from .theme import THEME
 from .udp import UDP_PROBES, scan_udp
 from .ui import (
@@ -54,8 +61,10 @@ from .ui import (
     changes_panel,
     discovery_summary,
     discovery_view,
+    explain_panel,
     kv_table,
     make_progress,
+    network_panel,
     notice,
     ping_line,
     ping_summary,
@@ -75,7 +84,7 @@ DEMO_TARGET = "203.0.113.7"
 HOST_LANES = 8
 
 MENU = [
-    ("1", "Quick scan", "the 90 common ports, with banners and an audit"),
+    ("1", "Quick scan", f"the {len(TOP_PORTS)} common ports, with banners and an audit"),
     ("2", "Custom scan", "your own ports, ranges or groups"),
     ("3", "Full scan", "all 65,535 TCP ports"),
     ("4", "Ping", "ICMP latency, loss and jitter until Ctrl+C"),
@@ -83,6 +92,7 @@ MENU = [
     ("6", "Ping and scan", "four pings, then the common ports"),
     ("7", "Network info", "this machine's addresses"),
     ("8", "Find hosts", "ping every address in a subnet"),
+    ("9", "Save report", "the last scan, as a web page to keep or send"),
     ("q", "Quit", ""),
 ]
 
@@ -238,16 +248,20 @@ def do_scan(console: Console, target: Target, ports: list[int], workers: int,
         results.close()
         view.finished_at = time.perf_counter()
 
-    if udp and view.complete:
-        with console.status(f"probing {len(UDP_PROBES)} UDP services"):
-            view.udp = sorted(scan_udp(target.ip), key=lambda r: r.port)
-        if console.quiet:
-            for result in view.udp_open:
-                say(f"{endpoint(target.ip, result.port)}/udp")
-    if inspect and view.open_ports and view.complete:
-        with console.status(f"inspecting {len(view.open_ports):,} open "
-                            f"port{'' if len(view.open_ports) == 1 else 's'}"):
-            inspect_ports(target, view.open_ports, rate=rate)
+    try:
+        if udp and view.complete:
+            with console.status(f"probing {len(UDP_PROBES)} UDP services"):
+                view.udp = sorted(scan_udp(target.ip), key=lambda r: r.port)
+            if console.quiet:
+                for result in view.udp_open:
+                    say(f"{endpoint(target.ip, result.port)}/udp")
+        if inspect and view.open_ports and view.complete:
+            with console.status(f"inspecting {len(view.open_ports):,} open "
+                                f"port{'' if len(view.open_ports) == 1 else 's'}"):
+                inspect_ports(target, view.open_ports, rate=rate)
+    except KeyboardInterrupt:
+        view.stopped = True
+        notice(console, "interrupted", "rs.warn")
     console.print(scan_summary(target, view))
     return view
 
@@ -270,6 +284,7 @@ def collect(view: ScanView, ports: list[int], workers: int, timeout: float, grab
         results.close()
         view.finished_at = time.perf_counter()
     if stop.is_set() or not view.complete:
+        view.stopped = view.complete
         return
     if udp:
         view.udp = sorted(scan_udp(view.target.ip), key=lambda r: r.port)
@@ -329,13 +344,13 @@ def show_scan(console: Console, view: ScanView) -> None:
 
 
 def do_audit(console: Console, target: Target, view: ScanView,
-             ignore: list[Ignore] | tuple = ()) -> list[Finding]:
+             ignore: list[Ignore] | tuple = (), pci: bool = False) -> list[Finding]:
     """Rule on what answered, leaving out the ``ignore`` rules.
 
     It judges what ``do_scan(inspect=True)`` found out; uninspected ports still get
     the exposure and banner rules.
     """
-    if not (view.open_ports or view.udp_open) or view.done < view.total:   # nothing, or Ctrl+C
+    if not (view.open_ports or view.udp_open) or not view.complete:   # nothing, or Ctrl+C
         return []
     everything = analyze(target, view.open_ports + view.udp_open)
 
@@ -344,7 +359,8 @@ def do_audit(console: Console, target: Target, view: ScanView,
 
     findings = [finding for finding in everything if not ignored(finding)]
     console.print()
-    console.print(audit_panel(view.open_ports, findings))
+    console.print(audit_panel(view.open_ports, findings,
+                              pci_gaps(findings, not target.is_private) if pci else None))
     count = len(everything) - len(findings)
     if count:        # silence here would read as a clean bill of health
         hidden = sorted({finding.id for finding in everything if ignored(finding)})
@@ -441,7 +457,13 @@ def read_target_file(path: str) -> list[str]:
 
     Raises OSError or UnicodeDecodeError when it cannot be read.
     """
-    text = sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8-sig")
+    if path == "-":
+        text = sys.stdin.read()
+    else:
+        data = Path(path).read_bytes()
+        # Windows PowerShell's > writes UTF-16.
+        wide = data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))
+        text = data.decode("utf-16" if wide else "utf-8-sig")
     return [word for line in text.splitlines()
             for word in line.split("#", 1)[0].replace(",", " ").split()]
 
@@ -495,7 +517,7 @@ def scan_hosts(console: Console, targets: list[Target], ports: list[int],
 
     Several hosts are scanned at once unless each is pinged first, whose replies print
     as they come. Stops after a host whose scan was interrupted. With more than one host,
-    ends on a line that sums the run up.
+    ends by ranking them, naming what they share, and a line that sums the run up.
     """
     scans: list[HostScan] = []
     started = time.perf_counter()
@@ -507,7 +529,9 @@ def scan_hosts(console: Console, targets: list[Target], ports: list[int],
             if index:
                 console.print()
             if views is not None:
-                view = next(views)
+                view = next(views, None)
+                if view is None:        # Ctrl+C, though the host before still finished
+                    break
                 show_scan(console, view)
             else:
                 if pinging:
@@ -517,19 +541,25 @@ def scan_hosts(console: Console, targets: list[Target], ports: list[int],
                 view = do_scan(console, target, ports, args.workers, args.timeout,
                                not args.no_banner, args.rate, inspect=not args.no_audit,
                                udp=args.udp)
-            findings = [] if args.no_audit else do_audit(console, target, view, args.ignore)
+            findings = [] if args.no_audit else do_audit(console, target, view, args.ignore,
+                                                         args.pci)
             changes = None
             if baselines is not None:
                 changes = do_compare(console, target, view, ports,
                                      baseline_for(console, target, baselines,
                                                   len(targets) == 1))
-            scans.append(HostScan(target, view, findings, changes))
+            scans.append(HostScan(target, view, findings, changes, args.pci))
             if not view.complete:
                 break
     finally:
         if views is not None:
             views.close()
     if len(scans) > 1:
+        network = None if args.no_audit else \
+            network_panel([(scan.view, scan.findings) for scan in scans])
+        if network:
+            console.print()
+            console.print(network)
         console.print()
         console.print(run_summary([scan.view for scan in scans],
                                   None if args.no_audit else
@@ -633,7 +663,12 @@ def do_network_info(console: Console) -> None:
 
 # --- Interactive menu ---------------------------------------------------------
 
-def show_menu(console: Console) -> None:
+def show_menu(console: Console, brief: bool = False) -> None:
+    """The menu, or once it has been seen, only its keys and names."""
+    if brief:
+        console.print(Columns([Text.assemble((key, "rs.key"), f" {label}")
+                               for key, label, _ in MENU], padding=(0, 3)))
+        return
     console.print(Text(f"RedScan {__version__}", style="rs.accent"))
     console.print()
     for key, label, blurb in MENU:
@@ -662,8 +697,10 @@ def resolve_or_report(console: Console, host: str, ipv6: bool = False) -> Target
 
 def interactive(console: Console, args: argparse.Namespace) -> int:
     """Menu loop for when RedScan is launched without arguments."""
+    offer = {"scan": "127.0.0.1", "ping": "127.0.0.1"}  # the last target given that was any good
+    scans: list[HostScan] = []
+    show_menu(console)
     while True:
-        show_menu(console)
         choice = ask(console, "Choice", "1").lower()
         console.print()
 
@@ -672,185 +709,290 @@ def interactive(console: Console, args: argparse.Namespace) -> int:
         if not choice or choice in {"q", "quit", "exit"}:
             return 0
 
-        if choice == "7":
+        if choice in {"1", "2", "3", "6"}:
+            scans = menu_scan(console, args, choice, offer) or scans
+        elif choice in {"4", "5"}:
+            menu_ping(console, args, choice, offer)
+        elif choice == "7":
             do_network_info(console)
-            console.print()
-            continue
-
-        if choice == "8":
+        elif choice == "8":
             subnet = ask(console, "Subnet", f"{local_ip()}/24")
             swept = do_discover(console, subnet, args.timeout_ms,
                                 min(args.workers, SWEEP_WORKERS)) if subnet else None
             if swept:
                 export_hosts(console, *swept, args.json, args.csv)
-            console.print()
-            continue
-
-        if choice not in {"1", "2", "3", "4", "5", "6"}:
-            notice(console, f"unknown selection {choice!r}", "rs.bad")
-            continue
-
-        host = ask(console, "Host or IP", "127.0.0.1")
-        if not host:
-            continue
-        target = resolve_or_report(console, host, args.ipv6)
-        if target is None:
-            continue
-
-        spec = {"1": "top", "6": "top", "3": "full"}.get(choice, "")
-        if choice == "2":
-            spec = ask(console, "Ports (22,80,443 or 1-1024 or web)", "1-1024")
-            if not spec:
-                continue
-        try:
-            ports = port_list(spec, args.exclude) if spec else []
-        except ValueError as exc:
-            notice(console, str(exc), "rs.bad")
-            continue
-
-        if choice in {"4", "6"}:
-            count = 0 if choice == "4" else 4
-            pings = do_ping(console, target, count, args.interval, args.timeout_ms,
-                            nuke=args.nuke)
-            if choice == "4":   # the recon combo exports its scan instead
-                export_pings(console, target, *pings, args.json, args.csv)
-        if choice == "5":
-            port_text = ask(console, "TCP port", "443")
-            if not port_text:
-                continue
-            try:
-                tcp_port = PORT_NUMBER(port_text)
-            except argparse.ArgumentTypeError:
-                notice(console, f"not a port: {port_text!r}", "rs.bad")
-                continue
-            pings = do_ping(console, target, args.count or 4, args.interval,
-                            args.timeout_ms, port=tcp_port, nuke=args.nuke)
-            export_pings(console, target, *pings, args.json, args.csv, tcp_port)
-
-        if ports:
-            view = do_scan(console, target, ports, args.workers,
-                           args.timeout, not args.no_banner, args.rate,
-                           inspect=not args.no_audit, udp=args.udp)
-            findings = [] if args.no_audit else do_audit(console, target, view, args.ignore)
-            export_results(console, target, view, args.json, args.csv,
-                           args.sarif, findings, html_path=args.html,
-                           audited=not args.no_audit, markdown_path=args.markdown,
-                           junit_path=args.junit, fail_on=args.fail_on)
-
+                offer["scan"] = swept[0]
+        elif choice == "9":
+            save_report(console, scans, not args.no_audit)
+        else:
+            notice(console, f"no such choice: {choice!r}", "rs.bad")
         console.print()
+        show_menu(console, brief=True)
+
+
+def ask_targets(console: Console, prompt: str,
+                default: str) -> tuple[str, list[str], list[int]] | None:
+    """What was typed for a target, its hosts, and any ports it named. None to go back."""
+    typed = ask(console, prompt, default)
+    if not typed:
+        return None
+    try:
+        split = [net.split_target(spec) for spec in typed.replace(",", " ").split() or [typed]]
+    except ValueError as exc:
+        notice(console, str(exc), "rs.bad")
+        return None
+    return typed, [host for host, _ in split], sorted({port for _, port in split if port})
+
+
+def menu_scan(console: Console, args: argparse.Namespace, choice: str,
+              offer: dict[str, str]) -> list[HostScan]:
+    """The menu's four kinds of scan, on whatever the command line would take as targets."""
+    asked = ask_targets(console, "Host, address or subnet", offer["scan"])
+    if not asked:
+        return []
+    typed, specs, named = asked
+    targets, _, stopped = gather_targets(console, specs, args)
+    if stopped or not targets:
+        return []
+    offer["scan"] = typed
+    if len(specs) == 1 and "/" not in specs[0]:
+        offer["ping"] = specs[0]
+
+    ports = ",".join(map(str, named))
+    if choice == "2":
+        ports = ask(console, "Ports (22,80,443 or 1-1024 or web)", ports or "1-1024")
+        if not ports:
+            return []
+    else:
+        ports = f"{'full' if choice == '3' else 'top'},{ports}"
+    try:
+        wanted = port_list(ports, args.exclude)
+    except ValueError as exc:
+        notice(console, str(exc), "rs.bad")
+        return []
+    if choice == "6":
+        args = argparse.Namespace(**vars(args) | {"ping": True, "count": 4})
+    scans = scan_hosts(console, targets, wanted, args)
+    export_scans(console, scans, args.json, args.csv, args.sarif, args.html, args.markdown,
+                 args.junit, not args.no_audit, args.fail_on)
+    return scans
+
+
+def menu_ping(console: Console, args: argparse.Namespace, choice: str,
+              offer: dict[str, str]) -> None:
+    """The menu's ping until Ctrl+C, and its pings of one TCP port."""
+    asked = ask_targets(console, "Host or IP", offer["ping"])
+    if not asked:
+        return
+    _, specs, named = asked
+    if len(specs) > 1 or "/" in specs[0]:
+        notice(console, "a ping goes to one host; Find hosts pings a whole subnet", "rs.bad")
+        return
+    target = resolve_or_report(console, specs[0], args.ipv6)
+    if target is None:
+        return
+    offer["scan"] = offer["ping"] = specs[0]
+    port = None
+    if choice == "5":
+        typed = ask(console, "TCP port", str(named[0]) if named else "443")
+        if not typed:
+            return
+        try:
+            port = PORT_NUMBER(typed)
+        except argparse.ArgumentTypeError:
+            notice(console, f"not a port: {typed!r}", "rs.bad")
+            return
+    pings = do_ping(console, target, (args.count or 4) if port else 0, args.interval,
+                    args.timeout_ms, port=port, nuke=args.nuke)
+    export_pings(console, target, *pings, args.json, args.csv, port)
+
+
+def save_report(console: Console, scans: list[HostScan], audited: bool) -> None:
+    """The last scan as a web page, for someone who came by the menu and not by --html."""
+    if not scans:
+        notice(console, "no scan to save yet: run one first")
+        return
+    what = scans[0].target.ip if len(scans) == 1 else f"{len(scans)}-hosts"
+    name = re.sub(r"[^\w.-]", "-", f"redscan-{what}-{datetime.now():%Y-%m-%d-%H%M}.html")
+    typed = ask(console, "Save as", name).strip('"')         # Windows copies a path in quotes
+    if not typed:
+        return
+    path = Path(typed).expanduser()
+    if path.is_dir():
+        path /= name
+    elif path.suffix.lower() not in (".html", ".htm"):      # scan-10.0.0.5 has no file type
+        path = path.with_name(f"{path.name}.html")
+    if path.exists() and not yes(console, f"{path} exists. Replace it", "n"):
+        return
+    if (export_scans(console, scans, html_path=str(path), audited=audited)
+            and yes(console, "Open it now", "y")):
+        webbrowser.open(path.resolve().as_uri())
+
+
+def yes(console: Console, question: str, default: str) -> bool:
+    return ask(console, question, default).lower() in {"y", "yes"}
 
 
 # --- Argument parsing ---------------------------------------------------------
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="redscan",
-        description="Port scanner (TCP and UDP), pinger and exposure audit.",
-        epilog="Run with no arguments for the interactive menu.",
-    )
-    parser.add_argument("targets", nargs="*", metavar="target",
-                        help="hosts, addresses or subnets such as 192.168.1.0/24. Subnets "
-                             "on their own list their live hosts; with -p, those hosts are "
-                             "scanned too")
-    parser.add_argument("-iL", "--input-list", metavar="FILE",
-                        help="read more targets from a file, one or more per line, # for "
-                             "comments; - reads standard input")
-    parser.add_argument("-n", "--no-dns", action="store_true",
-                        help="skip reverse DNS: faster, and reports name no machines")
-    parser.add_argument("-6", "--ipv6", action="store_true",
-                        help="use host names' IPv6 addresses; by default a name with both "
-                             "kinds of address is scanned over IPv4")
-    parser.add_argument("--all-hosts", action="store_true",
-                        help="with a subnet, scan every address in it rather than only the "
-                             "ones that answer ping")
-    parser.add_argument("-p", "--ports",
-                        help="ports: '22,80,443', '1-1024', or a group: top (the default), "
-                             "full, " + ", ".join(PORT_GROUPS))
-    parser.add_argument("-x", "--exclude", metavar="PORTS",
-                        help="ports to leave out, same syntax as --ports")
-    parser.add_argument("-U", "--udp", action="store_true",
-                        help="also probe UDP services: DNS, NTP, NetBIOS, SNMP, SSDP, IPMI, "
-                             "mDNS and memcached")
-    parser.add_argument("-P", "--ping", action="store_true",
-                        help="ping the target before scanning")
-    parser.add_argument("--ping-only", action="store_true",
-                        help="ping and skip the port scan")
-    parser.add_argument("-c", "--count", type=int, default=4,
-                        help="ping count, 0 for continuous (default: 4)")
-    parser.add_argument("-i", "--interval", default=1.0,
-                        type=_ranged(float, 0.0, 86400.0, "seconds, from 0 up to a day"),
-                        help="seconds between pings (default: 1.0)")
-    parser.add_argument("--tcp-ping", type=PORT_NUMBER, metavar="PORT",
-                        help="measure latency to a TCP port instead of ICMP")
-    parser.add_argument("-w", "--workers", default=400,
-                        type=_ranged(int, 1, 65535, "a worker count from 1 to 65535"),
-                        help="concurrent socket workers (default: 400)")
-    parser.add_argument("-t", "--timeout", default=0.6,
-                        type=_ranged(float, 0.001, 3600.0, "seconds, from 0.001 up to an hour"),
-                        help="per-port connect timeout in seconds (default: 0.6)")
-    parser.add_argument("--rate", metavar="N",
-                        type=_ranged(float, 0.01, 1e6, "ports per second, from 0.01 up"),
-                        help="at most N new connections per second (default: no limit)")
-    parser.add_argument("--timeout-ms", default=1200,
-                        type=_ranged(int, 1, 3600000, "milliseconds, from 1 up to an hour"),
-                        help="ping timeout in milliseconds (default: 1200)")
-    parser.add_argument("--no-banner", action="store_true",
-                        help="skip service banner grabbing")
-    # Accepted and ignored: 1.x scripts and CI jobs pass it, and there is nothing left to skip.
-    parser.add_argument("--no-anim", action="store_true", help=argparse.SUPPRESS)
-    parser.add_argument("--nuke", action="store_true",
-                        help="when a pinged host goes offline, play an ASCII detonation over "
-                             "it; on its own, preview the detonation and exit")
-    parser.add_argument("--color", choices=("auto", "always", "never"), default="auto",
-                        help="colour output (default: auto, which honours NO_COLOR)")
-    parser.add_argument("-q", "--quiet", action="store_true",
-                        help="print only results, one per line: host:port for open ports, "
-                             "an address per live host, a summary for pings")
+EXAMPLES = """\
+examples:
+  redscan 192.168.1.1                   the common ports, with an audit
+  redscan 192.168.1.1 -p 1-1024         a range, a list (22,80) or a group (web,db)
+  redscan 192.168.1.0/24                list the hosts on a network
+  redscan 192.168.1.0/24 -p top         and scan each of them
+  redscan 192.168.1.1 --html scan.html  a report to keep or send
+  redscan 192.168.1.1 --watch 300       scan every 5 minutes and say what changed
+  redscan 192.168.1.1 --ping-only -c 0  ping until Ctrl+C
+  redscan --explain exposed-telnet      what a finding means and how to fix it
+"""
 
-    parser.add_argument("--no-audit", action="store_true",
-                        help="skip the security audit of open ports")
-    parser.add_argument("--ignore", metavar="RULES", type=rule_ids, default=[], action="extend",
-                        help="audit rules to leave out, by id, such as exposed-ssh,tls-self-signed; "
-                             "rule@port, rule@host or rule@host:port leaves one out there only")
-    parser.add_argument("--list-rules", action="store_true",
-                        help="show every audit rule and exit")
-    parser.add_argument("--fail-on", metavar="SEVERITY", choices=SEVERITIES[::-1],
-                        help="exit 1 when a finding is this severe or worse: "
-                             + ", ".join(SEVERITIES[::-1]))
-    parser.add_argument("--json", metavar="FILE",
-                        help="write results to JSON. For this and the other exports, a FILE "
-                             "of - is standard output, and the report moves to stderr")
-    parser.add_argument("--csv", metavar="FILE", help="write open ports, live hosts or pings to CSV")
-    parser.add_argument("--sarif", metavar="FILE",
-                        help="write findings as SARIF 2.1.0 for code scanning")
-    parser.add_argument("--html", metavar="FILE",
-                        help="write the scan, audit and changes as a self-contained web page")
-    parser.add_argument("--markdown", metavar="FILE",
-                        help="write the scan, audit and changes as Markdown for a ticket or wiki")
-    parser.add_argument("--junit", metavar="FILE",
-                        help="write the audit as JUnit XML, failing findings at --fail-on or worse")
-    parser.add_argument("--baseline", metavar="FILE",
-                        help="compare with an earlier --json export: what opened, what closed")
-    parser.add_argument("--fail-on-change", action="store_true",
-                        help="exit 1 when any port opened or closed since the baseline, "
-                             "between the --diff files, or between two --watch passes")
-    parser.add_argument("--watch", metavar="SECONDS",
-                        type=_ranged(float, 1.0, 604800.0, "seconds, from 1 up to a week"),
-                        help="scan again every SECONDS and report the ports that opened or "
-                             "closed since the pass before, until Ctrl+C")
-    parser.add_argument("--diff", nargs=2, metavar=("OLD", "NEW"),
-                        help="compare two --json exports without scanning: ports and findings")
-    parser.add_argument("--net-info", action="store_true",
-                        help="show this machine's addresses and exit")
-    parser.add_argument("-V", "--version", action="version",
-                        version=f"RedScan {__version__}")
+
+class Parser(argparse.ArgumentParser):
+    """argparse, except that a mistake gets a line about the mistake, not every option."""
+
+    def error(self, message: str):
+        unknown = re.match(r"unrecognized arguments: (-[^\s=]+)", message)
+        if unknown:
+            options = [option for action in self._actions for option in action.option_strings]
+            close = difflib.get_close_matches(unknown[1], options, 1)
+            message = f"no such option: {unknown[1]}" \
+                      + (f" (did you mean {close[0]}?)" if close else "")
+        self.exit(2, f"redscan: {message}\nredscan --help lists every option.\n")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = Parser(
+        prog="redscan", usage="redscan [target ...] [options]", add_help=False, epilog=EXAMPLES,
+        description="Scans ports over TCP and UDP, audits what it finds, and pings.\n"
+                    "With no target it opens a menu.",
+        formatter_class=lambda prog: argparse.RawDescriptionHelpFormatter(
+            prog, max_help_position=27),
+    )
+
+    group = parser.add_argument_group("what to scan")
+    group.add_argument("targets", nargs="*", metavar="target",
+                       help="hosts, addresses or subnets such as 192.168.1.0/24. Subnets on "
+                            "their own list their live hosts; with -p, those hosts are scanned "
+                            "too. host:port and web addresses work as well")
+    group.add_argument("-p", "--ports",
+                       help="ports: '22,80,443', '1-1024', or a group: top (the default), "
+                            "full, " + ", ".join(PORT_GROUPS))
+    group.add_argument("-x", "--exclude", metavar="PORTS",
+                       help="ports to leave out, same syntax as --ports")
+    group.add_argument("-U", "--udp", action="store_true",
+                       help="also probe UDP services: DNS, NTP, NetBIOS, SNMP, SSDP, IPMI, "
+                            "mDNS and memcached")
+    group.add_argument("-iL", "--input-list", metavar="FILE",
+                       help="read more targets from a file, one or more per line, # for "
+                            "comments; - reads standard input")
+    group.add_argument("--all-hosts", action="store_true",
+                       help="with a subnet, scan every address in it rather than only the "
+                            "ones that answer ping")
+    group.add_argument("-6", "--ipv6", action="store_true",
+                       help="use host names' IPv6 addresses; by default a name with both "
+                            "kinds of address is scanned over IPv4")
+    group.add_argument("-n", "--no-dns", action="store_true",
+                       help="skip reverse DNS: faster, and reports name no machines")
+
+    group = parser.add_argument_group("the audit")
+    group.add_argument("--fail-on", metavar="SEVERITY", choices=SEVERITIES[::-1],
+                       help="exit 1 when a finding is this severe or worse: "
+                            + ", ".join(SEVERITIES[::-1]))
+    group.add_argument("--ignore", metavar="RULES", type=rule_ids, default=[], action="extend",
+                       help="audit rules to leave out, by id, such as exposed-ssh,tls-self-signed; "
+                            "rule@port, rule@host or rule@host:port leaves one out there only")
+    group.add_argument("--explain", metavar="RULE",
+                       help="show what one audit rule means and how to fix it, and exit")
+    group.add_argument("--list-rules", action="store_true",
+                       help="show every audit rule and exit")
+    group.add_argument("--pci", action="store_true",
+                       help="also say which PCI DSS requirements the findings bear on")
+    group.add_argument("--no-audit", action="store_true",
+                       help="skip the security audit of open ports")
+
+    group = parser.add_argument_group(
+        "saving the results", "For any of these a FILE of - is standard output, and the report "
+                              "moves to stderr.")
+    group.add_argument("--html", metavar="FILE",
+                       help="write the scan, audit and changes as a self-contained web page")
+    group.add_argument("--markdown", metavar="FILE",
+                       help="write the scan, audit and changes as Markdown for a ticket or wiki")
+    group.add_argument("--json", metavar="FILE", help="write results to JSON")
+    group.add_argument("--csv", metavar="FILE",
+                       help="write open ports, live hosts or pings to CSV")
+    group.add_argument("--sarif", metavar="FILE",
+                       help="write findings as SARIF 2.1.0 for code scanning")
+    group.add_argument("--junit", metavar="FILE",
+                       help="write the audit as JUnit XML, failing findings at --fail-on or worse")
+
+    group = parser.add_argument_group("what changed")
+    group.add_argument("--baseline", metavar="FILE",
+                       help="compare with an earlier --json export: what opened, what closed")
+    group.add_argument("--watch", metavar="SECONDS",
+                       type=_ranged(float, 1.0, 604800.0, "seconds, from 1 up to a week"),
+                       help="scan again every SECONDS and report the ports that opened or "
+                            "closed since the pass before, until Ctrl+C")
+    group.add_argument("--diff", nargs=2, metavar=("OLD", "NEW"),
+                       help="compare two --json exports without scanning: ports and findings")
+    group.add_argument("--fail-on-change", action="store_true",
+                       help="exit 1 when any port opened or closed since the baseline, "
+                            "between the --diff files, or between two --watch passes")
+
+    group = parser.add_argument_group("pinging")
+    group.add_argument("-P", "--ping", action="store_true",
+                       help="ping the target before scanning")
+    group.add_argument("--ping-only", action="store_true",
+                       help="ping and skip the port scan")
+    group.add_argument("--tcp-ping", type=PORT_NUMBER, metavar="PORT",
+                       help="measure latency to a TCP port instead of ICMP")
+    group.add_argument("-c", "--count", default=4, metavar="N",
+                       type=_ranged(int, 0, 10**9, "a number of pings, or 0 for no limit"),
+                       help="ping count, 0 for continuous (default: 4)")
+    group.add_argument("-i", "--interval", default=1.0, metavar="SECONDS",
+                       type=_ranged(float, 0.0, 86400.0, "seconds, from 0 up to a day"),
+                       help="seconds between pings (default: 1.0)")
+    group.add_argument("--timeout-ms", default=1200, metavar="MS",
+                       type=_ranged(int, 1, 3600000, "milliseconds, from 1 up to an hour"),
+                       help="ping timeout in milliseconds (default: 1200)")
+    group.add_argument("--nuke", action="store_true",
+                       help="when a pinged host goes offline, play an ASCII detonation over "
+                            "it; on its own, preview the detonation and exit")
+
+    group = parser.add_argument_group("speed")
+    group.add_argument("-t", "--timeout", default=0.6, metavar="SECONDS",
+                       type=_ranged(float, 0.001, 3600.0, "seconds, from 0.001 up to an hour"),
+                       help="per-port connect timeout in seconds (default: 0.6)")
+    group.add_argument("-w", "--workers", default=400, metavar="N",
+                       type=_ranged(int, 1, 65535, "a worker count from 1 to 65535"),
+                       help="concurrent socket workers (default: 400)")
+    group.add_argument("--rate", metavar="N",
+                       type=_ranged(float, 0.01, 1e6, "ports per second, from 0.01 up"),
+                       help="at most N new connections per second (default: no limit)")
+    group.add_argument("--no-banner", action="store_true",
+                       help="skip service banner grabbing")
+
+    group = parser.add_argument_group("everything else")
+    group.add_argument("-q", "--quiet", action="store_true",
+                       help="print only results, one per line: host:port for open ports, "
+                            "an address per live host, a summary for pings")
+    group.add_argument("--color", choices=("auto", "always", "never"), default="auto",
+                       metavar="WHEN", help="colour: auto (the default, which honours NO_COLOR), "
+                                            "always or never")
+    group.add_argument("--net-info", action="store_true",
+                       help="show this machine's addresses and exit")
+    # Accepted and ignored: 1.x scripts and CI jobs pass it, and there is nothing left to skip.
+    group.add_argument("--no-anim", action="store_true", help=argparse.SUPPRESS)
+    group.add_argument("-V", "--version", action="version", version=f"RedScan {__version__}",
+                       help="show the version and exit")
+    group.add_argument("-h", "--help", action="help", help="show this help and exit")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     parser = build_parser()
-    args = parser.parse_args(argv)
+    args = parser.parse_intermixed_args(argv)       # so a target can follow an option
     net.REVERSE_DNS = not args.no_dns
     specs = list(args.targets)
     if args.input_list:
@@ -862,25 +1004,34 @@ def main(argv: list[str] | None = None) -> int:
             parser.error(f"{args.input_list} is not a text file")
         if not specs:
             parser.error(f"{args.input_list} lists no targets")
+    try:
+        split = [net.split_target(spec) for spec in specs]
+    except ValueError as exc:
+        parser.error(str(exc))
+    specs = [host for host, _ in split]
+    named = sorted({port for _, port in split if port})
     subnets = [spec for spec in specs if "/" in spec]
     # Subnets and nothing else, and no ports asked for: list the live hosts, as 1.x did.
     sweep = bool(specs) and len(subnets) == len(specs) and not args.ports and not args.all_hosts
-    if args.no_audit and (args.fail_on or args.sarif or args.junit):
+    if args.no_audit and (args.fail_on or args.sarif or args.junit or args.pci):
         # A pipeline gate that passes because nothing was checked is worse than none.
-        parser.error("--fail-on, --sarif and --junit need the audit: drop --no-audit")
+        parser.error("--fail-on, --sarif, --junit and --pci need the audit: drop --no-audit")
     if (sweep or args.ping_only) and (args.sarif or args.html or args.markdown or args.fail_on
-                                      or args.junit):
+                                      or args.junit or args.pci):
         what = "a subnet sweep finds hosts" if sweep else "--ping-only scans nothing"
-        parser.error(f"{what}: --sarif, --junit, --html, --markdown and --fail-on "
+        parser.error(f"{what}: --sarif, --junit, --html, --markdown, --pci and --fail-on "
                      "are for port scans")
     if args.diff and (specs or args.baseline or args.json or args.csv or args.sarif
-                      or args.html or args.markdown or args.junit):
+                      or args.html or args.markdown or args.junit or args.pci):
         parser.error("--diff compares two files and scans nothing: "
-                     "give it no target, baseline or exports")
+                     "give it no target, baseline, exports or --pci")
     if args.baseline and (not specs or sweep or args.ping_only):
         parser.error("--baseline compares port scans: give it hosts to scan, or -p with a subnet")
     if args.ping_only and not sweep and (len(specs) != 1 or subnets):
         parser.error("--ping-only pings one host; to ping a whole subnet, give just the subnet")
+    if args.ping_only and named and not args.tcp_ping:
+        parser.error(f"--ping-only pings the host, not a port: for {named[0]}, use "
+                     f"{specs[0]} --ping-only --tcp-ping {named[0]}")
     if args.all_hosts and not subnets:
         parser.error("--all-hosts goes with a subnet")
     if args.watch and (not specs or sweep or args.ping_only):
@@ -900,11 +1051,19 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"-q and {piped[0]} - would both write to standard output")
     if piped and not specs:
         parser.error(f"{piped[0]} - needs a target: the menu writes to standard output")
+    if args.explain is not None and args.explain.lower() not in RULES:
+        close = difflib.get_close_matches(args.explain.lower(), RULES, 3)
+        parser.error(f"no such rule: {args.explain} "
+                     + (f"(did you mean {' or '.join(close)}?)" if close else "(see --list-rules)"))
     console = build_console(args.color, args.quiet, stderr=bool(piped))
     launched_bare = not argv
 
     if args.list_rules:
         console.print(rules_panel(RULES.values(), console.width))
+        return 0
+
+    if args.explain:
+        console.print(explain_panel(RULES[args.explain.lower()]))
         return 0
 
     try:
@@ -947,6 +1106,8 @@ def main(argv: list[str] | None = None) -> int:
                 if not swept[2]:
                     finished = False
                     break
+            if found and console.is_terminal:
+                notice(console, f"to scan them: redscan {' '.join(labels)} -p top", "rs.muted")
             exported = export_hosts(console, ", ".join(labels), found, finished,
                                     args.json, args.csv)
             return 130 if not finished else 0 if exported else 1
@@ -961,7 +1122,9 @@ def main(argv: list[str] | None = None) -> int:
                                      args.tcp_ping) else 1
 
         try:
-            ports = port_list(args.ports or "top", args.exclude)
+            # A port named in a target joins -p, or stands in for it when every target has one.
+            asked = args.ports or ("" if all(port for _, port in split) else "top")
+            ports = port_list(",".join([asked, *map(str, named)]), args.exclude)
         except ValueError as exc:
             notice(console, str(exc), "rs.bad")
             return 2
@@ -982,11 +1145,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.watch:
             return do_watch(console, targets, ports, args, baselines)
         scans = scan_hosts(console, targets, ports, args, baselines)
+        findings = [finding for scan in scans for finding in scan.findings]
+        if findings and console.is_terminal:
+            console.print()
+            notice(console, f"more about a finding: redscan --explain {findings[0].id}", "rs.muted")
         exported = export_scans(console, scans, args.json, args.csv, args.sarif, args.html,
                                 args.markdown, args.junit, not args.no_audit, args.fail_on)
         if len(scans) < len(targets) or not scans[-1].view.complete:
             return 130
-        findings = [finding for scan in scans for finding in scan.findings]
         if args.fail_on and any(SEVERITIES.index(f.severity) >= SEVERITIES.index(args.fail_on)
                                 for f in findings):
             notice(console, f"findings at {args.fail_on} or above: exiting 1", "rs.bad")

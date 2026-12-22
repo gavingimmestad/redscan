@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import contextlib
+import io
+import json
 import socket
 import socketserver
 import ssl
@@ -12,9 +14,11 @@ import time
 from pathlib import Path
 
 import pytest
+from rich.console import Console
 
-from redscan import audit, net
+from redscan import audit, exports, net, ui
 from redscan.net import PortResult, Target
+from redscan.theme import THEME
 
 CERT = Path(__file__).with_name("selfsigned.pem")
 LAN = Target(raw="127.0.0.1", ip="127.0.0.1")
@@ -272,6 +276,41 @@ def test_an_mqtt_broker_that_takes_anyone_has_no_login():
     finding, = audit.analyze(WAN, [PortResult(1883, "open", "mqtt", datastore=facts)])
     assert (finding.id, finding.severity) == ("datastore-no-login", "critical")
     assert "CONNECT with CONNACK 0 (accepted) without a login" in finding.detail
+
+
+STORE_FIXES = [
+    (6379, "requirepass", "MongoDB"), (27017, "authorization", "Redis"), (27018, "MongoDB", "Redis"),
+    (11211, "SASL", "Redis"), (1883, "allow_anonymous", "Redis"), (9200, "xpack.security", "Redis"),
+    (5432, "pg_hba.conf", "Redis"), (8086, "auth-enabled", "Redis"), (5601, "Kibana", "Redis"),
+    (9090, "basic_auth_users", "Redis"), (2181, "enforce.auth", "Redis"), (5984, "local.ini", "Redis"),
+    (2379, "etcdctl", "Redis"),
+]
+
+
+def test_no_store_is_left_without_a_fix_of_its_own():
+    assert {port for port, *_ in STORE_FIXES} == net.DATASTORE_PORTS
+
+
+@pytest.mark.parametrize("port, says, not_this", STORE_FIXES)
+def test_the_fix_is_for_the_store_that_answered_and_no_other(port, says, not_this):
+    result = PortResult(port, "open", "x", datastore={"open": True, "asked": "a", "reply": "b"})
+    finding = next(f for f in audit.analyze(LAN, [result]) if f.id == "datastore-no-login")
+    assert says in finding.fix and not_this not in finding.fix
+    assert finding.fix.endswith(", then bind it to a private interface.")
+
+
+def test_what_is_said_of_the_rule_itself_covers_every_store(tmp_path):
+    stores = [PortResult(port, "open", "x", datastore={"open": True, "asked": "a", "reply": "b"})
+              for port in (6379, 27017)]
+    scans = [exports.HostScan(target, ui.ScanView(target, 0), audit.analyze(target, [store]))
+             for target, store in zip((LAN, Target("10.0.0.9", "10.0.0.9")), stores)]
+    whole = audit.RULES["datastore-no-login"].fix
+    rule, = exports.sarif_logs(scans)["runs"][0]["tool"]["driver"]["rules"]
+    assert rule["help"]["text"] == whole
+    assert whole in exports.markdown_page(scans, audited=True).partition("## Shared problems")[2]
+    path = tmp_path / "run.json"
+    exports.export_scans(Console(file=io.StringIO(), theme=THEME), scans, str(path), audited=True)
+    assert json.loads(path.read_text(encoding="utf-8"))["shared_findings"][0]["fix"] == whole
 
 
 def test_without_an_answer_the_port_rule_stands():

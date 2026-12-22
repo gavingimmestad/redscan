@@ -12,7 +12,7 @@ import xml.etree.ElementTree as ET
 import pytest
 from rich.console import Console
 
-from redscan import cli, compare, exports, ui
+from redscan import cli, compare, exports, net, plan, ui
 from redscan.audit import Finding
 from redscan.net import Host, Pong, PortResult, Target, address_order
 from redscan.theme import THEME
@@ -66,7 +66,7 @@ def test_a_target_file_can_be_stdin(monkeypatch):
 
 
 @pytest.mark.parametrize("content, message", [(None, "could not read"), ("# nothing\n", "no targets"),
-                                              (b"\xff\xfe\x00bad", "not a text file")])
+                                              (b"\x80\x00bad", "not a text file")])
 def test_a_bad_target_file_is_refused_up_front(tmp_path, capsys, content, message):
     path = tmp_path / "t.txt"
     if isinstance(content, bytes):
@@ -88,6 +88,68 @@ def test_combinations_that_cannot_work_are_refused(argv, message, capsys):
     with pytest.raises(SystemExit) as exc:
         cli.main(argv)
     assert exc.value.code == 2 and message in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("pasted, host, port", [
+    ("10.0.0.5", "10.0.0.5", None), ("nas.lan", "nas.lan", None), ("10.0.0.5:8080", "10.0.0.5", 8080),
+    ("http://10.0.0.5:3001/login?next=/", "10.0.0.5", 3001), ("https://example.com", "example.com", None),
+    ("HTTPS://user:pw@example.com:8443/#top", "example.com", 8443), ("example.com/", "example.com", None),
+    ("example.com/a/b", "example.com", None), ("10.0.0.5/", "10.0.0.5", None), (" nas.lan ", "nas.lan", None),
+    ("10.0.0.0/24", "10.0.0.0/24", None), ("fd00::/120", "fd00::/120", None),
+    ("::1", "::1", None), ("[::1]", "[::1]", None), ("[::1]:22", "[::1]", 22), ("fe80::1%eth0", "fe80::1%eth0", None),
+    ("http://[::1]:8080/", "[::1]", 8080),
+])
+def test_a_pasted_web_address_or_host_and_port_is_understood(pasted, host, port):
+    assert net.split_target(pasted) == (host, port)
+
+
+@pytest.mark.parametrize("pasted", ["10.0.0.5:0", "10.0.0.5:99999", "nas.lan:web", "[::1]:x", "http:///x",
+                                    "file:///etc/hosts", ":22", "nas.lan:"])
+def test_a_target_that_cannot_be_right_is_refused_by_name(pasted, capsys):
+    with pytest.raises(SystemExit) as exc:
+        cli.main([pasted])
+    assert exc.value.code == 2 and repr(pasted) in capsys.readouterr().err
+
+
+def ports_scanned(monkeypatch, *argv: str) -> tuple[list[str], list[int]]:
+    """Which hosts and ports a command line would scan, without scanning them."""
+    seen = {}
+    monkeypatch.setattr(cli, "build_console", lambda *a, **k: make_console())
+    monkeypatch.setattr(cli, "resolve_or_report", lambda c, host, ipv6=False: Target(host, host))
+
+    def scan_hosts(console, targets, ports, args, baselines=None):
+        seen.update(hosts=[target.ip for target in targets], ports=ports)
+        return [exports.HostScan(target, view_of(target)) for target in targets]
+    monkeypatch.setattr(cli, "scan_hosts", scan_hosts)
+    assert cli.main(list(argv)) == 0
+    return seen["hosts"], seen["ports"]
+
+
+def test_targets_may_come_before_and_after_the_options(monkeypatch):
+    assert ports_scanned(monkeypatch, "10.0.0.5", "-p", "22", "10.0.0.6", "-n", "10.0.0.7") == (
+        ["10.0.0.5", "10.0.0.6", "10.0.0.7"], [22])
+
+
+def test_a_port_in_the_target_is_the_one_scanned(monkeypatch):
+    assert ports_scanned(monkeypatch, "10.0.0.5:3001") == (["10.0.0.5"], [3001])
+    assert ports_scanned(monkeypatch, "http://10.0.0.5:3001/x", "10.0.0.6:22") == (
+        ["10.0.0.5", "10.0.0.6"], [22, 3001])
+    # with -p, or next to a host that names no port, it joins the ports asked for
+    assert ports_scanned(monkeypatch, "10.0.0.5:3001", "-p", "22")[1] == [22, 3001]
+    assert ports_scanned(monkeypatch, "10.0.0.5:3001", "10.0.0.6")[1] == sorted({3001, *net.TOP_PORTS})
+    assert ports_scanned(monkeypatch, "https://example.com/") == (["example.com"], list(net.TOP_PORTS))
+
+
+def test_a_ping_says_what_to_type_when_given_a_port(capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["10.0.0.5:443", "--ping-only"])
+    assert "--tcp-ping 443" in capsys.readouterr().err
+
+
+def test_a_target_file_saved_by_powershell_is_read(tmp_path):
+    path = tmp_path / "hosts.txt"
+    path.write_text("10.0.0.1\r\n10.0.0.2:22\r\n", encoding="utf-16")     # what > writes in 5.1
+    assert cli.read_target_file(str(path)) == ["10.0.0.1", "10.0.0.2:22"]
 
 
 def args_for(*argv: str):
@@ -157,8 +219,8 @@ def run(monkeypatch, argv, views: dict[str, ui.ScanView], findings=None, table=N
 
     monkeypatch.setattr(cli, "do_scan", scan)
     monkeypatch.setattr(cli, "collect", collect or fill)
-    monkeypatch.setattr(cli, "do_audit", lambda c, target, view, ignore=(): (findings or {})
-                        .get(target.ip, []))
+    monkeypatch.setattr(cli, "do_audit", lambda c, target, view, ignore=(), pci=False:
+                        (findings or {}).get(target.ip, []))
     code = cli.main(argv)
     return code, sorted(scanned, key=address_order), console.export_text()
 
@@ -346,7 +408,7 @@ def test_html_of_several_hosts_holds_each_report():
 
 def write(tmp_path, name, scans):
     path = tmp_path / name
-    exports.export_scans(make_console(), scans, json_path=str(path))
+    exports.export_scans(make_console(), scans, json_path=str(path), audited=True)
     return str(path)
 
 
@@ -390,3 +452,64 @@ def test_a_sweep_export_is_not_mistaken_for_a_scan(tmp_path):
     console = make_console()
     assert compare.load_baseline(console, str(path)) is None
     assert "not a RedScan --json export" in console.export_text()
+
+
+# --- How the hosts add up ------------------------------------------------------
+
+C = Target(raw="10.0.0.3", ip="10.0.0.3")
+
+
+def three_hosts() -> list[exports.HostScan]:
+    return [exports.HostScan(A, view_of(A, 22), [finding(22, "info", "exposed-ssh")]),
+            exports.HostScan(B, view_of(B, 23, 2323), [finding(23), finding(2323),
+                                                       finding(22, "info", "exposed-ssh")]),
+            exports.HostScan(C, view_of(C, 23, 80), [finding(23, "critical"),
+                                                     finding(80, "low", "http-cleartext")])]
+
+
+def test_shared_problems_need_two_hosts_and_some_risk():
+    shared = plan.shared_problems((scan.target.ip, scan.findings) for scan in three_hosts())
+    assert [problem.worst.id for problem in shared] == ["exposed-telnet"]     # ssh weighs nothing
+    assert shared[0].hosts == ("10.0.0.2", "10.0.0.3")
+    assert shared[0].worst.severity == "critical" and shared[0].points == 18 + 18 + 40
+    # one host with the same problem on two ports shares it with nobody
+    assert plan.shared_problems([("10.0.0.2", [finding(23), finding(2323)])]) == []
+
+
+def test_the_run_ends_with_hosts_worst_first_and_what_they_share():
+    console = make_console()
+    console.print(ui.network_panel([(scan.view, scan.findings) for scan in three_hosts()]))
+    out = console.export_text()
+    assert out.index("10.0.0.3") < out.index("10.0.0.2") < out.index("10.0.0.1 (a.lan)")
+    assert "Shared problems: 1 finding on two or more hosts" in out
+    assert "10.0.0.3, 10.0.0.2" in out
+
+
+def test_a_long_run_is_cut_short_and_says_so():
+    hosts = [(view_of(Target(ip, ip), 23), [finding(23)])
+             for ip in (f"10.0.0.{n}" for n in range(1, 13))]
+    console = make_console()
+    console.print(ui.network_panel(hosts))
+    out = console.export_text()
+    assert "and 2 more hosts, reported above" in out and "10.0.0.4 and 8 more" in out
+
+
+def test_a_host_cut_short_is_not_ranked():
+    cut = ui.ScanView(target=B, total=10)
+    assert ui.network_panel([(view_of(A, 22), []), (cut, [finding(23)])]) is None
+    scans = [two_hosts()[0], exports.HostScan(B, cut, [finding(23)])]
+    assert "Shared problems" not in exports.markdown_page(scans, audited=True)
+
+
+def test_reports_carry_what_the_hosts_share(tmp_path):
+    path = tmp_path / "run.json"
+    assert exports.export_scans(make_console(), three_hosts(), str(path), audited=True)
+    shared = json.loads(path.read_text(encoding="utf-8"))["shared_findings"]
+    assert [(entry["id"], entry["hosts"]) for entry in shared] == [
+        ("exposed-telnet", ["10.0.0.2", "10.0.0.3"])]
+    assert "## Shared problems" in exports.markdown_page(three_hosts(), audited=True)
+    assert "worst first" in exports.html_page(three_hosts(), audited=True).replace("&#160;", " ")
+    # without an audit there is nothing to add up
+    assert exports.export_scans(make_console(), three_hosts(), str(path), audited=False)
+    assert "shared_findings" not in json.loads(path.read_text(encoding="utf-8"))
+    assert "worst first" not in exports.html_page(three_hosts()).replace("&#160;", " ")

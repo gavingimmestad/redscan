@@ -38,6 +38,7 @@ TECHNIQUES: dict[str, tuple[str, tuple[str, ...]]] = {
     "T1210": ("Exploitation of Remote Services", ("Lateral Movement",)),
     "T1213": ("Data from Information Repositories", ("Collection",)),
     "T1213.003": ("Data from Information Repositories: Code Repositories", ("Collection",)),
+    "T1496": ("Resource Hijacking", ("Impact",)),
     "T1498.002": ("Network Denial of Service: Reflection Amplification", ("Impact",)),
     "T1525": ("Implant Internal Image", ("Persistence",)),
     "T1539": ("Steal Web Session Cookie", ("Credential Access",)),
@@ -49,7 +50,9 @@ TECHNIQUES: dict[str, tuple[str, tuple[str, ...]]] = {
     "T1590": ("Gather Victim Network Information", ("Reconnaissance",)),
     "T1592.002": ("Gather Victim Host Information: Software", ("Reconnaissance",)),
     "T1602.001": ("Data from Configuration Repository: SNMP (MIB Dump)", ("Collection",)),
+    "T1609": ("Container Administration Command", ("Execution",)),
     "T1610": ("Deploy Container", ("Execution", "Defense Evasion")),
+    "T1613": ("Container and Resource Discovery", ("Discovery",)),
 }
 
 

@@ -61,6 +61,39 @@ def test_version_exits_cleanly():
     assert exc.value.code == 0
 
 
+@pytest.mark.parametrize("typed, meant", [("--prots", "--ports"), ("--jsn=a.json", "--json"),
+                                          ("--fail-onn", "--fail-on")])
+def test_a_mistyped_option_gets_a_suggestion_not_a_wall_of_options(typed, meant, capsys):
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["10.0.0.5", typed, "80"])
+    err = capsys.readouterr().err
+    assert stopped.value.code == 2
+    assert f"no such option: {typed.partition('=')[0]} (did you mean {meant}?)" in err
+    assert len(err.splitlines()) == 2 and "redscan --help" in err
+
+
+def test_an_option_like_nothing_we_have_gets_no_guess(capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["10.0.0.5", "--zzzzzz"])
+    err = capsys.readouterr().err
+    assert "no such option: --zzzzzz\n" in err
+
+
+def test_the_help_has_every_option_in_a_section_and_examples_that_work(capsys):
+    parser = cli.build_parser()
+    text = parser.format_help()
+    for action in parser._actions:
+        if action.help != cli.argparse.SUPPRESS:
+            assert action.help and (action.option_strings or [action.metavar])[-1] in text
+    assert text.startswith("usage: redscan [target ...] [options]\n")
+    assert "\noptions:\n" not in text and "\npositional arguments:\n" not in text
+    examples = [line.split("  ")[1].split()[1:] for line in text.partition("examples:\n")[2].splitlines()
+                if line.startswith("  redscan ")]
+    assert len(examples) >= 6
+    for argv in examples:
+        parser.parse_args(argv)
+
+
 # --- main ---------------------------------------------------------------------
 
 def test_bad_port_spec_is_reported_not_raised(monkeypatch):
@@ -203,6 +236,125 @@ def test_the_menu_refuses_an_impossible_tcp_port(monkeypatch, answer):
     monkeypatch.setattr(cli, "do_ping", lambda *a, **k: pytest.fail("pinged"))
     assert cli.interactive(console, parse()) == 0
     assert "not a port" in console.export_text()
+
+
+def menu(monkeypatch, *answers, argv=(), known=("10.0.0.5", "10.0.0.6")):
+    """Work the menu with these answers. Returns what it said, scanned and pinged."""
+    console = make_console(120)
+    feed(console, monkeypatch, *answers)
+    did = []
+
+    def resolve(console, host, ipv6=False):
+        return Target(host, host) if host in known else cli.notice(console, f"could not find {host!r}")
+
+    def scan_hosts(console, targets, ports, args, baselines=None):
+        did.append(("scan", [target.ip for target in targets], ports, args.ping))
+        return [exports.HostScan(target, finished_view("x")) for target in targets]
+
+    def do_ping(console, target, count, interval, timeout_ms, port=None, nuke=False):
+        did.append(("ping", target.ip, port, count))
+        return cli.PingStats(), []
+
+    monkeypatch.setattr(cli, "resolve_or_report", resolve)
+    monkeypatch.setattr(cli, "scan_hosts", scan_hosts)
+    monkeypatch.setattr(cli, "do_ping", do_ping)
+    assert cli.interactive(console, parse(*argv)) == 0
+    return console.export_text(), did
+
+
+def test_the_menu_offers_the_host_it_was_last_given(monkeypatch):
+    _, did = menu(monkeypatch, "1", "10.0.0.5", "4", "", "3", "")
+    assert [(what, *rest)[:2] for what, *rest in did] == [
+        ("scan", ["10.0.0.5"]), ("ping", "10.0.0.5"), ("scan", ["10.0.0.5"])]
+
+
+def test_the_menu_does_not_offer_a_host_it_could_not_find(monkeypatch):
+    out, did = menu(monkeypatch, "1", "10.0.0.5", "1", "nas.lna", "1", "")
+    assert "could not find 'nas.lna'" in out
+    assert [hosts for _, hosts, *_ in did] == [["10.0.0.5"], ["10.0.0.5"]]
+
+
+def test_the_menu_takes_what_the_command_line_takes(monkeypatch):
+    _, did = menu(monkeypatch, "1", "http://10.0.0.5:3001/login, 10.0.0.6", "2", "10.0.0.5:3001", "",
+                  "5", "10.0.0.5:8443", "")
+    (_, hosts, ports, _), (_, _, custom, _), (_, _, tcp_port, _) = did
+    assert hosts == ["10.0.0.5", "10.0.0.6"] and ports == sorted({3001, *cli.TOP_PORTS})
+    assert custom == [3001] and tcp_port == 8443
+
+
+def test_the_menu_scans_the_hosts_it_just_found(monkeypatch):
+    fake_sweep(monkeypatch, alive=("10.0.0.2", "10.0.0.3"))
+    _, did = menu(monkeypatch, "8", "10.0.0.0/29", "1", "", "4", "")
+    assert did[0][:2] == ("scan", ["10.0.0.2", "10.0.0.3"])
+    assert len(did) == 1                    # a ping still offers 127.0.0.1, which is unknown here
+
+
+@pytest.mark.parametrize("typed", ["10.0.0.0/29", "10.0.0.5 10.0.0.6", "10.0.0.5:99999", ","])
+def test_the_menu_pings_one_host_and_says_so(monkeypatch, typed):
+    out, did = menu(monkeypatch, "4", typed)
+    assert not did and ("one host" in out or "not a port" in out or "could not find ','" in out)
+
+
+def test_ping_and_scan_pings_four_times_whatever_the_count(monkeypatch):
+    seen = []
+    console = make_console(120)
+    feed(console, monkeypatch, "6", "10.0.0.5")
+    monkeypatch.setattr(cli, "resolve_or_report", lambda c, h, ipv6=False: TARGET)
+    monkeypatch.setattr(cli, "do_ping", lambda c, t, count, *a, **k: seen.append(count) or (cli.PingStats(), []))
+    monkeypatch.setattr(cli, "do_scan", lambda *a, **k: seen.append("scan") or finished_view("x"))
+    assert cli.interactive(console, parse("-c", "0", "--no-audit")) == 0
+    assert seen == [4, "scan"]
+
+
+def test_the_whole_menu_is_shown_once_and_a_short_one_after_that(monkeypatch):
+    out, _ = menu(monkeypatch, "7", "7", "zzz")
+    blurb = cli.MENU[0][2]
+    assert out.count(blurb) == 1 and out.count("Quick scan") == 4
+    assert "no such choice: 'zzz'" in out
+
+
+def test_the_menu_saves_the_last_scan_as_a_page_and_opens_it(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    opened = []
+    monkeypatch.setattr(cli.webbrowser, "open", opened.append)
+    out, _ = menu(monkeypatch, "9", "1", "10.0.0.5", "9", "", "", "9", '"mine"', "n")
+    assert "no scan to save yet" in out
+    named, mine = sorted(tmp_path.iterdir(), reverse=True)
+    assert named.name.startswith("redscan-10.0.0.5-") and mine.name == "mine.html"
+    assert "10.0.0.5" in named.read_text(encoding="utf-8")
+    assert opened == [named.as_uri()]
+
+
+def test_the_menu_asks_before_replacing_a_file(monkeypatch, tmp_path):
+    path = tmp_path / "keep.html"
+    path.write_text("precious", encoding="utf-8")
+    menu(monkeypatch, "1", "10.0.0.5", "9", str(path), "", "9", str(path))
+    assert path.read_text(encoding="utf-8") == "precious"
+    menu(monkeypatch, "1", "10.0.0.5", "9", str(path), "y", "n")
+    assert "10.0.0.5" in path.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("count", ["-5", "abc", "1.5"])
+def test_a_ping_count_that_means_nothing_is_refused(count, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "do_ping", lambda *a, **k: pytest.fail("it went ahead"))   # for ever
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["10.0.0.5", "--ping-only", f"--count={count}"])
+    assert stopped.value.code == 2 and "a number of pings" in capsys.readouterr().err
+
+
+def test_a_folder_given_to_save_in_gets_the_report_inside_it(monkeypatch, tmp_path):
+    menu(monkeypatch, "1", "10.0.0.5", "9", str(tmp_path), "n")
+    saved, = tmp_path.iterdir()
+    assert saved.name.startswith("redscan-10.0.0.5-") and saved.suffix == ".html"
+    menu(monkeypatch, "1", "10.0.0.5", "9", str(tmp_path / "scan-10.0.0.5"), "n")
+    assert (tmp_path / "scan-10.0.0.5.html").exists()       # .5 is not a file type
+
+
+def test_an_ipv6_report_gets_a_name_windows_can_store(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    menu(monkeypatch, "1", "fd00::5", "9", "", "n", known=("fd00::5",))
+    saved, = tmp_path.iterdir()
+    assert saved.name.startswith("redscan-fd00--5-") and saved.stat().st_size
 
 
 # --- Flags that cannot mean anything ------------------------------------------
@@ -365,6 +517,27 @@ def test_a_subnet_target_sweeps_instead_of_resolving(monkeypatch):
     assert "10.0.0.2" in out and "6 addresses pinged: 1 up." in out
 
 
+def test_a_sweep_says_how_to_scan_what_it_found(monkeypatch):
+    fake_sweep(monkeypatch)
+    for terminal, said in ((True, True), (False, False)):       # a hint is for a person, not a pipe
+        console = Console(file=io.StringIO(), theme=THEME, width=140, force_terminal=terminal)
+        monkeypatch.setattr(cli, "build_console", lambda *a, **k: console)
+        assert cli.main(["10.0.0.0/29"]) == 0
+        assert ("redscan 10.0.0.0/29 -p top" in console.file.getvalue()) is said
+
+
+def test_a_report_says_how_to_read_more_about_a_finding(monkeypatch):
+    view = ScanView(target=TARGET, total=1, ports=[23])
+    view.record(PortResult(23, "open", "telnet", 1.0))
+    monkeypatch.setattr(cli, "resolve_or_report", lambda console, host, ipv6=False: TARGET)
+    monkeypatch.setattr(cli, "do_scan", lambda *a, **k: view)
+    for terminal, said in ((True, True), (False, False)):
+        console = Console(file=io.StringIO(), theme=THEME, width=140, force_terminal=terminal)
+        monkeypatch.setattr(cli, "build_console", lambda *a, **k: console)
+        assert cli.main(["10.0.0.5", "-p", "23"]) == 0
+        assert ("redscan --explain exposed-telnet" in console.file.getvalue()) is said
+
+
 def test_a_bad_subnet_returns_two(monkeypatch):
     monkeypatch.setattr(cli, "build_console", lambda *a, **k: make_console(140))
     assert cli.main(["10.0.0.0/8"]) == 2
@@ -497,12 +670,19 @@ def test_the_html_report_is_a_page_with_the_scan_on_it(tmp_path):
     assert "SECURITY AUDIT" not in page        # the audit did not run
 
 
+def test_the_path_of_a_saved_file_is_never_broken_over_two_lines(tmp_path):
+    path = tmp_path / ("long-name-" * 12 + ".html")
+    console = Console(file=io.StringIO(), theme=THEME, width=60, force_terminal=False)
+    assert exports.export_results(console, TARGET, finished_view("x"), None, None, html_path=str(path))
+    assert console.file.getvalue() == f"html written to {path}\n"
+
+
 def test_the_html_report_carries_the_audit_and_the_changes():
     from redscan.audit import Finding
     finding = Finding("exposed-telnet", "high", 1000, "Telnet exposed", "why", "fix it")
     page = exports.html_report(TARGET, finished_view("x"), [finding],
                            {"opened": [1000], "closed": [22]}, audited=True)
-    assert "Audit:" in page and "Telnet exposed" in page
+    assert "high risk" not in page and "medium risk" in page and "Telnet exposed" in page
     assert "Changes since the baseline" in page and "now open" in page
 
 
@@ -684,6 +864,14 @@ def test_the_markdown_report_holds_the_scan_the_audit_and_the_changes(tmp_path):
     assert "- **Rule:** `exposed-ssh`, T1021.004" in text
 
 
+def test_markdown_tells_a_problem_on_two_ports_once():
+    report = exports.markdown_report(TARGET, finished_view("x"), [
+        finding(port=22), finding(port=2222), finding(port=161, proto="udp", detail="Odd.")], audited=True)
+    assert report.count("SSH exposed") == 1
+    assert "### LOW: SSH exposed (ports 22, 2222, 161/udp)" in report.splitlines()
+    assert "`22/tcp: Reachable.`" in report and "`161/udp: Odd.`" in report
+
+
 @pytest.mark.parametrize("banner", ["![x](http://evil.test/t.png)", "a | b | c", "`` `@everyone` ``",
                                     "<img src=x>", "one\ntwo", "ends with a \\"])
 def test_a_banner_cannot_break_out_of_its_cell(banner):
@@ -768,6 +956,13 @@ def test_junit_marks_an_interrupted_scan_as_an_error():
     suite = junit(view, [])
     assert suite.get("errors") == "1"
     assert "stopped after 10 of 15" in suite.find("testcase/error").get("message")
+
+
+def test_junit_says_when_it_was_the_inspection_that_was_cut_short():
+    view = scanned(22)
+    view.stopped = True
+    message = junit(view, []).find("testcase/error").get("message")
+    assert message == "the scan stopped while inspecting 1 open port"
 
 
 def test_junit_needs_the_audit_and_a_port_scan(capsys):

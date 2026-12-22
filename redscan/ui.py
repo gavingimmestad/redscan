@@ -18,6 +18,8 @@ from rich.progress import (
     BarColumn,
     MofNCompleteColumn,
     Progress,
+    ProgressColumn,
+    Task,
     TextColumn,
     TimeElapsedColumn,
 )
@@ -28,8 +30,9 @@ from rich.text import Text
 from .audit import SEVERITIES, Finding
 from .audit import Rule as AuditRule
 from .attack import TACTICS, TECHNIQUES, attack_path, worst
-from .plan import (GRADE_STYLE, RISK_LEVELS, RISK_WEIGHT, fix_plan, risk_level,  # noqa: F401
-                   risk_score, tls_grades)
+from .pci import REQUIREMENTS, SCOPE, VERSION as PCI_VERSION, Requirement
+from .plan import (GRADE_STYLE, RISK_LEVELS, RISK_WEIGHT, by_problem, fix_plan,  # noqa: F401
+                   plan_headline, risk_level, risk_score, shared_problems, tls_grades)
 from .net import SERVICES, Host, PingStats, Pong, PortResult, Target, address_order, guess_os
 from .theme import THEME
 
@@ -87,14 +90,28 @@ def kv_table(rows: list[tuple[str, RenderableType]]) -> Table:
     return table
 
 
+class TimeLeft(ProgressColumn):
+    """``about 4 min left``, for a scan long enough to wonder about."""
+
+    max_refresh = 0.5
+
+    def render(self, task: Task) -> Text:
+        left = task.time_remaining
+        if left is None or left < 5 or (task.elapsed or 0) < 3:  # too soon to say, or almost done
+            return Text("")
+        return Text(f"about {f'{left:.0f}s' if left < 90 else f'{left / 60:.0f} min'} left",
+                    style="rs.muted")
+
+
 def make_progress() -> Progress:
-    """One line: what is happening, a bar, how far along, how long so far."""
+    """One line: what is happening, a bar, how far along, how long so far and still to go."""
     return Progress(
         TextColumn("{task.description}"),
         BarColumn(bar_width=28, style="rs.bar.back", complete_style="rs.bar.done",
                   finished_style="rs.bar.finished"),
         MofNCompleteColumn(),
         TimeElapsedColumn(),
+        TimeLeft(),
     )
 
 
@@ -163,6 +180,7 @@ class ScanView:
     finished_at: float | None = None
     udp: list[PortResult] = field(default_factory=list)     # every UDP probe, open or not
     ports: list[int] = field(default_factory=list)          # the TCP ports queued, for exports
+    stopped: bool = False       # Ctrl+C came after the last port, before the inspection was done
 
     def record(self, result: PortResult) -> None:
         self.done += 1
@@ -179,11 +197,17 @@ class ScanView:
 
     @property
     def complete(self) -> bool:
-        return self.done >= self.total
+        return self.done >= self.total and not self.stopped
 
     @property
     def udp_open(self) -> list[PortResult]:
         return [result for result in self.udp if result.is_open]
+
+    @property
+    def silent(self) -> bool:
+        """Nothing came back at all. A host that is up at least refuses its closed ports."""
+        return self.filtered == self.done > 0 and not any(
+            result.state in ("open", "closed") for result in self.udp)
 
     def render(self, progress: Progress, width: int = 80) -> RenderableType:
         """What has answered so far, with the progress line under it."""
@@ -200,6 +224,8 @@ class ScanView:
 def scan_tally(view: ScanView) -> Text:
     """``1,024 ports in 2.3s: 3 open, 1,021 closed, 0 filtered.``"""
     head = (f"{plural(view.total, 'port')} in {view.elapsed:,.2f}s" if view.complete
+            else f"Stopped while inspecting {plural(len(view.open_ports), 'open port')} "
+                 f"({view.elapsed:,.2f}s)" if view.stopped
             else f"Stopped after {view.done:,} of {plural(view.total, 'port')} "
                  f"({view.elapsed:,.2f}s)")
     return Text(f"{head}: {len(view.open_ports):,} open, {view.closed:,} closed, "
@@ -214,6 +240,11 @@ def udp_tally(view: ScanView) -> Text:
                 style="rs.muted")
 
 
+CUT_SHORT = "The scan was cut short, so this is only part of the picture."
+SILENT = ("Nothing answered, not even to refuse: the host may be off, "
+          "or a firewall drops everything.")
+
+
 def scan_summary(target: Target, view: ScanView) -> RenderableType:
     """The scan report: who, what answered, and the tally."""
     pieces: list[RenderableType] = [Text.assemble("Scan report for ", target_line(target)),
@@ -221,7 +252,10 @@ def scan_summary(target: Target, view: ScanView) -> RenderableType:
     if view.open_ports or view.udp_open:
         pieces += [port_table(view.open_ports + view.udp_open, show_banner=view.grab), Text("")]
     elif view.complete:
-        pieces += [Text("No open ports.", style="rs.muted"), Text("")]
+        pieces += [Text("No open ports.", style="rs.muted")]
+        if view.silent:
+            pieces.append(Text(SILENT, style="rs.warn"))
+        pieces.append(Text(""))
     else:
         pieces += [Text("No open ports so far.", style="rs.warn"), Text("")]
     pieces.append(scan_tally(view))
@@ -263,21 +297,33 @@ def severity_label(severity: str) -> Text:
     return Text(severity.upper(), style=f"rs.sev.{severity}")
 
 
+def ports_and_details(group: list[Finding]) -> tuple[list[str], list[str]]:
+    """For one problem: the ports that have it, and what was seen, by port where it differs."""
+    ports = [f"{finding.port}/{finding.proto}" for finding in group]
+    if len({finding.detail for finding in group}) == 1:
+        return ports, [group[0].detail]
+    return ports, [f"{port}: {finding.detail}" for port, finding in zip(ports, group)]
+
+
 def findings_table(findings: list[Finding]) -> Table:
-    """One block per finding: what, why, the fix, and its ATT&CK and CWE ids."""
+    """One block per problem: where, what, why, the fix, and its ATT&CK and CWE ids."""
     table = Listing.grid(padding=(0, 2))
     table.add_column(no_wrap=True)
     table.add_column(no_wrap=True, justify="right")
     table.add_column()
-    for index, finding in enumerate(findings):
+    groups = by_problem(findings)
+    for index, group in enumerate(groups):
+        finding = group[0]
+        ports, details = ports_and_details(group)
         refs = ", ".join(ref for ref in (finding.attack, finding.cwe) if ref)
         body = Text.assemble((finding.title, "rs.head"), (f"  {finding.id}", "rs.muted"),
-                             f"\n{finding.detail}", ("\nFix: ", "rs.muted"), finding.fix)
+                             *(f"\n{detail}" for detail in details),
+                             ("\nFix: ", "rs.muted"), finding.fix)
         if refs:
             body.append(f"\n{refs}", style="rs.muted")
-        if index < len(findings) - 1:
+        if index < len(groups) - 1:
             body.append("\n")
-        table.add_row(severity_label(finding.severity), f"{finding.port}/{finding.proto}", body)
+        table.add_row(severity_label(finding.severity), "\n".join(ports), body)
     return table
 
 
@@ -322,15 +368,62 @@ def run_summary(views: list[ScanView], findings: list[Finding] | None,
     return text
 
 
-def audit_panel(results: list[PortResult], findings: list[Finding]) -> RenderableType:
-    """The audit: a headline, what TLS looked like, then every finding."""
+NETWORK_ROWS = 10
+
+
+def network_panel(hosts: list[tuple[ScanView, list[Finding]]]) -> RenderableType | None:
+    """How a run over several hosts adds up: the worst hosts, then what they share."""
+    ranked = sorted(((view, found) for view, found in hosts if view.complete),
+                    key=lambda host: (-sum(RISK_WEIGHT[f.severity] for f in host[1]),
+                                      address_order(host[0].target.ip)))
+    if len(ranked) < 2:
+        return None
+    table = listing("HOST", "OPEN", "FINDINGS", "WORST", "RISK")
+    table.columns[0].no_wrap = False        # a long name gives way before the numbers do
+    for view, found in ranked[:NETWORK_ROWS]:
+        score = risk_score(found)
+        table.add_row(one_line(view.target.label), str(len(view.open_ports)), str(len(found)),
+                      severity_label(worst(found)) if found else Text("-", style="rs.muted"),
+                      f"{score}/100 ({risk_level(score)})")
+    pieces: list[RenderableType] = [Text("Hosts, worst first", style="rs.head"), table]
+    if len(ranked) > NETWORK_ROWS:
+        pieces.append(Text(f"and {plural(len(ranked) - NETWORK_ROWS, 'more host')}, reported above",
+                           style="rs.muted"))
+    shared = shared_problems((view.target.ip, found) for view, found in ranked)
+    if shared:
+        head = Text("Shared problems: ", style="rs.head")
+        head.append(f"{plural(len(shared), 'finding')} on two or more hosts, most risk first")
+        table = listing("WORST", "HOSTS", "WHAT", "WHERE")
+        table.columns[2].no_wrap = table.columns[3].no_wrap = False
+        for problem in shared[:NETWORK_ROWS]:
+            where = ", ".join(problem.hosts[:4])
+            if len(problem.hosts) > 4:
+                where += f" and {len(problem.hosts) - 4} more"
+            table.add_row(severity_label(problem.worst.severity), str(len(problem.hosts)),
+                          Text.assemble(problem.worst.title,
+                                        (f"  {problem.worst.id}", "rs.muted")),
+                          Text(where, style="rs.muted"))
+        pieces += [Text(""), head, table]
+        if len(shared) > NETWORK_ROWS:
+            pieces.append(Text(f"and {len(shared) - NETWORK_ROWS} more, "
+                               "in the HTML, JSON and Markdown reports", style="rs.muted"))
+    return Group(*pieces)
+
+
+def audit_panel(results: list[PortResult], findings: list[Finding],
+                pci: list[tuple[Requirement, list[Finding]]] | None = None) -> RenderableType:
+    """The audit: a headline, what TLS looked like, then every finding.
+
+    ``pci`` is what ``pci_gaps`` found, or None when nobody asked for it.
+    """
     pieces: list[RenderableType] = [audit_headline(findings)]
     with_tls = [result for result in results if result.tls]
     if with_tls:
         pieces += [Text(""), tls_table(with_tls, tls_grades(with_tls, findings))]
     if findings:
         pieces += [Text(""), findings_table(findings)]
-    for panel in (attack_panel(findings), fix_panel(findings)):
+    for panel in (attack_panel(findings), None if pci is None else pci_panel(pci),
+                  fix_panel(findings)):
         if panel:
             pieces += [Text(""), panel]
     return Group(*pieces)
@@ -345,13 +438,8 @@ def fix_panel(findings: list[Finding]) -> RenderableType | None:
     if len(steps) < 2:      # one fix is not a plan: the finding already says it
         return None
     score = risk_score(findings)
-    # how many it takes to get out of "high"; from lower down, just the first three
-    top = next((n for n, step in enumerate(steps, 1) if step.risk_after < 40), len(steps)) \
-        if score >= 40 else min(3, len(steps))
     head = Text("Fix first: ", style="rs.head")
-    head.append(f"the top {top} of {plural(len(steps), 'fix', 'fixes')} take risk from "
-                f"{score}/100 to {steps[top - 1].risk_after}/100 "
-                f"({risk_level(steps[top - 1].risk_after)})")
+    head.append(plan_headline(steps, score))
     table = listing("#", "PORT", "WHAT TO FIX", "CLEARS", "RISK AFTER")
     table.columns[2].no_wrap = False
     for n, step in enumerate(steps[:FIX_ROWS], start=1):
@@ -359,11 +447,13 @@ def fix_panel(findings: list[Finding]) -> RenderableType | None:
         clears = severity_label(worst_.severity)
         clears.append(" " + ", ".join(f.id for f in step.findings), style="rs.muted")
         what = worst_.title + (f" (+{len(step.findings) - 1})" if len(step.findings) > 1 else "")
-        table.add_row(str(n), f"{step.port}/{step.proto}", what, clears, f"{step.risk_after}/100")
+        # The score stops at 100, so the first fixes on a bad host may not move it yet.
+        after = f"{'still ' if step.risk_after == score else ''}{step.risk_after}/100"
+        table.add_row(str(n), f"{step.port}/{step.proto}", what, clears, after)
     pieces: list[RenderableType] = [head, table]
     if len(steps) > FIX_ROWS:
         pieces.append(Text(f"and {plural(len(steps) - FIX_ROWS, 'more fix', 'more fixes')}, "
-                           "in the JSON and Markdown reports", style="rs.muted"))
+                           "in the HTML, JSON and Markdown reports", style="rs.muted"))
     return Group(*pieces)
 
 
@@ -385,6 +475,22 @@ def attack_panel(findings: list[Finding]) -> RenderableType | None:
     return Group(head, table)
 
 
+def pci_panel(gaps: list[tuple[Requirement, list[Finding]]]) -> RenderableType:
+    """The PCI DSS requirements the findings bear on, in the standard's order."""
+    head = Text(f"PCI DSS {PCI_VERSION}: ", style="rs.head")
+    scope = Text(SCOPE, style="rs.muted")
+    if not gaps:
+        head.append("no finding here bears on a requirement")
+        return Group(head, scope)
+    head.append(f"findings bear on {plural(len(gaps), 'requirement')}")
+    table = listing("REQ", "WHAT IT ASKS", "WORST", "FINDINGS")
+    table.columns[1].no_wrap = table.columns[3].no_wrap = False
+    for req, found in gaps:
+        table.add_row(req.id, req.asks, severity_label(worst(found)),
+                      Text(", ".join(sorted({finding.id for finding in found})), style="rs.muted"))
+    return Group(head, table, scope)
+
+
 def rules_panel(rules: Iterable[AuditRule], width: int = 120) -> RenderableType:
     """Every audit rule, one per line: its id, how it rates on a LAN and online.
 
@@ -402,6 +508,26 @@ def rules_panel(rules: Iterable[AuditRule], width: int = 120) -> RenderableType:
                             style="rs.muted"))
         table.add_row(*row)
     return table
+
+
+def explain_panel(rule: AuditRule) -> RenderableType:
+    """Everything there is to say about one rule."""
+    rows: list[tuple[str, RenderableType]] = [
+        ("On a LAN", severity_label(rule.lan)), ("On the internet", severity_label(rule.wan)),
+        ("Why", rule.why), ("Fix", rule.fix)]
+    if rule.attack:
+        name, tactics = TECHNIQUES[rule.attack]
+        rows.append(("ATT&CK", f"{rule.attack} {name} ({', '.join(tactics).lower()})"))
+    if rule.cwe:
+        rows.append(("CWE", f"https://cwe.mitre.org/data/definitions/{rule.cwe[4:]}.html"))
+    asks = [f"{req.id} {req.asks}" + (" (internet only)" if req.internet_only else "")
+            for req in REQUIREMENTS if rule.id in req.rules]
+    if asks:
+        rows.append((f"PCI DSS {PCI_VERSION}", "\n".join(asks)))
+    rows.append(("Accept it", f"--ignore {rule.id}"))
+    return Group(Text.assemble((rule.title, "rs.head"), (f"  {rule.id}", "rs.muted")),
+                 Text(""), kv_table([(label, Text(value) if isinstance(value, str) else value)
+                                     for label, value in rows]))
 
 
 def changes_panel(opened: list[PortResult], closed: list[int],

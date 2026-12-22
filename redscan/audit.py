@@ -9,7 +9,7 @@ not prove a vulnerability.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from typing import Iterable, Iterator
 
@@ -165,28 +165,41 @@ PORT_RULES: dict[int, Rule] = {port: rule for ports, rule in _EXPOSED.items()
 
 TLS_EXPIRED = Rule(
     "tls-expired", "TLS certificate has expired", "medium", "high",
-    "Renew the certificate and automate renewal (ACME).", "T1557", "CWE-324")
+    "Renew the certificate and automate renewal (ACME).", "T1557", "CWE-324",
+    why="Clients that check certificates refuse it, and people who learn to click past the "
+        "warning would click past an impostor's too.")
 TLS_EXPIRING = Rule(
     "tls-expiring", "TLS certificate expires soon", "low", "low",
-    "Renew the certificate and automate renewal (ACME).")
+    "Renew the certificate and automate renewal (ACME).",
+    why="Once it lapses, clients that check certificates stop connecting.")
 TLS_SELF_SIGNED = Rule(
     "tls-self-signed", "Self-signed TLS certificate", "low", "medium",
-    "Serve a certificate issued by a CA your clients already trust.", "T1557", "CWE-295")
+    "Serve a certificate issued by a CA your clients already trust.", "T1557", "CWE-295",
+    why="Nothing vouches for it, so a client can't tell the server from someone in the "
+        "middle.")
 TLS_UNTRUSTED = Rule(
     "tls-untrusted", "TLS certificate chain is not trusted", "low", "medium",
-    "Serve the full chain from a CA your clients trust.", "T1557", "CWE-295")
+    "Serve the full chain from a CA your clients trust.", "T1557", "CWE-295",
+    why="Clients that check certificates refuse it, and ones that don't can't tell the server "
+        "from an impostor.")
 TLS_MISMATCH = Rule(
     "tls-name-mismatch", "TLS certificate does not match the hostname", "low", "medium",
     "Reissue the certificate with this hostname among its alternative names.",
-    "T1557", "CWE-297")
+    "T1557", "CWE-297",
+    why="A certificate for another name doesn't show that this is the server the client asked "
+        "for.")
 TLS_LEGACY = Rule(
     "tls-deprecated-protocol", "Deprecated TLS protocol accepted", "low", "medium",
     "Disable SSLv3, TLS 1.0 and TLS 1.1 (RFC 8996); serve TLS 1.2 or newer.",
-    "T1557", "CWE-327")
+    "T1557", "CWE-327",
+    why="SSLv3, TLS 1.0 and TLS 1.1 lean on MD5 and SHA-1, and attacks such as POODLE and "
+        "BEAST work on the older two.")
 TLS_WEAK_CIPHER = Rule(
     "tls-weak-cipher", "Weak TLS cipher negotiated", "medium", "high",
     "Disable RC4, DES, 3DES, NULL, EXPORT and anonymous suites; offer AES-GCM or "
-    "ChaCha20-Poly1305.", "T1557", "CWE-327")
+    "ChaCha20-Poly1305.", "T1557", "CWE-327",
+    why="These ciphers can be broken, or encrypt nothing at all, so someone in the path may "
+        "read the traffic.")
 TLS_WEAK_SIGNATURE = Rule(
     "tls-weak-signature", "TLS certificate signed with MD5 or SHA-1", "low", "medium",
     "Reissue the certificate signed with SHA-256 or better.", "T1557", "CWE-328",
@@ -253,13 +266,18 @@ def _tls_findings(port: int, tls: dict, public: bool) -> Iterator[Finding]:
 
 HTTP_CLEARTEXT = Rule(
     "http-cleartext", "HTTP served without TLS", "low", "medium",
-    "Redirect every request to HTTPS and enable HSTS.", "T1040", "CWE-319")
+    "Redirect every request to HTTPS and enable HSTS.", "T1040", "CWE-319",
+    why="Anyone in the path can read the pages, forms and cookies, and change them on the "
+        "way.")
 HTTP_HEADERS = Rule(
     "http-missing-headers", "Missing HTTP security headers", "low", "low",
-    "Set them at the web server or in the application.", None, "CWE-693")
+    "Set them at the web server or in the application.", None, "CWE-693",
+    why="They tell browsers to block common attacks, such as clickjacking, script injection "
+        "and downgrades to plain HTTP.")
 HTTP_VERSION = Rule(
     "http-version-disclosure", "Web server discloses its version", "info", "low",
-    "Strip version details from response headers.", "T1592.002", "CWE-200")
+    "Strip version details from response headers.", "T1592.002", "CWE-200",
+    why="It tells an attacker which known flaws to try first.")
 HTTP_BASIC_CLEARTEXT = Rule(
     "http-basic-auth-cleartext", "Password prompt over plain HTTP", "medium", "high",
     "Serve the login over HTTPS only and redirect plain HTTP to it.", "T1040", "CWE-319",
@@ -268,7 +286,8 @@ HTTP_BASIC_CLEARTEXT = Rule(
 HTTP_DIRECTORY_LISTING = Rule(
     "http-directory-listing", "Web server lists a directory's files", "low", "medium",
     "Turn off automatic indexes (Options -Indexes in Apache, autoindex off in nginx) or "
-    "put an index page there.", "T1083", "CWE-548")
+    "put an index page there.", "T1083", "CWE-548",
+    why="Anyone can look through it for backups, logs and files that nothing links to.")
 HTTP_GIT = Rule(
     "http-git-exposed", "Git repository downloadable from the web server", "medium", "high",
     "Deny every path under /.git/ on the web server, and deploy without the repository in "
@@ -327,6 +346,32 @@ JOB_API_OPEN = Rule(
     "T1190", "CWE-306",
     "Anyone who reaches it can submit a job, which runs their code on the cluster; botnets "
     "scan for these to mine cryptocurrency.")
+MODEL_SERVER_OPEN = Rule(
+    "model-server-no-auth", "AI model server open to anyone", "medium", "high",
+    "Leave OLLAMA_HOST at its default, 127.0.0.1, or put a proxy that wants a login in front.",
+    "T1496", "CWE-306",
+    "Ollama has no login of its own. Anyone who reaches it can run models on this machine's "
+    "hardware, and download, replace or delete the ones it holds.")
+KUBELET_OPEN = Rule(
+    "kubelet-no-auth", "Kubernetes kubelet takes orders from anyone", "high", "critical",
+    "Set authentication.anonymous.enabled to false and authorization.mode to Webhook in the "
+    "kubelet's config, and firewall 10250 to the control plane.", "T1609", "CWE-306",
+    "The kubelet runs commands inside every container on its node, so whoever it lets in can "
+    "take the node over and use the secrets its pods hold.")
+KUBELET_READ_ONLY = Rule(
+    "kubelet-read-only", "Kubernetes kubelet's read-only port is open", "medium", "high",
+    "Set readOnlyPort to 0 in the kubelet's config.", "T1613", "CWE-306",
+    "It has no login, and describes every pod on the node: images, addresses, and any secret "
+    "written straight into an environment variable.")
+CLUSTER_API_OPEN = Rule(
+    "cluster-api-no-acl", "Consul or Nomad answers its API to anyone", "high", "critical",
+    "Turn ACLs on (acl enabled = true, and default_policy = deny in Consul), and firewall the "
+    "API to the machines that use it.", "T1190", "CWE-306",
+    "Both leave access control off until told otherwise. Nomad then runs any job it is handed, "
+    "and Consul lets anyone rewrite the services and settings other machines trust.")
+OPEN_API_RULES = {"Ollama": MODEL_SERVER_OPEN, "Kubelet": KUBELET_OPEN,
+                  "Kubelet read-only": KUBELET_READ_ONLY, "Consul": CLUSTER_API_OPEN,
+                  "Nomad": CLUSTER_API_OPEN}
 GRAFANA_ANONYMOUS = Rule(
     "grafana-anonymous", "Grafana lets anyone in without a login", "medium", "high",
     "Turn [auth.anonymous] off in grafana.ini, and share the dashboards meant for everyone "
@@ -340,11 +385,14 @@ JUPYTER_OPEN = Rule(
     "Whoever reaches it can start a kernel and run any code as the account it runs under.")
 COOKIE_NOT_SECURE = Rule(
     "http-cookie-not-secure", "Cookie on an HTTPS service lacks the Secure flag", "low", "medium",
-    "Add Secure, so browsers never send the cookie over plain HTTP.", "T1539", "CWE-614")
+    "Add Secure, so browsers never send the cookie over plain HTTP.", "T1539", "CWE-614",
+    why="Browsers may also send it over plain HTTP, where anyone in the path can read it.")
 COOKIE_NO_HTTPONLY = Rule(
     "http-cookie-no-httponly", "Cookie readable by page scripts (no HttpOnly)", "info", "low",
     "Add HttpOnly to every cookie scripts do not need, session cookies above all.",
-    "T1539", "CWE-1004")
+    "T1539", "CWE-1004",
+    why="A script injected into the page can read it, and a stolen session cookie is as good "
+        "as a login.")
 
 
 def _cookie(header: str) -> tuple[str, set[str]]:
@@ -400,6 +448,11 @@ def _http_findings(port: int, http: dict, over_tls: bool, public: bool) -> Itera
     if http.get("job_api"):
         yield JOB_API_OPEN.at(port, public, f"{http['job_api']} answered its REST API without "
                                             f"a login. {JOB_API_OPEN.why}")
+    if http.get("open_api"):
+        api = http["open_api"]
+        rule = OPEN_API_RULES[api["service"]]
+        yield rule.at(port, public, f"{api['version'] or api['service']} answered GET "
+                                    f"{api['asked']} without a login. {rule.why}")
     if http.get("grafana_anonymous"):
         yield GRAFANA_ANONYMOUS.at(port, public, "GET /api/search listed dashboards without a "
                                                  f"login. {GRAFANA_ANONYMOUS.why}")
@@ -433,15 +486,19 @@ def _http_findings(port: int, http: dict, over_tls: bool, public: bool) -> Itera
 SSH_V1 = Rule(
     "ssh-protocol-1", "SSH protocol 1 offered", "medium", "high",
     "Allow protocol 2 only, or replace the server; protocol 1 cannot be made safe.",
-    "T1557", "CWE-327")
+    "T1557", "CWE-327",
+    why="SSH 1 has design flaws that let someone in the path insert commands or take over a "
+        "session.")
 SSH_REGRESSHION = Rule(
     "ssh-regresshion", "OpenSSH version affected by regreSSHion (CVE-2024-6387)",
     "medium", "high",
     "Upgrade to OpenSSH 9.8p1 or later; until then LoginGraceTime 0 closes the race.",
-    "T1190", "CWE-364")
+    "T1190", "CWE-364",
+    why="A race in the login timeout can let someone run code as root without logging in.")
 BACKDOORED = Rule(
     "backdoored-release", "Server version that shipped with a backdoor", "critical", "critical",
-    "Replace it with a clean build and treat the host as compromised.", "T1190", "CWE-506")
+    "Replace it with a clean build and treat the host as compromised.", "T1190", "CWE-506",
+    why="Whoever knows of the backdoor can run commands on the server.")
 
 # Releases whose official download was swapped for a backdoored one.
 _BACKDOORS = (
@@ -476,7 +533,9 @@ def _banner_findings(port: int, banner: str, public: bool) -> Iterator[Finding]:
 EXIM_FLAWED = Rule(
     "exim-vulnerable", "Exim version with known remote code execution flaws", "medium", "high",
     "Upgrade Exim to 4.94.2 or later, or to the patched package of your distribution.",
-    "T1190", "CWE-787")
+    "T1190", "CWE-787",
+    why="The flaws can be reached by sending it mail, and some let the sender run commands as "
+        "root.")
 _EXIM = re.compile(r"\bExim (\d+)\.(\d+)(?:\.(\d+))?")
 
 
@@ -508,7 +567,8 @@ def _backdoor_findings(port: int, said: str, public: bool) -> Iterator[Finding]:
 DNSMASQ_FLAWED = Rule(
     "dnsmasq-vulnerable", "dnsmasq version with known remote flaws", "medium", "high",
     "Upgrade dnsmasq to 2.83 or later; on a router, that means its current firmware.",
-    "T1190", "CWE-787")
+    "T1190", "CWE-787",
+    why="The flaws let forged DNS replies poison its cache or overflow its memory.")
 _DNSMASQ = re.compile(r"dnsmasq (\d+)\.(\d+)")
 
 
@@ -551,24 +611,33 @@ def _grafana_findings(port: int, said: str, public: bool) -> Iterator[Finding]:
 SSH_WEAK_KEX = Rule(
     "ssh-weak-kex", "SSH offers SHA-1 key exchange", "low", "medium",
     "Drop the -sha1 methods from KexAlgorithms; keep curve25519-sha256, "
-    "sntrup761x25519-sha512 or mlkem768x25519-sha256.", "T1557", "CWE-327")
+    "sntrup761x25519-sha512 or mlkem768x25519-sha256.", "T1557", "CWE-327",
+    why="Collisions in SHA-1 can be computed, so these exchanges are a weaker promise that "
+        "nobody is in the middle.")
 SSH_WEAK_CIPHER = Rule(
     "ssh-weak-cipher", "SSH offers weak ciphers", "low", "medium",
     "Offer only chacha20-poly1305@openssh.com, aes256-gcm@openssh.com, "
-    "aes128-gcm@openssh.com and aes-ctr in Ciphers.", "T1557", "CWE-327")
+    "aes128-gcm@openssh.com and aes-ctr in Ciphers.", "T1557", "CWE-327",
+    why="These ciphers have known weaknesses that can leak parts of a session.")
 SSH_WEAK_MAC = Rule(
     "ssh-weak-mac", "SSH offers weak MACs", "low", "medium",
     "Offer only hmac-sha2-256-etm@openssh.com, hmac-sha2-512-etm@openssh.com and "
-    "umac-128-etm@openssh.com in MACs.", "T1557", "CWE-328")
+    "umac-128-etm@openssh.com in MACs.", "T1557", "CWE-328",
+    why="A broken hash or a shortened tag makes altered traffic easier to pass off as "
+        "genuine.")
 SSH_WEAK_HOSTKEY = Rule(
     "ssh-weak-hostkey", "SSH signs with DSA or SHA-1 host keys", "low", "medium",
     "Remove ssh-dss and ssh-rsa from HostKeyAlgorithms, and serve ssh-ed25519 or "
-    "rsa-sha2-512.", "T1557", "CWE-327")
+    "rsa-sha2-512.", "T1557", "CWE-327",
+    why="DSA keys are short and SHA-1 has been broken, so the server's proof of who it is "
+        "counts for less.")
 SSH_TERRAPIN = Rule(
     "ssh-terrapin", "SSH open to the Terrapin attack (CVE-2023-48795)",
     "low", "medium",
     "Upgrade to a server with strict key exchange (OpenSSH 9.6 or later), or turn off "
-    "chacha20-poly1305 and the -etm MACs that go with CBC ciphers.", "T1557", "CWE-354")
+    "chacha20-poly1305 and the -etm MACs that go with CBC ciphers.", "T1557", "CWE-354",
+    why="Someone in the path can cut messages from the start of a session unnoticed, which "
+        "can turn off protections both sides agreed on.")
 
 _STRICT_KEX = "kex-strict-s-v00@openssh.com"
 
@@ -782,12 +851,34 @@ MQTT_EXPOSED = Rule(
     "Plain MQTT sends the login, and every message after it, in the clear.")
 
 
+# The part of that fix that is about the store on each port, so nobody has to pick theirs
+# out of the list. The rule keeps the list, for whoever reads about it on its own.
+_MONGO = "Set security.authorization to enabled in MongoDB's config"
+_LOGINS_ON = {
+    1883: "Set allow_anonymous false and a password_file in Mosquitto",
+    2181: "Set enforce.auth.enabled=true and enforce.auth.schemes in ZooKeeper",
+    2379: "Give etcd a root user and run etcdctl auth enable",
+    5432: "Use scram-sha-256 in place of trust in PostgreSQL's pg_hba.conf",
+    5601: "Turn on security in Elasticsearch (xpack.security.enabled), which gives Kibana its login",
+    5984: "Add an admin to CouchDB's local.ini",
+    6379: "Set a password in Redis (requirepass, or ACLs)",
+    8086: "Set auth-enabled = true in InfluxDB's config",
+    9090: "Set basic_auth_users in Prometheus's web config file",
+    9200: "Turn on security in Elasticsearch (xpack.security.enabled), or OpenSearch's "
+          "security plugin",
+    11211: "Turn on SASL in Memcached",
+    27017: _MONGO,
+    27018: _MONGO,
+}
+
+
 def _datastore_finding(port: int, facts: dict, public: bool) -> Finding:
     """Confirmed: no login, or a login, in place of the port rule's 'often runs without'."""
     said = f"It answered {facts['asked']} with {facts['reply']}"
     if facts["open"]:
-        return DATASTORE_NO_LOGIN.at(port, public,
-                                     f"{said} without a login. {DATASTORE_NO_LOGIN.why}")
+        finding = DATASTORE_NO_LOGIN.at(port, public,
+                                        f"{said} without a login. {DATASTORE_NO_LOGIN.why}")
+        return replace(finding, fix=f"{_LOGINS_ON[port]}, then bind it to a private interface.")
     rule = MQTT_EXPOSED if facts["asked"] == "CONNECT" else RULES["exposed-database"]
     return rule.at(port, public, f"{said}, so it wants a login. {rule.why}")
 
@@ -1006,6 +1097,11 @@ def _udp_findings(result: PortResult, public: bool) -> Iterator[Finding]:
 # Every rule above by id, in the order they are defined.
 RULES: dict[str, Rule] = {rule.id: rule for rule in (
     *_EXPOSED.values(), *(value for value in list(globals().values()) if isinstance(value, Rule)))}
+
+
+def rule_fix(finding: Finding) -> str:
+    """The fix as the rule has it, for all it can turn up on and not just this one product."""
+    return RULES[finding.id].fix if finding.id in RULES else finding.fix
 
 
 def analyze(target: Target, results: Iterable[PortResult]) -> list[Finding]:

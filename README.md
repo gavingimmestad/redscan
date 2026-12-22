@@ -31,7 +31,7 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
 ...
 ```
 
-- Scans the 93 ports worth checking by default, or any list, range, group, or all 65,535.
+- Scans the 98 ports worth checking by default, or any list, range, group, or all 65,535.
 - Grabs banners and names services by what they say, so SSH on 2222 shows up as `ssh`. A
   silent port it has no name for is asked whether it speaks TLS or HTTP, so a web app on
   4180 shows up as `http` and gets audited. Reads product versions from banners, the
@@ -41,24 +41,23 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
   `dnsmasq 2.80`, `nginx 1.24.0`), and the title of every web page it finds.
 - Probes eight UDP services with `-U`: DNS, NTP, NetBIOS, SNMP, IPMI, SSDP, mDNS and
   memcached.
-- Audits every open port against 84 rules, each finding with a severity, a fix, and
-  MITRE ATT&CK and CWE ids. It checks TLS certificates, protocols and ciphers, STARTTLS
-  on mail and FTP, HTTP security headers and cookies, and the algorithms SSH servers
-  offer. It asks services how they let people in: whether Redis, Memcached, MongoDB,
-  Elasticsearch, Kibana, PostgreSQL, CouchDB, InfluxDB, Prometheus, ZooKeeper, etcd and
-  MQTT brokers want a login, VNC a password, ADB a key, X11 credentials, Jupyter a token, and the
-  Docker API, Docker registries, Grafana, SOCKS proxies and RTSP cameras a login; SMBv1
-  and SMB signing, NLA on Remote Desktop, LDAP directories anyone can read, anonymous
-  FTP, rsync modules and NFS exports open to anyone, and PHP-FPM, Node.js or Chrome
-  debuggers, and Hadoop YARN or Apache Flink, that answer anyone who reaches them. It
-  looks for git repositories and `.env` files in the web root and Spring Boot actuators
-  that hand out memory or settings, and flags web servers, PHP, Node.js, Grafana,
-  RabbitMQ, ZooKeeper and databases past their end of life, and releases with known
-  backdoors or bugs.
+- Audits every open port against 88 rules. Each finding has a severity, a fix, and MITRE
+  ATT&CK and CWE ids. [The audit](#the-audit) covers each check in full; in short:
+  - **Encryption**: TLS certificates, protocols and ciphers, STARTTLS on mail and FTP, and
+    the algorithms SSH servers offer.
+  - **Missing logins**: databases, message brokers, VNC, Docker, Jupyter, Grafana, cameras,
+    Kubernetes kubelets, Ollama and others that let anyone in.
+  - **Web servers**: security headers, cookies, and `.git`, `.env` or Spring Boot actuators
+    left in the open.
+  - **Windows and file sharing**: SMBv1, SMB signing, Remote Desktop without NLA, open LDAP
+    directories, anonymous FTP, rsync and NFS.
+  - **Old software**: versions past their end of life, or with known holes or backdoors.
 - Lays the audit out on the MITRE ATT&CK matrix as an attack path: which of the 14
   tactics the findings open, in the order an intrusion moves through them, with the
   worst severity at each step. It closes every audit, in the terminal and in HTML and
   Markdown reports, and is saved as `attack_path` in `--json`.
+- Says which PCI DSS 4.0.1 requirements the findings bear on, with `--pci`, for hosts that
+  handle card payments.
 - Ends with a plan: the fixes in the order that takes the most risk off, the score left
   after each, and how many it takes to get out of "high". Each TLS port gets a grade from
   A to F, in the spirit of SSL Labs.
@@ -94,11 +93,22 @@ pip install -r requirements.txt
 python -m redscan --help
 ```
 
+## Try it safely
+
+From a checkout, the demo lab runs badly set up stand-in services on your own machine,
+reachable from nowhere else:
+
+```bash
+python tools/demo_lab.py        # leave it running, then in another terminal:
+python -m redscan 127.0.0.1 -p 21,23,2375,6379,8080,8443 --html report.html
+```
+
 ## Usage
 
 ```bash
 redscan                               # interactive menu
-redscan 192.168.1.1                   # the 93 common ports
+redscan 192.168.1.1                   # the 98 common ports
+redscan http://10.0.0.5:8080/login    # a pasted address scans the port it names
 redscan example.com -p 1-1024         # a range
 redscan 10.0.0.5 -p full              # all 65,535 ports
 redscan 10.0.0.5 -p web,mail          # groups: web, mail, db, remote, files
@@ -125,8 +135,14 @@ redscan 10.0.0.5 --watch 300          # rescan every 5 minutes, print what moved
 redscan 10.0.0.5 --html report.html   # a report page to send someone
 redscan 10.0.0.5 --fail-on high --sarif findings.sarif   # gate a pipeline
 redscan -iL hosts.txt --ignore tls-self-signed@10.0.0.7:8443   # accept one risk, one place
+redscan 10.0.0.5 --pci                # the card payment (PCI DSS) rules it may miss
 redscan --list-rules                  # every audit rule and its id
+redscan --explain kubelet-no-auth     # what one rule means and how to fix it
 ```
+
+Run with no arguments, RedScan shows a menu. It takes the same targets as the command line
+and offers the last one again, so Enter repeats it. **Find hosts** followed by a scan covers
+the hosts it found, and **Save report** keeps the last scan as a web page.
 
 Port states:
 
@@ -193,8 +209,9 @@ findings that came or went.
 
 Give more than one target, or a file of them with `-iL` (one or more per line, `#`
 starts a comment, `-` reads standard input), and RedScan scans up to eight hosts at a
-time, prints each host's report in the order the hosts were given, and ends with a line
-that sums up the run. The hosts scanned at once share `--workers` and `--rate`, so the
+time, prints each host's report in the order the hosts were given, and ends by adding them
+up: the hosts ranked worst first, the problems two or more of them share, and a line for the
+whole run. The hosts scanned at once share `--workers` and `--rate`, so the
 run as a whole keeps to both. With `-P` or `--tcp-ping` the hosts go one at a time
 instead, so each one's ping replies can print as they arrive. A host that appears twice
 is scanned once. A target that can't be resolved is reported and skipped, and the exit
@@ -208,7 +225,8 @@ With several hosts, `--json` writes `{"redscan": ..., "hosts": [...]}` with one 
 per host in the single-host format, CSV gets a row per open port with a `host` column
 (it always has one), JUnit gets a test suite per host, SARIF one run with every result
 (a rule rated differently on two hosts takes the worse rating, and each result keeps its
-own level), and the HTML and Markdown reports a section per host. `--baseline` and
+own level), and the HTML and Markdown reports a section per host, which HTML ranks worst
+first. The shared problems are in both reports, and in JSON as `shared_findings`. `--baseline` and
 `--diff` match hosts up by address. A host the baseline has never seen counts every open
 port as new.
 
@@ -252,15 +270,16 @@ redscan 10.0.0.0/28 -p top --watch 600 --fail-on-change || notify-me
 
 `--diff OLD NEW` compares two exports you already have, ports and findings both, without
 sending a packet. Ports, and findings on them, that only one of the two scans tried are
-left out and listed. With `--fail-on`, only findings that are new in `NEW` count, so a
-pipeline can accept a known `exposed-ssh` and still fail the day Redis turns up. Export
-files are treated as untrusted input.
+left out and listed. Findings are only compared when both scans were audited. With
+`--fail-on`, only findings that are new in `NEW` count, so a pipeline can accept a known
+`exposed-ssh` and still fail the day Redis turns up. Export files are treated as untrusted
+input.
 
 ### Options
 
 | Flag | Meaning |
 |---|---|
-| `-p, --ports` | `22,80,443`, `1-1024`, a group (`top`, `full`, `web`, `mail`, `db`, `remote`, `files`), or a mix. Default `top` |
+| `-p, --ports` | `22,80,443`, `1-1024`, a group (`top`, `full`, `web`, `mail`, `db`, `remote`, `files`), or a mix. Default `top`, or the ports the targets name (`10.0.0.5:8080`) |
 | `-x, --exclude` | Ports to leave out, same syntax |
 | `-U, --udp` | Probe the eight UDP services as well |
 | `-iL FILE` | Read more targets from a file, `-` for standard input |
@@ -280,11 +299,13 @@ files are treated as untrusted input.
 | `--no-audit` | Don't inspect or audit the open ports: no TLS handshakes or HTTP requests, so no web versions or titles either |
 | `--ignore RULES` | Audit rules to leave out of the output, the exports and `--fail-on`. `rule@port`, `rule@host` or `rule@host:port` (`[::1]:22` for IPv6) leaves a rule out there only. A host matches by address, by the name it was given or by its reverse DNS name |
 | `--list-rules` | List the audit rules and exit |
+| `--explain RULE` | Show what one audit rule means, how to fix it, and its ATT&CK, CWE and PCI DSS references, and exit |
+| `--pci` | Also list the PCI DSS 4.0.1 requirements the findings bear on |
 | `--fail-on SEVERITY` | Exit 1 if a finding is at least `critical`, `high`, `medium`, `low` or `info` |
 | `--json`, `--csv` | Write the results. With `--ping-only`, every reply; with a subnet, the live hosts |
 | `--sarif` | Write findings as SARIF 2.1.0 |
 | `--junit` | Write the audit as JUnit XML: one test case per open port, failures at `--fail-on` or worse |
-| `--html` | Write a self-contained report page |
+| `--html` | Write the report as one web page, for a phone, a desktop or paper. It loads nothing and runs no script |
 | `--markdown` | Write the report as Markdown, with everything the target sent inside code spans |
 | `--baseline FILE` | Compare with an earlier `--json` export |
 | `--watch SECONDS` | Scan again every SECONDS and report what opened and closed, until Ctrl+C |
@@ -300,6 +321,9 @@ goes to stderr, so the pipe carries only the export. One export at a time can do
 and not with `-q`, which uses standard output itself. Under `--watch` each pass writes
 its export again, so the pipe gets one per pass, which `jq` reads as a stream.
 
+Ctrl+C while open ports are being inspected keeps what was found: it is shown and exported,
+marked as cut short, with no risk score.
+
 Exit codes: `0` success, `1` a `--fail-on` or `--fail-on-change` gate tripped or an
 export failed, `2` bad input (unresolvable host, bad port list, unreadable baseline),
 `130` interrupted.
@@ -311,11 +335,12 @@ After a scan, RedScan looks more closely at what answered:
 - **Exposure rules** go by the service that normally lives on a port: Telnet, SMB, RDP,
   databases, data stores that often run without a login, the Docker API and so on. They
   report exposure, not a confirmed vulnerability. Severity depends on where the target
-  is: SMB on a LAN is `low`, SMB on the internet is `critical`, and a printer (515, 631,
-  9100 to 9107) is `info` on a LAN, where it belongs, and `high` on the internet, where
-  printers get made to print spam. Where RedScan can ask the service itself (data
-  stores, VNC, NFS, ADB, X11, Docker and SOCKS, below), a confirmed answer that it lets
-  anyone in takes the place of the guess.
+  is (100.64.0.0/10, used by Tailscale and carrier NAT, counts as a LAN): SMB on a LAN is
+  `low`, SMB on the internet is `critical`, and a printer (515, 631, 9100 to 9107) is
+  `info` on a LAN, where it belongs, and `high` on the internet, where printers get made to
+  print spam. Where RedScan can ask the service itself (data stores, VNC, NFS, ADB, X11,
+  Docker and SOCKS, below), a confirmed answer that it lets anyone in takes the place of
+  the guess.
 - **TLS** is checked with a verifying handshake against this machine's trust store, then
   again capped at TLS 1.1 to catch deprecated protocols. RC4, DES, 3DES, NULL, EXPORT and
   anonymous suites, and keys under 128 bits, are flagged. So is a certificate with an
@@ -505,6 +530,21 @@ After a scan, RedScan looks more closely at what answered:
   run code on the cluster, and botnets look for these to mine on. YARN behind Kerberos
   answers 401 and is left alone. The answer is saved as `job_api` under `http` in
   `--json`, and fills the VERSION column when nothing else did.
+- **Ollama, Consul, Nomad and the Kubernetes kubelet** let anyone in when nobody has told
+  them otherwise. Each is asked one `GET` on its usual port, and flagged when it answers
+  without a login:
+
+  | Port | Service | Asked | Flagged | LAN | Internet |
+  |---|---|---|---|---|---|
+  | 11434 | Ollama | `/api/version` | `model-server-no-auth` | `medium` | `high` |
+  | 8500 | Consul | `/v1/agent/self` | `cluster-api-no-acl` | `high` | `critical` |
+  | 4646 | Nomad | `/v1/agent/self` | `cluster-api-no-acl` | `high` | `critical` |
+  | 10250 | Kubelet | `/pods` | `kubelet-no-auth` | `high` | `critical` |
+  | 10255 | Kubelet, read-only | `/pods` | `kubelet-read-only` | `medium` | `high` |
+
+  A list of pods can hold secrets, so RedScan checks that it is one and keeps none of it.
+  The service, and its version where it gave one, are saved as `open_api` under `http` in
+  `--json`. One moved to another port is not asked.
 - **SOCKS** on 1080 gets a SOCKS5 greeting that offers no login and nothing else. A
   proxy that takes it is flagged `socks-no-auth` (`medium` on a LAN, `critical` on the
   internet) in place of `exposed-proxy`: anyone could relay through it, out to the
@@ -530,6 +570,18 @@ anything, since a printer there would print whatever arrived. `--no-audit` turns
 this off. The findings add up to a risk score from 0 to 100 (critical 40, high 18,
 medium 7, low 2, info 0), shown with the audit and saved in `--json` under `risk`.
 
+### PCI DSS
+
+`--pci` adds a table of the PCI DSS 4.0.1 requirements the findings bear on, such as 2.2.5
+(insecure services) for Telnet or 6.3.3 (security patches) for an unpatched OpenSSH. PCI DSS
+is the card industry's security standard, and covers hosts that handle card payments or
+connect to one that does. Requirements 1.4.2, 1.4.4 and 4.2.1 are about untrusted networks,
+so they only count for a public address. `--json` saves the table as `pci_dss`.
+
+This helps you prepare for an assessment. It doesn't replace one: most of the standard is
+about things no scan can see, an empty table is not a pass, and the external scans in
+requirement 11.3.2 have to come from a PCI Approved Scanning Vendor, which RedScan is not.
+
 ## Building the exe
 
 ```powershell
@@ -554,7 +606,7 @@ pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-1,137 tests. Some of them open real TCP and UDP sockets on loopback, IPv4 and IPv6.
+1,332 tests. Some of them open real TCP and UDP sockets on loopback, IPv4 and IPv6.
 
 ## Layout
 
@@ -564,15 +616,20 @@ redscan/
               the audit makes over TCP
   udp.py      the UDP probes
   audit.py    the audit rules
+  attack.py   the findings on the MITRE ATT&CK matrix
+  pci.py      the PCI DSS requirements they bear on
+  plan.py     the risk score, what to fix first, and TLS grades
   ui.py       tables and other output
   cli.py      arguments, the menu, and running scans, pings and sweeps
-  exports.py  JSON, CSV, SARIF, JUnit, HTML and Markdown
+  exports.py  JSON, CSV, SARIF, JUnit and Markdown
+  page.py     the web report
   compare.py  reading exports back for --baseline and --diff
   nuke.py     the --nuke animation
   theme.py    output styles
 tests/
 tools/
   make_icon.py   draws assets/redscan.ico
+  demo_lab.py    badly run stand-in services on 127.0.0.1
   make_demo.py   renders the --nuke animation to a GIF
 ```
 

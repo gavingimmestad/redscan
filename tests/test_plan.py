@@ -66,6 +66,18 @@ def test_long_plans_are_cut_short_in_the_terminal():
     assert "the top 3 of 4 fixes take risk from 28/100 to 7/100" in render(ui.fix_panel(small), 140)
 
 
+def test_a_fix_that_leaves_the_score_at_its_cap_says_still():
+    findings = [finding(f"c{i}", "critical", 100 + i) for i in range(4)]        # 160 points, shown as 100
+    rows = render(ui.fix_panel(findings), 140).splitlines()[2:]
+    assert [row.split("  ")[-1].strip() for row in rows] == ["still 100/100", "80/100", "40/100", "0/100"]
+
+
+def test_when_the_first_fix_is_enough_the_headline_says_the_first():
+    findings = [finding("a", "critical", 1), finding("b", "low", 2)]
+    assert "Fix first: the first of 2 fixes takes risk from 42/100 to 2/100 (low)" in render(
+        ui.fix_panel(findings), 140)
+
+
 def test_from_high_up_the_headline_counts_the_fixes_to_get_out_of_high():
     findings = [finding(f"c{i}", "critical", 100 + i) for i in range(3)] + [finding("h", "high", 9)]
     out = render(ui.fix_panel(findings), 140)

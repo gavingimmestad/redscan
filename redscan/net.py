@@ -36,10 +36,10 @@ TOP_PORTS: tuple[int, ...] = (
     21, 22, 23, 25, 53, 67, 69, 80, 81, 88, 110, 111, 123, 135, 137, 139, 143,
     161, 389, 443, 445, 465, 514, 515, 548, 554, 587, 631, 636, 873, 902, 989,
     990, 993, 995, 1080, 1194, 1433, 1521, 1723, 1883, 2049, 2082, 2083, 2086,
-    2181, 2375, 2376, 2379, 3000, 3128, 3268, 3306, 3389, 4444, 4567, 5000, 5060,
-    5432, 5555, 5601, 5672, 5900, 5984, 5985, 5986, 6000, 6379, 6667, 7001, 8000,
-    8008, 8080, 8081, 8086, 8088, 8123, 8443, 8888, 9000, 9090, 9092, 9200,
-    9222, 9229, 9300, 10000, 11211, 15672, 27017, 27018, 32400, 50000,
+    2181, 2375, 2376, 2379, 3000, 3128, 3268, 3306, 3389, 4444, 4567, 4646, 5000,
+    5060, 5432, 5555, 5601, 5672, 5900, 5984, 5985, 5986, 6000, 6379, 6667, 7001, 8000,
+    8008, 8080, 8081, 8086, 8088, 8123, 8443, 8500, 8888, 9000, 9090, 9092, 9200,
+    9222, 9229, 9300, 10000, 10250, 10255, 11211, 11434, 15672, 27017, 27018, 32400, 50000,
 )
 
 SERVICES: dict[int, str] = {
@@ -54,22 +54,23 @@ SERVICES: dict[int, str] = {
     1723: "pptp", 1883: "mqtt", 2049: "nfs", 2082: "cpanel", 2083: "cpanel-s",
     2086: "whm", 2181: "zookeeper", 2375: "docker", 2376: "docker-s", 2379: "etcd",
     3000: "dev-http", 3128: "squid", 3268: "globalcat", 3306: "mysql",
-    3389: "rdp", 4444: "krb524", 4567: "galera", 5000: "upnp",
+    3389: "rdp", 4444: "krb524", 4567: "galera", 4646: "nomad", 5000: "upnp",
     5060: "sip", 5432: "postgres", 5555: "adb", 5601: "kibana",
     5672: "amqp", 5900: "vnc", 5984: "couchdb", 5985: "winrm", 5986: "winrm-s", 6000: "x11",
     6379: "redis", 6667: "irc", 7001: "weblogic", 8000: "http-alt",
     8008: "http-alt", 8080: "http-proxy", 8081: "http-alt", 8086: "influxdb",
     8088: "http-alt", 8123: "home-assistant", 8443: "https-alt",
-    8888: "http-alt", 9000: "sonarqube", 9090: "prometheus", 9092: "kafka",
-    9200: "elasticsearch", 9222: "chrome-devtools", 9229: "node-inspector",
-    9300: "elastic-nodes", 10000: "webmin", 11211: "memcached",
+    8500: "consul", 8888: "http-alt", 9000: "sonarqube", 9090: "prometheus",
+    9092: "kafka", 9200: "elasticsearch", 9222: "chrome-devtools", 9229: "node-inspector",
+    9300: "elastic-nodes", 10000: "webmin", 10250: "kubelet",
+    10255: "kubelet-ro", 11211: "memcached", 11434: "ollama",
     15672: "rabbitmq-ui", 27017: "mongodb",
     27018: "mongodb-shard", 32400: "plex", 50000: "sap",
 }
 
-HTTP_PORTS = {80, 81, 443, 591, 2082, 2083, 2086, 3000, 5000, 5601, 8000,
-              8008, 8080, 8081, 8086, 8088, 8123, 8443, 8888, 9000, 9090,
-              9200, 10000, 15672, 32400}
+HTTP_PORTS = {80, 81, 443, 591, 2082, 2083, 2086, 3000, 4646, 5000, 5601, 8000,
+              8008, 8080, 8081, 8086, 8088, 8123, 8443, 8500, 8888, 9000, 9090,
+              9200, 10000, 10255, 11434, 15672, 32400}
 
 # Names for the ports that tend to be wanted together, usable anywhere a port is.
 PORT_GROUPS: dict[str, tuple[int, ...]] = {
@@ -82,7 +83,7 @@ PORT_GROUPS: dict[str, tuple[int, ...]] = {
 
 # Ports that expect a TLS hello straight away (no STARTTLS dance first).
 TLS_PORTS = {465, 636, 853, 990, 992, 993, 995, 2376, 3269, 5061, 5671, 5986,
-             6443, 6697, 8883, 9443}
+             6443, 6697, 8883, 9443, 10250}
 LEGACY_TLS = ("SSLv3", "TLSv1", "TLSv1.1")
 
 
@@ -113,7 +114,8 @@ class Target:
     @property
     def is_private(self) -> bool:
         try:
-            return ipaddress.ip_address(self.ip).is_private
+            # Not is_private, which is False for 100.64.0.0/10: carrier NAT and Tailscale.
+            return not ipaddress.ip_address(self.ip).is_global
         except ValueError:
             return False
 
@@ -140,6 +142,31 @@ def address_order(ip: str | None) -> tuple:
     return (0, address.version, int(address))
 
 
+def split_target(spec: str) -> tuple[str, int | None]:
+    """The host in what people paste, and the port if it names one.
+
+    Takes a host or a subnet as it is, ``host:22``, ``[::1]:22`` and web addresses, with
+    or without the ``https://``. Raises ValueError when there is no host, or no such port.
+    """
+    spec = spec.strip()
+    head, _, tail = spec.partition("/")
+    with contextlib.suppress(ValueError):
+        ipaddress.ip_address(head)
+        if tail:
+            return spec, None                    # a subnet, which parse_subnet judges
+    rest = re.sub(r"^[a-z][a-z0-9+.-]*://", "", spec, flags=re.IGNORECASE)
+    rest = re.split(r"[/?#]", rest, maxsplit=1)[0].rpartition("@")[2]
+    named = re.fullmatch(r"(\[[^\[\]]+\]|[^:\[\]]+)(?::([^:]*))?", rest)
+    if not named:
+        if rest.count(":") > 1:                  # IPv6 with no brackets has no room for a port
+            return rest, None
+        raise ValueError(f"no host in {spec!r}")
+    host, port = named.groups()
+    if port is not None and not (port.isdecimal() and 1 <= int(port) <= 65535):
+        raise ValueError(f"bad target {spec!r}: {port!r} is not a port from 1 to 65535")
+    return host, int(port) if port else None
+
+
 def resolve(host: str, ipv6: bool = False) -> Target:
     """Resolve a hostname or IP into a Target, with reverse DNS when possible.
 
@@ -155,22 +182,23 @@ def resolve(host: str, ipv6: bool = False) -> Target:
     try:
         found = socket.getaddrinfo(literal, None, type=socket.SOCK_STREAM)
     except socket.gaierror as exc:
-        raise ValueError(f"could not resolve {host!r}: {exc.strerror or exc}") from exc
+        raise ValueError(f"could not find {host!r}: check the spelling, and that this "
+                         "computer is online") from exc
     except UnicodeError as exc:  # empty or over-long labels fail in the idna codec
-        raise ValueError(f"could not resolve {host!r}: not a valid hostname") from exc
+        raise ValueError(f"could not find {host!r}: not a valid host name") from exc
     by_family = {kind: [info[4][0] for info in found if info[0] == kind]
                  for kind in (socket.AF_INET, socket.AF_INET6)}
     order = (socket.AF_INET6,) if ipv6 else (socket.AF_INET, socket.AF_INET6)
     addresses = next((by_family[kind] for kind in order if by_family[kind]), None)
     if not addresses:
         raise ValueError(f"{host!r} has no IPv6 address" if ipv6
-                         else f"could not resolve {host!r}")
+                         else f"could not find {host!r}")
     ip = addresses[0]
     try:
         ipaddress.ip_address(literal)        # 0:0::1 is ::1 spelled out, not a name
         name = None
     except ValueError:
-        name = literal
+        name = literal if literal.isascii() else literal.encode("idna").decode()
     return Target(raw=host, ip=ip, hostname=name, reverse=_reverse_dns(ip))
 
 
@@ -189,7 +217,7 @@ def _reverse_dns(ip: str, deadline: float = 1.5) -> str | None:
 
     def look_up() -> None:
         try:
-            found.append(socket.gethostbyaddr(ip)[0])
+            found.append(clean(socket.gethostbyaddr(ip)[0], 253))
         except OSError:
             pass
 
@@ -423,9 +451,11 @@ class PortResult:
 
 # A banner is whatever the far end felt like sending, so nothing that can steer a
 # terminal or disguise text gets through: C0 and C1 controls (0x9b is a one-byte CSI),
-# zero-width and bidi overrides, and the replacement characters binary decodes into.
+# zero-width and bidi overrides, the replacement characters binary decodes into, and
+# the lone surrogates and non-characters that a UTF-8 or XML file cannot hold.
 _BANNER_STRIP = re.compile(
-    r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\ufffd]"
+    r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2060-\u2069"
+    r"\ud800-\udfff\ufeff\ufffd-\uffff]"
 )
 
 
@@ -434,7 +464,10 @@ def _grab_banner(sock: socket.socket, port: int) -> str | None:
     try:
         sock.settimeout(1.0)
         if port in HTTP_PORTS:
-            sock.sendall(b"HEAD / HTTP/1.0\r\nHost: scan\r\nUser-Agent: RedScan\r\n\r\n")
+            host = sock.getpeername()[0].partition("%")[0]    # Ollama refuses a made-up one
+            host = f"[{host}]" if ":" in host else host
+            sock.sendall(f"HEAD / HTTP/1.0\r\nHost: {host}\r\nUser-Agent: RedScan\r\n\r\n"
+                         .encode("ascii"))
         raw = sock.recv(512)
     except OSError:
         return None
@@ -874,7 +907,7 @@ _HTTP_KEPT = ("server", "x-powered-by", "location", "strict-transport-security",
 
 HTTP_READ_LIMIT = 65536     # bytes of a page read looking for its <title>
 _TITLE = re.compile(rb"<title[^>]*>(.*?)</title", re.IGNORECASE | re.DOTALL)
-_LENGTH = re.compile(rb"\ncontent-length:\s*(\d+)", re.IGNORECASE)
+_LENGTH = re.compile(rb"\ncontent-length:\s*(\d{1,18})(?!\d)", re.IGNORECASE)
 
 
 def _page_title(body: bytes, content_type: str) -> str | None:
@@ -885,9 +918,15 @@ def _page_title(body: bytes, content_type: str) -> str | None:
     charset = re.search(r"charset=([\w-]+)", content_type, re.IGNORECASE)
     try:
         text = match[1].decode(charset[1] if charset else "utf-8", "replace")
-    except LookupError:                      # a charset Python has never heard of
+    except (LookupError, UnicodeError):      # a charset Python can't decode a page with
         text = match[1].decode("utf-8", "replace")
     return clean(html.unescape(text), 80) or None
+
+
+def _cookie(header: str) -> str:
+    """A Set-Cookie header with its value cut short but its attributes, which get judged, whole."""
+    value, *attributes = header.split(";")
+    return "; ".join([clean(value, 200), *(clean(part, 200) for part in attributes[:20])])
 
 
 def http_probe(sock: socket.socket, host: str, timeout: float = 3.0) -> dict | None:
@@ -922,8 +961,12 @@ def http_probe(sock: socket.socket, host: str, timeout: float = 3.0) -> dict | N
     headers = email.message_from_string(head.partition("\r\n")[2])
     return {
         "status": int(status[1]),
-        "headers": {name: clean(headers[name], 200) for name in _HTTP_KEPT if headers[name]},
-        "cookies": [clean(cookie, 200) for cookie in headers.get_all("set-cookie") or ()],
+        # A header can come more than once, and a policy or a list of prompts can be long.
+        "headers": {name: clean(", ".join(headers.get_all(name)),
+                                8192 if name in ("content-security-policy", "www-authenticate")
+                                else 200)
+                    for name in _HTTP_KEPT if headers[name]},
+        "cookies": [_cookie(cookie) for cookie in headers.get_all("set-cookie") or ()],
         "title": _page_title(body, headers["content-type"] or ""),
     }
 
@@ -953,7 +996,8 @@ def inspect_port(ip: str, result: PortResult, hostname: str | None = None,
     ``https``, ``tls`` or ``http``. A web server is also asked for ``/.git/HEAD``,
     ``/.env`` and ``/actuator``, one that looks like Jupyter whether it runs code without a
     token, one that looks like Grafana for its version and whether it lets anyone in, and
-    one that may be Hadoop YARN or Apache Flink whether it takes jobs without a login.
+    one that may be Hadoop YARN or Apache Flink whether it takes jobs without a login. An
+    Ollama, Consul, Nomad or kubelet port is asked whether its API wants a login.
     """
     if not unrecognised(result):
         _inspect_port(ip, result, hostname, timeout)
@@ -991,6 +1035,10 @@ def inspect_port(ip: str, result: PortResult, hostname: str | None = None,
         if jobs:
             result.http["job_api"] = jobs
             result.version = result.version or jobs
+        api = open_api(ip, result.port, hostname, bool(result.tls), timeout)
+        if api:
+            result.http["open_api"] = api
+            result.version = result.version or api["version"]
 
 
 # Hadoop YARN's ResourceManager and Apache Flink run whatever job their REST API is handed.
@@ -1014,6 +1062,38 @@ def job_api(ip: str, port: int, http: dict, hostname: str | None, over_tls: bool
         if found and re.match(rb"HTTP/\d\.\d 200", reply):
             return f"Apache Flink {found[1].decode()}"
     return None
+
+
+# APIs that let anyone in unless told otherwise, by port: the service, what it is asked, and
+# what only that service answers, with its version where it gives one. The kubelet has no
+# lesser question than its list of pods, so that reply is recognised and thrown away.
+# shortcut: asked on their usual ports only, so one moved elsewhere goes unseen; go by the
+# page on / if that turns out to matter.
+_VERSION = rb'"Version"\s*:\s*"(?P<version>\d[\w.+-]{0,30})"'
+_POD_LIST = re.compile(rb'"kind"\s*:\s*"PodList"')
+OPEN_APIS: dict[int, tuple[str, str, re.Pattern]] = {
+    4646: ("Nomad", "/v1/agent/self", re.compile(rb'"config"\s*:\s*\{[\s\S]*?' + _VERSION)),
+    8500: ("Consul", "/v1/agent/self", re.compile(rb'"Config"\s*:\s*\{[^{}]*?' + _VERSION)),
+    10250: ("Kubelet", "/pods", _POD_LIST),
+    10255: ("Kubelet read-only", "/pods", _POD_LIST),
+    11434: ("Ollama", "/api/version", re.compile(
+        rb'\{"version"\s*:\s*"(?P<version>\d[\w.+-]{0,30})"\s*\}')),
+}
+
+
+def open_api(ip: str, port: int, hostname: str | None, over_tls: bool,
+             timeout: float = 3.0) -> dict | None:
+    """What an API on its usual port said to a caller with no login, or None if it refused."""
+    if port not in OPEN_APIS:
+        return None
+    service, path, answer = OPEN_APIS[port]
+    reply = _http_get(ip, port, path, timeout, hostname, over_tls)
+    found = answer.search(reply.partition(b"\r\n\r\n")[2])
+    if not found or not re.match(rb"HTTP/\d\.\d 200", reply):
+        return None
+    version = found.groupdict().get("version")
+    return {"service": service, "asked": path,
+            "version": f"{service} {version.decode()}" if version else None}
 
 
 # The whole of a HEAD file, after a chunk size when the reply is chunked.
@@ -1146,6 +1226,7 @@ def _inspect_port(ip: str, result: PortResult, hostname: str | None, timeout: fl
                        "verify_code": exc.verify_code}
         except (OSError, ValueError):        # no TLS here; it may still be plain HTTP
             if not verdict and not upgrades and (result.port in HTTP_PORTS or guessing
+                                                 or result.port in OPEN_APIS
                                                  or (result.banner or "").startswith("HTTP/")):
                 with contextlib.suppress(OSError):
                     with _connect((ip, result.port), timeout=timeout) as sock:
@@ -1564,7 +1645,8 @@ def _exchange(ip: str, port: int, request: bytes, complete, timeout: float,
     try:
         with (connect or _connect)((ip, port), timeout=timeout) as sock:
             sock.sendall(request)
-            while not complete(reply) and len(reply) < 65536:
+            while (not complete(reply) and len(reply) < 65536
+                   and time.monotonic() < deadline):
                 sock.settimeout(max(deadline - time.monotonic(), 0.01))
                 chunk = sock.recv(4096)
                 if not chunk:

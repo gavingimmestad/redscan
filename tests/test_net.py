@@ -234,6 +234,16 @@ def test_the_real_ping_binary_reaches_loopback():
 
 # --- Names --------------------------------------------------------------------
 
+def test_a_name_that_does_not_exist_is_reported_in_plain_words(monkeypatch):
+    def getaddrinfo(*args, **kwargs):
+        raise socket.gaierror(11001, "getaddrinfo failed")       # what Windows says
+    monkeypatch.setattr(net.socket, "getaddrinfo", getaddrinfo)
+    with pytest.raises(ValueError) as said:
+        net.resolve("nas.lna")
+    assert str(said.value) == ("could not find 'nas.lna': check the spelling, "
+                               "and that this computer is online")
+
+
 def test_an_address_resolves_to_itself():
     target = net.resolve("127.0.0.1")
     assert target.ip == "127.0.0.1" and target.hostname is None and target.is_private
@@ -305,7 +315,7 @@ def test_a_port_spec_folds_runs_into_ranges():
 
 
 def test_top_and_full_are_what_they_say():
-    assert net.parse_ports("top") == list(net.TOP_PORTS) and len(net.TOP_PORTS) == 93
+    assert net.parse_ports("top") == list(net.TOP_PORTS) and len(net.TOP_PORTS) == 98
     assert net.parse_ports("") == list(net.TOP_PORTS)
     assert net.parse_ports("full") == list(range(1, 65536))
     assert 22 in net.parse_ports("top,60000") and 60000 in net.parse_ports("top,60000")

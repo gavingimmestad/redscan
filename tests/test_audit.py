@@ -429,6 +429,22 @@ class RuleListTests(unittest.TestCase):
             self.assertIn(rule.id, text)
             self.assertIn(rule.title, text)
 
+    def test_explain_says_everything_about_any_rule_without_scanning(self):
+        for rule in audit.RULES.values():
+            code, text = self.run_main("--explain", rule.id.upper())
+            self.assertEqual(code, 0)
+            said = " ".join(text.split())
+            for part in (rule.title, rule.why, rule.fix, rule.attack or "", f"--ignore {rule.id}"):
+                self.assertIn(" ".join(part.split()), said)
+
+    def test_explaining_a_misspelt_rule_suggests_the_right_one(self):
+        with contextlib.redirect_stderr(io.StringIO()) as said, self.assertRaises(SystemExit):
+            cli.main(["--explain", "ssh-terapin"])
+        self.assertIn("did you mean ssh-terrapin?", said.getvalue())
+
+    def test_every_rule_says_why_it_matters(self):
+        self.assertEqual([rule.id for rule in audit.RULES.values() if not rule.why], [])
+
     def test_an_ignored_rule_reaches_neither_the_gate_nor_the_exports(self):
         telnet = PortResult(23, "open", "telnet")
         with tempfile.TemporaryDirectory() as folder:

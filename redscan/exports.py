@@ -13,25 +13,17 @@ from pathlib import Path
 from urllib.parse import quote
 
 from rich.console import Console
-from rich.terminal_theme import MONOKAI
 from rich.text import Text
 
 from . import __version__
 from .attack import TECHNIQUES, attack_path, worst
-from .plan import fix_plan, tls_grades
-from .audit import SEVERITIES, Finding
+from .page import html_page
+from .pci import SCOPE, VERSION as PCI_VERSION, pci_gaps
+from .plan import Shared, by_problem, fix_plan, shared_problems, tls_grades
+from .audit import SEVERITIES, Finding, rule_fix
 from .net import Host, PingStats, Pong, Target, address_order, clean, endpoint, port_spec
-from .theme import THEME
-from .ui import (
-    ScanView,
-    audit_panel,
-    changes_panel,
-    notice,
-    risk_level,
-    risk_score,
-    run_summary,
-    scan_summary,
-)
+from .ui import (CUT_SHORT, ScanView, notice, plural, ports_and_details, risk_level,
+                 risk_score)
 
 
 @dataclass
@@ -42,6 +34,7 @@ class HostScan:
     view: ScanView
     findings: list[Finding] = field(default_factory=list)
     changes: dict | None = None
+    pci: bool = False            # --pci: say which PCI DSS requirements the findings bear on
 
 
 def _spreadsheet_safe(cell: str) -> str:
@@ -90,7 +83,7 @@ def _sarif(hosts: list[tuple[Target, list[Finding]]]) -> dict:
                 "rules": [{
                     "id": rule.id,
                     "shortDescription": {"text": rule.title},
-                    "help": {"text": rule.fix},
+                    "help": {"text": rule_fix(rule)},
                     "properties": {
                         "security-severity": SARIF_SCORE[rule.severity],
                         "tags": ["security"]
@@ -155,11 +148,12 @@ def _junit_suite(target: Target, view: ScanView, findings: list[Finding],
         else:
             ET.SubElement(case, "system-out").text = f"{finding.severity.upper()}: {body}"
         cases += 1
-    errors = int(view.done < view.total)
+    errors = int(not view.complete)
     if errors:      # no findings from a scan cut short must not read as a green build
         case = ET.SubElement(suite, "testcase", classname=f"redscan.{target.ip}", name="scan")
-        ET.SubElement(case, "error", type="interrupted",
-                      message=f"the scan stopped after {view.done:,} of {view.total:,} ports")
+        where = f"while inspecting {plural(len(view.open_ports), 'open port')}" if view.stopped \
+            else f"after {view.done:,} of {view.total:,} ports"
+        ET.SubElement(case, "error", type="interrupted", message=f"the scan stopped {where}")
         cases += 1
     suite.set("tests", str(cases))
     suite.set("failures", str(failures))
@@ -209,7 +203,7 @@ def scan_payload(scan: HostScan, audited: bool) -> dict:
         "open_ports": [asdict(p) for p in sorted(view.open_ports, key=lambda r: r.port)],
         "findings": [asdict(f) for f in findings],
     }
-    if audited and view.done >= view.total:
+    if audited and view.complete:
         payload["risk"] = {"score": risk_score(findings), "level": risk_level(risk_score(findings))}
         payload["attack_path"] = [
             {"tactic": tactic, "worst": worst(found),
@@ -221,6 +215,11 @@ def scan_payload(scan: HostScan, audited: bool) -> dict:
              "findings": [finding.id for finding in step.findings], "points": step.points,
              "risk_after": step.risk_after}
             for step in fix_plan(findings)]
+        if scan.pci:
+            payload["pci_dss"] = {"version": PCI_VERSION, "requirements": [
+                {"id": req.id, "asks": req.asks, "worst": worst(found),
+                 "findings": sorted({finding.id for finding in found})}
+                for req, found in pci_gaps(findings, not scan.target.is_private)]}
         grades = tls_grades(view.open_ports, findings)
         if grades:
             payload["tls_grades"] = {str(port): grade for port, grade in sorted(grades.items())}
@@ -246,7 +245,15 @@ def export_scans(console: Console, scans: list[HostScan], json_path: str | None 
     ok = True
     if json_path:
         hosts = [scan_payload(scan, audited) for scan in scans]
-        payload = hosts[0] if len(hosts) == 1 else {"redscan": __version__, "hosts": hosts}
+        payload = hosts[0]
+        if len(hosts) > 1:
+            payload = {"redscan": __version__, "hosts": hosts}
+            if audited:
+                payload["shared_findings"] = [
+                    {"id": problem.worst.id, "title": problem.worst.title,
+                     "worst": problem.worst.severity, "fix": problem.fix,
+                     "hosts": list(problem.hosts), "points": problem.points}
+                    for problem in _shared(scans)]
         ok &= _save(console, "json", json_path, json.dumps(payload, indent=2))
     if csv_path:
         ok &= _save(console, "csv", csv_path, _csv(
@@ -276,9 +283,10 @@ def export_results(console: Console, target: Target, view: ScanView,
                    findings: list[Finding] | tuple = (),
                    changes: dict | None = None, html_path: str | None = None,
                    audited: bool = False, markdown_path: str | None = None,
-                   junit_path: str | None = None, fail_on: str | None = None) -> bool:
+                   junit_path: str | None = None, fail_on: str | None = None,
+                   pci: bool = False) -> bool:
     """One host's results in the requested formats. Returns False if any write failed."""
-    return export_scans(console, [HostScan(target, view, list(findings), changes)], json_path,
+    return export_scans(console, [HostScan(target, view, list(findings), changes, pci)], json_path,
                         csv_path, sarif_path, html_path, markdown_path, junit_path, audited,
                         fail_on)
 
@@ -342,7 +350,10 @@ def _save(console: Console, kind: str, where: str, content: str) -> bool:
     except OSError as exc:
         notice(console, f"could not write {path}: {exc.strerror or exc}", "rs.bad")
         return False
-    notice(console, f"{kind} written to {path.resolve()}", "rs.good")
+    # One unbroken line, and a link where the terminal takes them, so it can be opened.
+    path = path.resolve()
+    console.print(Text.assemble((f"{kind} written to ", "rs.good"),
+                                (str(path), f"link {path.as_uri()}")), soft_wrap=True)
     return True
 
 
@@ -354,59 +365,10 @@ def _csv(header: list[str], rows: list[list]) -> str:
     return out.getvalue()
 
 
-HTML_PAGE = """<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>RedScan report: {title}</title>
-<style>
-{{stylesheet}}
-body {{{{ color: {{foreground}}; background-color: {{background}}; margin: 0; padding: 16px; }}}}
-pre {{{{ margin: 0 auto; width: max-content; max-width: 100%; overflow-x: auto; }}}}
-</style>
-</head>
-<body>
-<pre style="font-family:'Cascadia Mono',Consolas,Menlo,'DejaVu Sans Mono',monospace"><code style="font-family:inherit">{{code}}</code></pre>
-</body>
-</html>
-"""
-
-
 def html_report(target: Target, view: ScanView, findings: list[Finding],
                 changes: dict | None = None, audited: bool = False) -> str:
-    """One host's report as a self-contained page: the same text the terminal shows."""
+    """One host's report as a self-contained page."""
     return html_page([HostScan(target, view, findings, changes)], audited)
-
-
-def html_page(scans: list[HostScan], audited: bool = False) -> str:
-    """The report for every host, as one self-contained page."""
-    report = Console(record=True, file=io.StringIO(), width=110, force_terminal=True,
-                     color_system="truecolor", theme=THEME, highlight=False)
-    # Not %Z: on Windows that is a long, localised zone name rather than an offset.
-    stamp = datetime.now().astimezone().isoformat(" ", "minutes")
-    report.print(Text(f"RedScan {__version__}, {stamp}", style="rs.muted"))
-    for scan in scans:
-        view = scan.view
-        report.print()
-        report.print(scan_summary(scan.target, view))
-        # what do_audit printed
-        if audited and (view.open_ports or view.udp_open) and view.done >= view.total:
-            report.print()
-            report.print(audit_panel(view.open_ports, scan.findings))
-        if scan.changes is not None:
-            now = {result.port: result for result in view.open_ports}
-            report.print()
-            report.print(changes_panel([now[port] for port in scan.changes["opened"]],
-                                       scan.changes["closed"]))
-    if len(scans) > 1:
-        report.print()
-        report.print(run_summary([scan.view for scan in scans],
-                                 [finding for scan in scans for finding in scan.findings]
-                                 if audited else None))
-    # Target addresses came out of the resolver, so they are bare: nothing to escape.
-    title = scans[0].target.ip if len(scans) == 1 else f"{len(scans)} hosts"
-    return report.export_html(theme=MONOKAI, code_format=HTML_PAGE.format(title=title))
 
 
 def _code(text: object) -> str:
@@ -424,19 +386,34 @@ def _rows(header: list[str], rows: list[list]) -> list[str]:
             for row in (header, ["---"] * len(header), *rows)] + [""]
 
 
+def _shared(scans: list[HostScan]) -> list[Shared]:
+    """What the hosts that were scanned to the end have in common."""
+    return shared_problems((scan.target.ip, scan.findings) for scan in scans if scan.view.complete)
+
+
 def markdown_page(scans: list[HostScan], audited: bool = False) -> str:
     """The report for every host as Markdown: one host as before, several in sections."""
     if len(scans) == 1:
         scan = scans[0]
-        return markdown_report(scan.target, scan.view, scan.findings, scan.changes, audited)
+        return markdown_report(scan.target, scan.view, scan.findings, scan.changes, audited,
+                               scan.pci)
     stamp = datetime.now().astimezone().isoformat(" ", "minutes")
     lines = [f"# RedScan report: {len(scans)} hosts", "", f"RedScan {__version__}, {stamp}.", "",
              *_rows(["Host", "Open ports", "Findings", "Risk"],
-                    [[_code(scan.target.label), len(scan.view.open_ports), len(scan.findings),
+                    [[_code(scan.target.label), len(scan.view.open_ports),
+                      len(scan.findings) if audited and scan.view.complete else "-",
                       f"{risk_score(scan.findings)}/100" if audited and scan.view.complete
                       else "-"] for scan in scans])]
+    shared = _shared(scans) if audited else []
+    if shared:
+        lines += ["## Shared problems", "", *_rows(
+            ["Worst", "Hosts", "What", "Fix", "Where"],
+            [[problem.worst.severity, len(problem.hosts),
+              f"{problem.worst.title} (`{problem.worst.id}`)", problem.fix,
+              ", ".join(problem.hosts)] for problem in shared])]
     for scan in scans:
-        section = markdown_report(scan.target, scan.view, scan.findings, scan.changes, audited)
+        section = markdown_report(scan.target, scan.view, scan.findings, scan.changes, audited,
+                                  scan.pci)
         # Every remote value sits inside a code span or a table cell, so a line that
         # starts with # is one of our headings: push each down a level.
         lines += [f"#{line}" if line.startswith("#") else line for line in section.splitlines()]
@@ -445,15 +422,16 @@ def markdown_page(scans: list[HostScan], audited: bool = False) -> str:
 
 
 def markdown_report(target: Target, view: ScanView, findings: list[Finding],
-                    changes: dict | None = None, audited: bool = False) -> str:
+                    changes: dict | None = None, audited: bool = False,
+                    pci: bool = False) -> str:
     """The scan as Markdown, for pasting into a ticket or a wiki."""
     ports = sorted(view.open_ports, key=lambda result: result.port) + view.udp_open
     stamp = datetime.now().astimezone().isoformat(" ", "minutes")
     lines = [f"# RedScan report: {_code(target.label)}", "",
              f"RedScan {__version__}, {stamp}. {view.done:,} of {view.total:,} ports scanned: "
              f"{len(ports):,} open, {view.closed:,} closed, {view.filtered:,} filtered.", ""]
-    if view.done < view.total:
-        lines += ["**The scan was cut short, so this is only part of the picture.**", ""]
+    if not view.complete:
+        lines += [f"**{CUT_SHORT}**", ""]
     if ports:
         lines += ["## Open ports", "", *_rows(
             ["Port", "Service", "Version", "Latency", "Title", "Banner"],
@@ -466,7 +444,7 @@ def markdown_report(target: Target, view: ScanView, findings: list[Finding],
         lines += [f"- **{what}:** {', '.join(map(str, changes[key])) or 'none'}"
                   for what, key in (("Newly open", "opened"), ("No longer open", "closed"))]
         lines.append("")
-    if audited and ports and view.done >= view.total:     # what do_audit printed
+    if audited and ports and view.complete:     # what do_audit printed
         with_tls = [(r.port, r.tls) for r in ports if r.tls]
         if with_tls:
             lines += ["## TLS", "", *_rows(
@@ -477,11 +455,14 @@ def markdown_report(target: Target, view: ScanView, findings: list[Finding],
                  for port, tls in with_tls])]
         score = risk_score(findings)
         lines += ["## Findings", "", f"**Risk score: {score}/100, {risk_level(score)}.**", ""]
-        for finding in findings:
+        for group in by_problem(findings):
+            finding = group[0]
+            ports_, details = ports_and_details(group)
             refs = [f"`{finding.id}`", *filter(None, (finding.attack, finding.cwe))]
-            where = finding.port if finding.proto == "tcp" else f"{finding.port}/udp"
-            lines += [f"### {finding.severity.upper()}: {finding.title} (port {where})", "",
-                      _code(finding.detail), "", f"- **Fix:** {finding.fix}",
+            where = ", ".join(port.removesuffix("/tcp") for port in ports_)
+            lines += [f"### {finding.severity.upper()}: {finding.title} "
+                      f"(port{'s' if len(group) > 1 else ''} {where})", "",
+                      "\n\n".join(map(_code, details)), "", f"- **Fix:** {finding.fix}",
                       f"- **Rule:** {', '.join(refs)}", ""]
         if not findings:
             lines += ["Nothing here trips a rule.", ""]
@@ -492,6 +473,14 @@ def markdown_report(target: Target, view: ScanView, findings: list[Finding],
                 [[tactic, worst(found), ", ".join(
                     f"{tid} {TECHNIQUES[tid][0]}" for tid in sorted({f.attack for f in found}))]
                  for tactic, found in path])]
+        if pci:
+            gaps = pci_gaps(findings, not target.is_private)
+            lines += [f"## PCI DSS {PCI_VERSION}", "", SCOPE, "", *(_rows(
+                ["Requirement", "What it asks", "Worst", "Findings"],
+                [[req.id, req.asks, worst(found),
+                  ", ".join(f"`{id_}`" for id_ in sorted({f.id for f in found}))]
+                 for req, found in gaps])
+                if gaps else ["No finding here bears on a requirement.", ""])]
         steps = [step for step in fix_plan(findings) if step.points]
         if len(steps) > 1:
             lines += ["## Fix first", "", *_rows(
