@@ -226,13 +226,16 @@ def do_pc() -> Answer:
             unread = True
     else:
         say("Only keys and saved logins are checked here; the rest is for Windows.", "yellow")
-    result = show(checks + pc.file_checks(Path.home()))
+    result = show(checks + pc.running_ssh_server() + pc.file_checks(Path.home()))
     programs = pc.listening(said)
     if programs:
         say()
         say("Listening beyond this PC, as far as the firewall lets them:", "bold")
         for name, ports in programs:
             say(f"  {name}: {', '.join(map(str, ports))}")
+        known = sorted({port for _, ports in programs for port in ports if port < 49152})
+        if known:                       # above that, Windows hands them out anew each time
+            say(f"To audit them: redscan 127.0.0.1 -p {','.join(map(str, known))}")
     result.data["listening"] = [{"program": name, "ports": ports} for name, ports in programs]
     return result._replace(code=result.code or (2 if unread else 0))
 

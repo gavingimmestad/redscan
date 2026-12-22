@@ -1,11 +1,13 @@
-"""Whether anyone can send email that looks like it comes from a domain."""
+"""Whether anyone can send email that looks like it comes from a domain, and what else guards it."""
 
 from __future__ import annotations
 
+import base64
 import http.client
 import json
 import re
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 from .base import Check
 from .links import domain as registered
@@ -25,7 +27,7 @@ def _records(name: str, kind: str, timeout: float = 10.0) -> list[str] | None:
         with urllib.request.urlopen(request, timeout=timeout) as reply:
             said = json.loads(reply.read())
         status = said["Status"]
-        number = {"TXT": 16, "MX": 15}[kind]
+        number = {"TXT": 16, "MX": 15, "DS": 43, "CAA": 257}[kind]
         found = [row["data"] for row in said.get("Answer", []) if row["type"] == number]
     except (http.client.HTTPException, ValueError, KeyError, TypeError) as error:
         raise OSError(f"DNS gave an answer that makes no sense ({type(error).__name__})") from None
@@ -79,6 +81,10 @@ def _dmarc(name: str, parent: str) -> Check:
     if tags.get("pct", "100") != "100":
         return Check("look", "Fakes", f"only {tags['pct']}% are {what}, by its DMARC policy",
                      "If it's yours: take pct out once your real mail passes.")
+    if holder == name and tags.get("sp") == "none":
+        return Check("look", "Fakes", f"{what}, by its DMARC policy, except from a subdomain, "
+                                      f"such as billing.{name} (sp=none)",
+                     "If it's yours: take sp out once your subdomains' mail passes.")
     return Check("ok", "Fakes", f"{what}, by its DMARC policy (p={policy})")
 
 
@@ -109,13 +115,66 @@ def _spf(records: list[str]) -> Check:
                  "If it's yours: end it with -all.")
 
 
+# The names mail services sign under. A domain picks its own, and DNS won't list them.
+_SELECTORS = ("google", "selector1", "selector2", "k1", "k2", "k3", "s1", "s2", "default", "dkim",
+              "mail", "protonmail", "fm1", "zoho", "mandrill", "smtp")
+
+
+def _dkim(records: dict[str, list[str] | None]) -> Check:
+    """The keys the domain signs its mail with, as far as they are under a usual name."""
+    name, keys, short = "Signatures (DKIM)", [], []
+    for selector, found in records.items():
+        tags = {key.strip(): value.strip() for text in found or [] for key, _, value in
+                (part.partition("=") for part in text.split(";"))}
+        try:
+            size = len(base64.b64decode("".join(tags.get("p", "").split()), validate=True))
+        except ValueError:
+            continue
+        if size:
+            keys.append(selector)
+            if tags.get("k", "rsa") == "rsa" and size < 260:        # 2048 bits take 270 or 294
+                short.append(selector)
+    if short:
+        return Check("look", name, "it signs its mail, but with keys shorter than the usual 2048 "
+                                   f"bits: {', '.join(short)}",
+                     "If it's yours: have your mail service make new ones.")
+    return Check("ok", name, f"it signs its mail (keys: {', '.join(keys)})") if keys \
+        else Check("info", name, "no key under the usual names. It may use another")
+
+
+def _certificates(records: list[str]) -> Check:
+    """Which authorities may make certificates for the domain."""
+    named = {found[1] for found in (re.match(r'\d+ issue(?:wild)? "?\s*([^\s;"]*)', row)
+                                    for row in records) if found}
+    if not named:
+        return Check("info", "Certificates (CAA)", "any authority may make one for it")
+    return Check("ok", "Certificates (CAA)", "only from " + ", ".join(sorted(named - {""}))
+                 if named - {""} else "nobody may make one for it")
+
+
 def look(typed: str) -> list[Check]:
     """Whether email from a domain can be faked. Raises OSError when DNS can't be asked."""
     name = _host(typed)
+    parent = registered(name)
     texts, mail = _records(name, "TXT"), _records(name, "MX")
     if texts is None and mail is None:
         raise ValueError(f"no such domain: {name}")
     servers = [row.split()[-1].rstrip(".") for row in mail or [] if row.split()]
     servers = [server for server in servers if server]          # "0 ." means it takes none
-    return [_dmarc(name, registered(name)), _spf(texts or []),
-            Check("info", "Receives mail", f"at {', '.join(servers[:3])}" if servers else "no")]
+    with ThreadPoolExecutor(8) as pool:
+        dmarc = pool.submit(_dmarc, name, parent)
+        strict = pool.submit(_records, f"_mta-sts.{name}", "TXT")
+        signed = pool.submit(_records, parent, "DS")
+        makers = pool.submit(lambda: _records(name, "CAA") or _records(parent, "CAA") or [])
+        keys = dict(zip(_SELECTORS, pool.map(
+            lambda selector: _records(f"{selector}._domainkey.{name}", "TXT"), _SELECTORS)))
+        return [
+            dmarc.result(), _spf(texts or []), _dkim(keys),
+            Check("info", "Receives mail", f"at {', '.join(servers[:3])}" if servers else "no"),
+            Check("ok", "Mail on its way (MTA-STS)", "senders are told to insist on encryption")
+            if any(_is(text, "v=STSv1") for text in strict.result() or [])
+            else Check("info", "Mail on its way (MTA-STS)", "senders aren't told to insist on "
+                                                            "encryption"),
+            Check("ok", "DNS answers (DNSSEC)", "signed, so they can't be changed on the way")
+            if signed.result() else Check("info", "DNS answers (DNSSEC)", "not signed"),
+            _certificates(makers.result())]

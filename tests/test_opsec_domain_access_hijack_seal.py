@@ -1,5 +1,6 @@
 """Faked senders, camera and microphone use, redirected traffic, and folders that changed."""
 
+import base64
 import io
 import json
 import os
@@ -15,7 +16,7 @@ from redscan.opsec import access, cli, domain, hijack, seal
 def dns(monkeypatch, records: dict, status: int = 0) -> list[str]:
     """Answers in the shape dns.google gave on 2026-12-22. Returns the addresses asked."""
     asked = []
-    kinds = {"TXT": 16, "MX": 15}
+    kinds = {"TXT": 16, "MX": 15, "DS": 43, "CAA": 257}
 
     def urlopen(request, timeout):
         asked.append(request.full_url)
@@ -41,8 +42,52 @@ SAFE = {("a.com", "MX"): ["10 mail.a.com."], ("a.com", "TXT"): ["v=spf1 include:
 
 def test_a_protected_domain_passes(monkeypatch):
     dns(monkeypatch, SAFE)
-    assert states(domain.look("a.com")) == {"Fakes": "ok", "Sender list (SPF)": "ok",
-                                            "Receives mail": "info"}
+    assert states(domain.look("a.com")) == {
+        "Fakes": "ok", "Sender list (SPF)": "ok", "Signatures (DKIM)": "info",
+        "Receives mail": "info", "Mail on its way (MTA-STS)": "info",
+        "DNS answers (DNSSEC)": "info", "Certificates (CAA)": "info"}
+
+
+def told(checks) -> dict[str, str]:
+    return {check.name: check.said for check in checks}
+
+
+KEY = {bits: "v=DKIM1; k=rsa; p=" + base64.b64encode(bytes(size)).decode()
+       for bits, size in ((1024, 162), (2048, 294))}
+
+
+def test_what_else_guards_a_domain_is_told(monkeypatch):
+    dns(monkeypatch, SAFE | {
+        ("google._domainkey.a.com", "TXT"): [KEY[2048]], ("_mta-sts.a.com", "TXT"): ["v=STSv1; id=1"],
+        ("a.com", "DS"): ["12382 8 2 0EBD"],
+        ("a.com", "CAA"): ['0 issue "letsencrypt.org"', '0 issuewild "digicert.com; x=yes"',
+                           '0 iodef "mailto:x@a.com"', '0 issue ";"']})
+    checks = domain.look("a.com")
+    assert {check.state for check in checks if check.name != "Receives mail"} == {"ok"}
+    assert "google" in told(checks)["Signatures (DKIM)"]
+    assert "digicert.com, letsencrypt.org" in told(checks)["Certificates (CAA)"]
+
+
+@pytest.mark.parametrize("record, state", [
+    (KEY[2048], "ok"), (KEY[1024], "look"), ("v=DKIM1; p=", "info"),           # empty: withdrawn
+    ("v=DKIM1; k=ed25519; p=" + "A" * 43 + "=", "ok"), ("k=rsa; p=not base64!", "info"),
+])
+def test_a_signing_key_is_judged_by_its_length(monkeypatch, record, state):
+    dns(monkeypatch, SAFE | {("k1._domainkey.a.com", "TXT"): [record]})
+    assert states(domain.look("a.com"))["Signatures (DKIM)"] == state
+
+
+def test_a_domain_whose_subdomains_can_be_faked_is_told(monkeypatch):
+    dns(monkeypatch, SAFE | {("_dmarc.a.com", "TXT"): ["v=DMARC1; p=reject; sp=none"]})
+    check = domain.look("a.com")[0]
+    assert check.state == "look" and "subdomain" in check.said
+
+
+def test_a_subdomain_is_judged_by_its_parents_dnssec_and_certificates(monkeypatch):
+    dns(monkeypatch, SAFE | {("me.a.com", "TXT"): [], ("a.com", "DS"): ["1 8 2 0E"],
+                             ("a.com", "CAA"): ['0 issue "letsencrypt.org"']})
+    found = states(domain.look("me.a.com"))
+    assert found["DNS answers (DNSSEC)"] == found["Certificates (CAA)"] == "ok"
 
 
 @pytest.mark.parametrize("dmarc, state", [
