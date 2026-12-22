@@ -52,6 +52,9 @@ def web(port: int, status: int, headers: dict, tls: dict | None = None) -> PortR
 class AuditTests(unittest.TestCase):
     def serve(self, tls: bool) -> int:
         server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
+        while server.server_address[1] in audit.PORT_RULES:  # some PCs hand out 27017 and its like
+            server.server_close()
+            server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
         server.daemon_threads = True
         if tls:
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)

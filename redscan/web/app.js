@@ -205,7 +205,7 @@ function reviewPage(tool) {
   }
   const all = page.data.questions, left = all.filter((one) => one.due).length, wants = all.filter((one) => one.answer === 'no').length;
   const choose = (one, answer) => async () => {
-    try { page.data = await ask('answer', { id: one.id, answer }); delete page.shown; } catch (error) { page.shown = wrong(error); }
+    try { page.data = await ask('answer', { id: one.id, answer }); delete page.shown; pages.hub.old = true; } catch (error) { page.shown = wrong(error); }
     show();
     document.getElementById(`${one.id}-${answer}`)?.focus({ preventScroll: true });
   };
