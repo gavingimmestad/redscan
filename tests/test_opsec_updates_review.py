@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+from test_app import window  # noqa: F401  the app's server, asked over HTTP
 
 from redscan import app, cli
 from redscan.opsec import backup, checkup, cli as commands, hub, places, review, sites, store, updates
@@ -273,17 +274,51 @@ def test_the_app_keeps_each_answer_and_tells_the_hub():
         window.answer({"id": "mail", "answer": "perhaps"})
 
 
-def test_the_apps_buttons_open_only_what_is_on_a_list(monkeypatch):
+def test_the_app_opens_only_the_pages_on_its_list(window, monkeypatch):  # noqa: F811
     opened = []
     monkeypatch.setattr(places.os, "startfile", opened.append, raising=False)
-    monkeypatch.setattr(updates.subprocess, "Popen", lambda argv, **k: opened.append(argv[5]))
-    window = app.Window()
-    ask = {name: lambda asked, do=do: do(window, asked) for name, do in app.Window.ASKS.items()}
-    page = window.tools({})["places"].index("Firewall & network protection")
-    ask["show"]({"place": page})
-    ask["update"]({"id": "RARLab.WinRAR"})
-    assert opened == ["windowsdefender://network", "RARLab.WinRAR"]
-    for name, asked in (("show", {"place": "calc.exe"}), ("update", {"id": "x & calc"})):
-        with pytest.raises(ValueError):
-            ask[name](asked)
-    assert len(opened) == 2
+    page = json.loads(window("POST", "/api/tools", {})[1])["places"].index("Device encryption")
+    for headers in ({"X_Redscan": None}, {"Host": "evil.example"}):
+        assert window("POST", "/api/show", {"place": page}, **headers)[0] == 403
+    assert window("POST", "/api/show", {"place": "calc.exe"})[0] == 400
+    assert opened == []
+    assert window("POST", "/api/show", {"place": page})[0] == 200
+    assert opened == ["ms-settings:deviceencryption"]
+
+
+@pytest.fixture
+def listed(window, monkeypatch):  # noqa: F811
+    """The app after it listed one update, and what it started since."""
+    started = []
+    monkeypatch.setattr(updates.subprocess, "Popen", lambda argv, **k: started.append(argv))
+    checks = updates.judge([updates.Update('WinRAR" & calc', "RARLab.WinRAR", "7.13", "7.30"),
+                            updates.Update("Game", "Some.Game", "Unknown", "2")])
+    monkeypatch.setattr(app.Window, "_start", lambda self, argv, job: {
+        "code": 1, "text": "", "data": {"checks": [check._asdict() for check in checks]}})
+    assert window("POST", "/api/run", {"tool": "updates"})[0] == 200
+    return started
+
+
+def test_no_other_page_can_start_an_update(window, listed):  # noqa: F811
+    asked = {"id": "RARLab.WinRAR"}
+    for headers in ({"X_Redscan": None}, {"X_Redscan": "guess"}, {"Host": "evil.example"},
+                    {"Host": f"localhost:{window.server.server_port}"}):
+        assert window("POST", "/api/update", asked, **headers)[0] == 403
+    assert window("GET", "/api/update?id=RARLab.WinRAR")[0] == 404
+    assert listed == []
+
+
+def test_only_an_update_that_redscan_listed_can_be_started(window, listed):  # noqa: F811
+    for other in ("Other.Program", "rarlab.winrar", "Some.Game", "RARLab.WinRAR --force", "", None,
+                  ["RARLab.WinRAR"]):
+        assert window("POST", "/api/update", {"id": other})[0] == 400
+    assert listed == []
+    assert window("POST", "/api/update", {"id": "RARLab.WinRAR"})[0] == 200
+    # The name, which its maker chose, is nowhere in it.
+    assert listed == [["cmd.exe", "/k", "winget", "upgrade", "--id", "RARLab.WinRAR", "--exact",
+                       "--source", "winget"]]
+
+
+def test_before_it_looked_there_is_nothing_to_update(window, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(updates.subprocess, "Popen", lambda *a, **k: pytest.fail("it started one"))
+    assert window("POST", "/api/update", {"id": "RARLab.WinRAR"})[0] == 400

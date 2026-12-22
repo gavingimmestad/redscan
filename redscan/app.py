@@ -206,6 +206,7 @@ class Window:
         self.key = secrets.token_urlsafe(32)
         self.heard = time.monotonic()
         self.jobs: dict[str, subprocess.Popen] = {}
+        self.listed: set[str] = set()           # the updates it showed, and so may start
 
     def tools(self, asked: dict) -> dict:
         return {"version": __version__, "browse": on_windows(), "steps": hacked.STEPS,
@@ -253,7 +254,10 @@ class Window:
                 raise ValueError("Password is empty")
             return {"code": 0, "data": {"leaked": times_leaked(str(values["password"]))},
                     "text": ""}
-        return self._start(words(tool, values), job)
+        said = self._start(words(tool, values), job)
+        if name == "updates":
+            self.listed = updates.ids((said["data"] or {}).get("checks", []))
+        return said
 
     def stop(self, asked: dict) -> dict:
         running = self.jobs.get(str(asked.get("job", "")))
@@ -281,6 +285,8 @@ class Window:
         return {}
 
     def update(self, asked: dict) -> dict:
+        if asked["id"] not in self.listed:
+            raise ValueError("that isn't one of the updates listed here. Look again")
         updates.install(asked["id"])
         return {}
 

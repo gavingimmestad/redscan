@@ -93,6 +93,11 @@ def look() -> list[Check]:
     return judge(found)
 
 
+def ids(checks: list[dict]) -> set[str]:
+    """The programs that these findings, as --json gives them, have an update for."""
+    return {check["fix"].split()[3] for check in checks if check["fix"]}
+
+
 def summary(checks: list[Check]) -> list[Check]:
     """One line for the hub, or a dozen programs would push everything else down."""
     names = [check.name for check in checks if check.state == "fix"]
