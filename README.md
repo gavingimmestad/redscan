@@ -608,8 +608,10 @@ A link, an email or a download gets a plain answer: *Don't trust it*, *Be carefu
 The window is Edge, Chrome or Brave without its bars, in a profile of its own, so none of your
 extensions can read it. The page comes from redscan itself, on 127.0.0.1. It only answers that
 window, which has a key made for it each time, so other sites and other computers can't use it, and
-it loads nothing from anywhere else. Every button runs the command of the same name. It stops when
-you close the window. Without one of those browsers it opens in your usual one.
+it loads nothing from anywhere else. Nor can other accounts on this computer, except on a Mac: there
+someone signed in to another one could read the key while the window is open. Every button runs the
+command of the same name, and **Lockdown** runs `redscan hacked`. It stops when you close the window.
+Without one of those browsers it opens in your usual one.
 
 ## Files, links and this computer
 
@@ -862,7 +864,7 @@ pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-1,901 tests. Some of them open real TCP and UDP sockets on loopback, IPv4 and IPv6.
+1,915 tests. Some of them open real TCP and UDP sockets on loopback, IPv4 and IPv6.
 
 ## Layout
 

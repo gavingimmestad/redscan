@@ -121,7 +121,7 @@ TOOLS = (
          "GitHub workflows.", "Check project", (Field("path", "Project folder", "folder"),)),
     Tool("seal", MINE, "Seal a folder", "Take every file's fingerprint. Do it again later to see "
          "what changed.", "Seal or compare", (Field("path", "Folder", "folder"),), json=False),
-    Tool("hacked", "", "I think I've been hacked", "What to do first, and the evidence kept before "
+    Tool("hacked", "", "Lockdown", "What to do first, and the evidence kept before "
          "it's gone.", "Save the evidence",
          (Field("to", "Save what this computer shows now in", "folder", option="--to",
                 hint="A USB stick is best. It takes about a minute, and changes nothing.",

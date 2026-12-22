@@ -9,8 +9,8 @@ RedScan has a window now, and looks after a computer instead of only checking it
   `--shortcut` puts an icon on the desktop. It answers only that window, on this computer.
 - **`redscan hub`**: every area at once, what is new since last time, and what to fix first.
 - **`redscan guard on`**: a checkup every day by itself, with a notification when something is new.
-- **`redscan hacked`**: what to do first when something is wrong, and the evidence in a sealed
-  folder.
+- **`redscan hacked`**, or **Lockdown** in the app: what to do first when something is wrong, and
+  the evidence in a sealed folder.
 - **`redscan connections`**: which programs talk to the internet, and who made them. `checkup`
   includes those that need a look.
 - **`redscan devices`**: what is on your network, and what wasn't there last time.
