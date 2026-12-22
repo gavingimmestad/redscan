@@ -120,7 +120,7 @@ def look() -> tuple[list[Check], int]:
     # A command may leave out the folder or the .exe, which Windows then fills in.
     real = {path: shutil.which(path) or path
             for path in (program(entry["command"]) for entry in entries if not entry["off"])}
-    there = {path for path, full in real.items() if os.path.isabs(full) and os.path.isfile(full)}
+    there = {path for path, full in real.items() if ntpath.isabs(full) and os.path.isfile(full)}
     signed = signatures(sorted({real[path] for path in there}))
     signed = {path: signed[real[path]] for path in there if real[path] in signed}
     return judge(entries, signed, there), sum(entry["off"] for entry in entries)

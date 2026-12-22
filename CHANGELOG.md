@@ -1,5 +1,36 @@
 # Changelog
 
+## 3.0.0 - 2026-12-22
+
+RedScan now also checks your files, links and computer. The `opsec` tool has moved in as
+commands, `redscan check` and thirteen others, with two new ones beside them. Scans work as
+before, with one exception: a machine called `check`, `mail`, `file` or another command's name
+now has to come after an option, as in `redscan -p 25 mail`.
+
+### Added
+- **Fourteen commands from opsec**: `check`, `clean`, `seal`, `file`, `link`, `mail`, `domain`,
+  `pc`, `startup`, `extensions`, `access`, `hijack`, `wifi` and `password`. Six are in the menu
+  too. Your own word list stays in `~/.opsec-words`.
+- **`redscan code`** asks osv.dev for known holes in a project's packages, from twelve kinds of
+  lock file, and names the version that closes them. It also reads GitHub workflows for four
+  mistakes that let strangers in.
+- **`redscan checkup`** runs every check of this computer at once and shows only what needs a
+  look. `--since` compares with a saved one: new startup programs, certificates, extensions, keys
+  and listening programs.
+- **`--json`** on the commands that find something.
+- **`pc`** also looks at the age of the last Windows update, tamper protection, memory integrity,
+  LSA protection, Remote Desktop without a login first, and six settings intruders look for or
+  leave behind. On every system it reads the SSH client's and server's settings, the keys that may
+  log in, secrets in shell history, and logins saved by Docker, kubectl, `gh`, cargo, Hugging Face
+  and Vault.
+- **`domain`** also looks at DKIM keys and their length, MTA-STS, DNSSEC, CAA, and policies that
+  leave subdomains open.
+- **`check`** opens zip and tar archives, and knows twelve more kinds of token.
+- **`extensions`** covers Firefox, and looks where Linux and macOS keep them.
+
+### Changed
+- The release job's one third-party action is pinned to a commit, which `redscan code` asked for.
+
 ## 2.7.0 - 2026-12-22
 
 The audit now covers AI model servers and cluster software, can speak to a card payment

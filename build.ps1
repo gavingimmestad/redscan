@@ -50,7 +50,7 @@ VSVersionInfo(
   kids=[
     StringFileInfo([StringTable('040904B0', [
       StringStruct('CompanyName', 'gavingimmestad'),
-      StringStruct('FileDescription', 'RedScan - port scanner and IP pinger'),
+      StringStruct('FileDescription', 'RedScan - port scanner and security checks'),
       StringStruct('FileVersion', '$version'),
       StringStruct('InternalName', 'redscan'),
       StringStruct('LegalCopyright', 'Copyright (c) 2026 gavingimmestad. MIT License.'),

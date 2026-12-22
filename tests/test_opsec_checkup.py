@@ -29,13 +29,15 @@ def test_only_what_needs_a_look_is_shown_and_the_worst_part_sets_the_exit(parts,
     assert cli.main(["checkup"]) == 0
 
 
-def test_a_part_that_fails_is_told_and_costs_only_itself(parts, capsys):
+@pytest.mark.parametrize("error, told", [
+    (OSError("Windows took too long to answer"), "took too long"), (KeyError("roots"), "KeyError")])
+def test_a_part_that_fails_is_told_and_costs_only_itself(parts, capsys, error, told):
     def broken():
-        raise OSError("Windows took too long to answer")
+        raise error
     parts |= {"pc": broken}
     assert cli.main(["checkup"]) == 2
     said = capsys.readouterr().out
-    assert "took too long" in said and "Thing (app)" in said
+    assert told in said and "Thing (app)" in said
 
 
 def test_a_later_checkup_tells_what_is_new(parts, tmp_path, capsys):

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "redscan"
 dynamic = ["version"]
-description = "A TCP and UDP port scanner, pinger and exposure audit for the terminal"
+description = "A port scanner and audit, and checks of your files, links and computer, for the terminal"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"

@@ -329,9 +329,10 @@ def check(root: Path, words: Iterable[str] = ()) -> tuple[list[tuple[Leak, int]]
 
     for path in sorted(files):
         where = path.name if path == root else path.relative_to(root).as_posix()
-        if path.is_symlink():
+        # Not path.is_file(): before Python 3.14 that raises when a name is too long.
+        if os.path.islink(path):
             continue
-        if not path.is_file():
+        if not os.path.isfile(path):
             # git still lists a file deleted since. One too long for Windows looks the same.
             if not listed or len(str(path)) >= 260:
                 unread.append((where, "can't be opened"))

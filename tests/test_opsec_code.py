@@ -2,6 +2,7 @@
 
 import io
 import json
+import time
 
 import pytest
 
@@ -231,3 +232,15 @@ def test_a_token_that_may_do_anything_is_told(tmp_path):
     assert workflow(tmp_path, "permissions: write-all\njobs: {}\n")[0][0] == "fix"
     assert workflow(tmp_path, "permissions: read-all\njobs: {}\n") == [
         ("ok", "none of the usual mistakes")]
+
+
+@pytest.mark.parametrize("name, start, again, times", [
+    ("go.mod", "", "a.", 20000), ("go.mod", "", "\n", 50000), ("yarn.lock", '"a@1":\n', "  b\n", 20000),
+    ("requirements.txt", "", "a", 50000), ("Gemfile.lock", "GEM\n", "    a", 20000),
+    ("pnpm-lock.yaml", "  /", "@a/", 20000), ("Cargo.lock", "", '[[package]]\nname = "', 5000),
+])
+def test_a_lock_file_made_to_waste_time_does_not(tmp_path, osv, name, start, again, times):
+    (tmp_path / name).write_text(start + again * times + "!")
+    began = time.perf_counter()
+    code.look(tmp_path)
+    assert time.perf_counter() - began < 2

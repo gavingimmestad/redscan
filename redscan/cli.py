@@ -685,7 +685,7 @@ def show_menu(console: Console, brief: bool = False) -> None:
     console.print(Text(f"RedScan {__version__}", style="rs.accent"))
     console.print()
     for key, label, blurb in MENU:
-        console.print(Text.assemble(f"  {key}  ", (f"{label:<15}", "rs.key"), (blurb, "rs.muted")))
+        console.print(Text.assemble(f"  {key}  ", (f"{label:<16}", "rs.key"), (blurb, "rs.muted")))
     console.print()
 
 

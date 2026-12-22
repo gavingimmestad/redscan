@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 import re
 import urllib.request
 from collections.abc import Iterator
@@ -68,8 +69,9 @@ def _pipfile(text: str) -> Iterator[tuple[str, str]]:
 
 
 def _go(text: str) -> Iterator[tuple[str, str]]:
-    for found in re.finditer(r"(?m)^\s*(?:require\s+)?([\w.~/-]+\.[\w.~/-]+)\s+v([\w.+-]+)", text):
-        yield found[1], found[2]
+    for found in re.finditer(r"(?m)^[ \t]*(?:require[ \t]+)?([\w.~/-]+)[ \t]+v([\w.+-]+)", text):
+        if "." in found[1]:
+            yield found[1], found[2]
 
 
 def _gem(text: str) -> Iterator[tuple[str, str]]:
@@ -321,7 +323,7 @@ def _workflow(where: str, text: str) -> list[Check]:
 def look(root: Path) -> list[Check]:
     """Every lock file and workflow in a folder. Asks osv.dev about the packages in them."""
     files, _, _ = files_in(root)
-    files = sorted(path for path in files if path.is_file() and not path.is_symlink())
+    files = sorted(path for path in files if os.path.isfile(path) and not os.path.islink(path))
     checks = _dependencies(root, files)
     for path in files:
         where = path.relative_to(root).as_posix()

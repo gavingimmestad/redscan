@@ -46,8 +46,10 @@ def look() -> tuple[Found, dict[str, str]]:
         for name, part in running.items():
             try:
                 found[name] = part.result()
-            except (OSError, ValueError, SyntaxError) as error:       # Syntax: broken XML
+            except OSError as error:
                 failed[name] = str(error)
+            except Exception as error:           # an odd answer costs its part, not the checkup
+                failed[name] = f"an answer that makes no sense ({type(error).__name__})"
     return found, failed
 
 
