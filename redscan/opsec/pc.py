@@ -9,7 +9,7 @@ import re
 import socket
 from pathlib import Path
 
-from .base import Check, on_windows
+from .base import Check, on_windows, powershell
 from .leaks import MAX_TEXT, scan_text
 
 # Windows answers all of this without administrator rights. Anything it won't say comes back null.
@@ -327,3 +327,15 @@ def file_checks(home: Path) -> list[Check]:
             continue
     checks += _histories(home)
     return checks or [Check("ok", "Keys and logins", "none unprotected in the usual places")]
+
+
+def look() -> tuple[list[Check], dict]:
+    """How this computer is set up, and what Windows said about it, empty if nothing."""
+    checks, said = [], {}
+    if on_windows():
+        try:
+            said = powershell(ASK)
+            checks = windows_checks(said)
+        except (OSError, ValueError):
+            said, checks = {}, [Check("unknown", "Windows' settings", "could not be read")]
+    return checks + running_ssh_server() + file_checks(Path.home()), said

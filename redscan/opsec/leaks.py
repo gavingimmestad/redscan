@@ -5,14 +5,20 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import tarfile
+import zipfile
 from bisect import bisect_left
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import NamedTuple
 
-from .metadata import CannotClean, inspect
+from .metadata import KNOWN, CannotClean, _facts, inspect
 
 MAX_TEXT = 5 * 1024 * 1024
+MAX_UNPACKED = 256 * 1024 * 1024        # of one archive, whatever its own list of sizes claims
+_ZIPS = {".zip", ".jar", ".whl", ".vsix", ".nupkg", ".apk", ".xpi"}
+_TAR = re.compile(r"(?i)\.(?:tar(?:\.(?:gz|bz2|xz))?|tgz|tbz2|txz)$")
+_CLOSED = {".7z", ".rar"}
 SKIPPED_FOLDERS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache"}
 
 
@@ -41,6 +47,18 @@ _SECRETS = tuple((name, re.compile(pattern)) for name, pattern in (
     ("npm token", r"\bnpm_[A-Za-z0-9]{36}\b"),
     ("PyPI token", r"\bpypi-[\w-]{50,}"),
     ("Hugging Face token", r"\bhf_[A-Za-z0-9]{30,}"),
+    ("DigitalOcean token", r"\bdo[opr]_v1_[a-f0-9]{64}\b"),
+    ("SendGrid key", r"\bSG\.[\w-]{20,24}\.[\w-]{39,50}(?![\w-])"),
+    ("Telegram bot token", r"\b\d{8,10}:AA[\w-]{33}(?![\w-])"),
+    ("Google OAuth secret", r"\bGOCSPX-[\w-]{28}(?![\w-])"),
+    ("Azure storage key", r"\bAccountKey=[A-Za-z0-9+/]{86}=="),
+    ("Shopify token", r"\bshp(?:at|ca|pa|ss)_[a-fA-F0-9]{32}\b"),
+    ("Vault token", r"\bhvs\.[\w-]{24,}"),
+    ("Tailscale key", r"\btskey-(?:auth|api|client|webhook)-[A-Za-z0-9]+-[A-Za-z0-9]{20,}"),
+    ("Docker Hub token", r"\bdckr_pat_[\w-]{27}(?![\w-])"),
+    ("Groq key", r"\bgsk_[A-Za-z0-9]{52}\b"),
+    ("age private key", r"\bAGE-SECRET-KEY-1[A-Z0-9]{58}\b"),
+    ("Databricks token", r"\bdapi[a-f0-9]{32}\b"),
     ("login token (JWT)", r"\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}"),
 ))
 # These go by what is around the secret, so what they catch has to look like one.
@@ -122,13 +140,64 @@ def _decoded(data: bytes) -> str | None:
     return None if b"\0" in data[:8192] else data.decode("utf-8", "replace")
 
 
+def _is_pack(name: str) -> bool:
+    return Path(name).suffix.lower() in _ZIPS | _CLOSED or bool(_TAR.search(name))
+
+
+def _unpacked(path: Path) -> Iterator[tuple[str, bytes]]:
+    """Each file in an archive. Nothing is written to disk."""
+    left = MAX_UNPACKED
+
+    def read(file) -> bytes:
+        nonlocal left
+        data = file.read(left + 1)
+        left -= len(data)
+        if left < 0:
+            raise CannotClean("only read in part: it unpacks to too much")
+        return data
+
+    if _TAR.search(path.name):
+        with tarfile.open(path) as pack:
+            for entry in pack:
+                if entry.isfile():
+                    yield entry.name, read(pack.extractfile(entry))
+        return
+    with zipfile.ZipFile(path) as pack:
+        for entry in pack.infolist():
+            if entry.flag_bits & 1:
+                raise CannotClean("it has a password")
+            if not entry.is_dir():
+                yield entry.filename, read(pack.open(entry))
+
+
+def _scan_pack(path: Path, where: str, words: Iterable[str]) -> Iterator[Leak]:
+    if path.suffix.lower() in _CLOSED:
+        raise CannotClean("this kind of archive can't be opened here")
+    closed = []
+    for name, data in _unpacked(path):
+        inside, kind = f"{where}/{name}", Path(name).suffix.lower()
+        if _SECRET_FILE.fullmatch(Path(name).name):
+            yield Leak("secret", inside, "a file that usually holds secrets", f"file {inside}")
+        if _is_pack(name):
+            closed.append(name)
+        elif kind in KNOWN and data:
+            for fact in _facts(kind, data):
+                yield Leak("hidden", inside, fact, f"{inside} {fact}")
+        yield from scan_text(_decoded(data[:MAX_TEXT]) or "", inside, words)
+    if closed:
+        raise CannotClean(f"an archive inside it wasn't opened: {', '.join(closed[:3])}")
+
+
 def scan_file(path: Path, where: str, words: Iterable[str] = ()) -> tuple[list[Leak], str | None]:
     """The leaks in one file, and why part of it went unread, if part did."""
     leaks, unread = [], None
     if _SECRET_FILE.fullmatch(path.name):
         leaks.append(Leak("secret", where, "a file that usually holds secrets", f"file {where}"))
     try:
-        leaks += [Leak("hidden", where, fact, f"{where} {fact}") for fact in inspect(path)]
+        if _is_pack(path.name):
+            leaks.extend(_scan_pack(path, where, words))
+        else:
+            leaks += [Leak("hidden", where, fact, f"{where} {fact}") for fact in inspect(path)]
     except CannotClean as why:
         unread = str(why)
     except OSError as why:

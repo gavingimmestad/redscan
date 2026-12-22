@@ -10,6 +10,7 @@ COMMANDS = {
     "link": "where a link really goes, without opening it",
     "mail": "whether a saved email (.eml) is a trap",
     "domain": "whether anyone can fake email from a domain",
+    "checkup": "all of this computer's checks below at once, and what is new",
     "pc": "how this computer is set up; changes nothing",
     "startup": "what starts with Windows, and who made it",
     "extensions": "what your browser extensions can see",

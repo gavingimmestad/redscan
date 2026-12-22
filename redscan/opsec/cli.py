@@ -9,15 +9,16 @@ import json
 import os
 import re
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
 
 from .. import __version__
 from ..cli import Parser, build_console, build_parser
 from ..exports import _save
-from . import (COMMANDS, access, code, domain, download, extensions, hijack, links, mail, pc, seal,
-               startup, wifi)
-from .base import Check, on_windows, powershell
+from . import (COMMANDS, access, checkup, code, domain, download, extensions, hijack, links, mail,
+               pc, seal, startup, wifi)
+from .base import Check, on_windows
 from .leaks import check
 from .metadata import CannotClean, cleaned, inspect
 from .password import times_leaked
@@ -229,17 +230,11 @@ def do_seal(folder: Path, renew: bool) -> int:
 
 
 def do_pc() -> Answer:
-    checks, said, unread = [], {}, False
-    if on_windows():
-        try:
-            said = powershell(pc.ASK)
-            checks = pc.windows_checks(said)
-        except (OSError, ValueError):
-            say("Windows' settings could not be read.", "red")
-            unread = True
-    else:
-        say("Only keys and saved logins are checked here; the rest is for Windows.", "yellow")
-    result = show(checks + pc.running_ssh_server() + pc.file_checks(Path.home()))
+    if not on_windows():
+        say("Only SSH, keys and saved logins are checked here; the rest is for Windows.", "yellow")
+    checks, said = pc.look()
+    unread = on_windows() and not said
+    result = show(checks)
     programs = pc.listening(said)
     if programs:
         say()
@@ -251,6 +246,46 @@ def do_pc() -> Answer:
             say(f"To audit them: redscan 127.0.0.1 -p {','.join(map(str, known))}")
     result.data["listening"] = [{"program": name, "ports": ports} for name, ports in programs]
     return result._replace(code=result.code or (2 if unread else 0))
+
+
+def do_checkup(since: Path | None) -> Answer:
+    before, when = checkup.load(since) if since else ({}, "")
+    found, failed = checkup.look()
+    data = {"when": f"{datetime.now():%Y-%m-%d %H:%M}", "parts": list(found), "failed": failed,
+            "checks": [{"part": part, **check._asdict()}
+                       for part, checks in found.items() for check in checks]}
+    for part, why in failed.items():
+        say(f" ?   {part}: {why}", "yellow")
+    if since:
+        new, gone = ([check for checks in some.values() for check in checks]
+                     for some in checkup.compare(before, found))
+        gone = [check for check in gone if check.state in ("bad", "fix", "look")]
+        if new:
+            say(f"New since {when}:", "bold")
+            show(new)
+        if gone:
+            say(f"Gone since {when}:", "bold")
+            for check in gone:
+                say(f"     {check.name}: {check.said}")
+        for part in found.keys() - before.keys():
+            say(f" ?   {part}: it wasn't read then, so there is nothing to compare", "yellow")
+        if not new:
+            say(f"Nothing new since {when}.", "green")
+        return Answer(1 if new else 2 if failed else 0, data)
+    counts = {"to fix": 0, "to look at": 0, "fine": 0}
+    for part, checks in found.items():
+        wrong = sorted((check for check in checks if check.state not in ("ok", "info")),
+                       key=lambda check: ("bad", "fix", "look", "unknown").index(check.state))
+        fix = sum(check.state in ("bad", "fix") for check in wrong)
+        for name, count in zip(counts, (fix, len(wrong) - fix, len(checks) - len(wrong))):
+            counts[name] += count
+        if wrong:
+            what = COMMANDS[part].partition(";")[0]
+            say(f"{what[0].upper()}{what[1:]}  (redscan {part})", "bold")
+            show(wrong)
+            say()
+    say(", ".join(f"{count} {name}" for name, count in counts.items()) + ".", "bold")
+    return Answer(1 if counts["to fix"] else 2 if failed else 0, data)
 
 
 def do_password() -> int:
@@ -295,6 +330,9 @@ def _parser(name: str) -> argparse.ArgumentParser:
     elif name == "seal":
         add("path", type=Path, metavar="FOLDER")
         add("--renew", action="store_true", help="seal it again as it is now")
+    elif name == "checkup":
+        add("--since", type=Path, metavar="FILE",
+            help="only what is new since a checkup saved with --json; exits 1 if anything is")
     elif name == "access":
         add("--days", type=int, default=90, help="how far back to list (default 90)")
     if name not in ("clean", "seal", "password"):
@@ -317,6 +355,7 @@ def _run(name: str, args: argparse.Namespace) -> Answer:
         "seal": lambda: Answer(do_seal(args.path, args.renew)),
         "access": lambda: do_access(args.days), "hijack": lambda: show(hijack.look()),
         "startup": do_startup, "extensions": do_extensions, "wifi": do_wifi, "pc": do_pc,
+        "checkup": lambda: do_checkup(args.since),
         "password": lambda: Answer(do_password())}[name]()
 
 

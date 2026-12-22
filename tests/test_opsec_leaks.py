@@ -1,10 +1,13 @@
 """What checking a folder or a repository finds, and what it leaves alone."""
 
+import io
 import subprocess
+import tarfile
+import zipfile
 
 import pytest
 
-from redscan.opsec import cli
+from redscan.opsec import cli, leaks
 from redscan.opsec.leaks import check, scan_text
 
 # Built from halves, so that this file holds nothing that looks like a secret.
@@ -27,6 +30,58 @@ def test_a_secret_is_named_and_never_shown(text, name):
     (kind, what), = found(text)
     assert kind == "secret" and what.startswith(name)
     assert "hunter22" not in what and "9f8e7" not in what and GITHUB[:10] not in what
+
+
+@pytest.mark.parametrize("name, token", [
+    ("DigitalOcean token", "dop_v1_" + "0a1b2c3d" * 8), ("SendGrid key", "SG." + "aB3" * 7 + "x."
+                                                         + "aB3d" * 10 + "xyz"),
+    ("Telegram bot token", "123456789:AA" + "Hx3" * 11), ("Google OAuth secret", "GOCSPX-" + "aB3d" * 7),
+    ("Azure storage key", "AccountKey=" + "aB3/" * 21 + "ab=="), ("Shopify token", "shpat_" + "0a1b" * 8),
+    ("Vault token", "hvs." + "aB3d" * 7), ("Tailscale key", "tskey-auth-" + "kAB12cD3-" + "aB3d" * 6),
+    ("Docker Hub token", "dckr_pat_" + "aB3" * 9), ("Groq key", "gsk_" + "aB3d" * 13),
+    ("age private key", "AGE-SECRET-KEY-1" + "QPZRY9X8" * 7 + "GF"),
+    ("Databricks token", "dapi" + "0a1b" * 8),
+])
+def test_more_kinds_of_token_are_known(name, token):
+    (kind, what), = found(f"x = {token}\n")
+    assert kind == "secret" and what.startswith(name) and token not in what
+
+
+def test_what_is_in_an_archive_is_looked_at_too(tmp_path):
+    from test_opsec_metadata import jpeg
+    with zipfile.ZipFile(tmp_path / "a.zip", "w") as pack:
+        pack.writestr("src/notes.txt", f"token {GITHUB}")
+        pack.writestr("src/.env", "A=1")
+        pack.writestr("me.jpg", jpeg())
+        pack.writestr("fine.txt", "hello")
+    with tarfile.open(tmp_path / "b.tar.gz", "w:gz") as pack:
+        data = b"write to jo.doe@corp.net"
+        entry = tarfile.TarInfo("read.me")
+        entry.size = len(data)
+        pack.addfile(entry, io.BytesIO(data))
+    (tmp_path / "c.7z").write_bytes(b"7z\xbc\xaf\x27\x1c")
+    (tmp_path / "d.zip").write_bytes(b"PK\x03\x04 and then nothing")
+    found, looked = check(tmp_path)
+    assert {(leak.kind, leak.where) for leak, _ in found} == {
+        ("secret", "a.zip/src/notes.txt:1"), ("secret", "a.zip/src/.env"),
+        ("hidden", "a.zip/me.jpg"), ("personal", "b.tar.gz/read.me:1")}
+    assert [where for where, _ in looked["unread"]] == ["c.7z", "d.zip"]
+
+
+def test_an_archive_in_an_archive_is_never_passed_over_in_silence(tmp_path):
+    with zipfile.ZipFile(tmp_path / "a.zip", "w") as pack:
+        pack.writestr("in/b.zip", b"PK")
+        pack.writestr("notes.txt", f"token {GITHUB}")
+    found, looked = check(tmp_path)
+    assert [leak.kind for leak, _ in found] == ["secret"] and "in/b.zip" in looked["unread"][0][1]
+
+
+def test_an_archive_that_unpacks_to_too_much_is_told_and_not_read(tmp_path, monkeypatch):
+    monkeypatch.setattr(leaks, "MAX_UNPACKED", 3000)
+    with zipfile.ZipFile(tmp_path / "a.zip", "w", zipfile.ZIP_DEFLATED) as pack:
+        for number in range(5):
+            pack.writestr(f"{number}.txt", "a" * 1000)
+    assert "too much" in check(tmp_path)[1]["unread"][0][1]
 
 
 @pytest.mark.parametrize("text", [

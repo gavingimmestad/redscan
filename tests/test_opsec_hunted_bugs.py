@@ -463,8 +463,9 @@ def test_a_useless_answer_about_a_password_is_not_good_news(monkeypatch, capsys)
 def test_settings_that_could_not_be_read_are_not_a_pass(monkeypatch, tmp_path):
     def silent(*args):
         raise OSError("no answer")
-    monkeypatch.setattr(cli, "on_windows", lambda: True)
-    monkeypatch.setattr(cli, "powershell", silent)
+    for module in (cli, pc):
+        monkeypatch.setattr(module, "on_windows", lambda: True)
+    monkeypatch.setattr(pc, "powershell", silent)
     monkeypatch.setattr(cli.Path, "home", lambda: tmp_path)
     assert cli.main(["pc"]) == 2
 

@@ -140,6 +140,29 @@ def test_extensions_are_judged_by_what_they_are_allowed(tmp_path):
         "Real Name (Chrome)": ("ok", "no far-reaching access")}
 
 
+def test_firefoxes_extensions_are_judged_too(tmp_path):
+    def addon(name, location="app-profile", active=True, origins=(), permissions=(), **more):
+        return {"id": name, "type": "extension", "location": location, "active": active,
+                "defaultLocale": {"name": name}, "signedState": 2, "foreignInstall": False,
+                "userPermissions": {"permissions": list(permissions), "origins": list(origins)},
+                **more}
+
+    (tmp_path / "abc.default-release").mkdir()
+    (tmp_path / "abc.default-release" / "extensions.json").write_text(json.dumps({"addons": [
+        addon("Blocker", origins=["<all_urls>"], permissions=["proxy", "tabs"]), addon("Small"),
+        addon("BuiltIn", "app-builtin-addons", signedState=None), addon("Off", active=False),
+        addon("Theme", type="theme"), addon("Unsigned", signedState=0),
+        addon("Planted", foreignInstall=True), addon("NoRights", userPermissions=None)]}))
+    checks, off = extensions.look({"Firefox": tmp_path})
+    assert off == 1 and {check.name: (check.state, check.said) for check in checks} == {
+        "Blocker (Firefox)": ("look", "can read and change every site you visit, "
+                                      "reroute your traffic"),
+        "Small (Firefox)": ("ok", "no far-reaching access"),
+        "NoRights (Firefox)": ("ok", "no far-reaching access"),
+        "Unsigned (Firefox)": ("look", "not signed by Mozilla"),
+        "Planted (Firefox)": ("look", "put there by another program, not by you")}
+
+
 @pytest.mark.parametrize("lock, cipher, joins, hidden, state", [
     ("WPA3SAE", "AES", "auto", "false", "ok"), ("OWE", "AES", "auto", "false", "ok"),
     ("open", "none", "auto", "false", "fix"), ("open", "none", "manual", "false", "look"),

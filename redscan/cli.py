@@ -98,7 +98,7 @@ MENU = [
     ("l", "Link", "where it really goes, without opening it"),
     ("m", "Email", "whether a saved one (.eml) is a trap"),
     ("d", "Download", "whether a file is what it claims to be"),
-    ("t", "This computer", "how it is set up; changes nothing"),
+    ("t", "This computer", "every check of it at once; changes nothing"),
     ("w", "Password", "whether it is in a known breach"),
     ("q", "Quit", ""),
 ]
@@ -106,7 +106,7 @@ MENU = [
 
 # The menu's keys for the commands in redscan.opsec, and what each asks for first.
 MENU_COMMANDS = {"f": ("check", "Folder, file or repo"), "l": ("link", "Paste the link"),
-                 "m": ("mail", "Saved email"), "d": ("file", "File"), "t": ("pc", ""),
+                 "m": ("mail", "Saved email"), "d": ("file", "File"), "t": ("checkup", ""),
                  "w": ("password", "")}
 
 
