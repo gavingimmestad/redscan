@@ -4,6 +4,7 @@ import hashlib
 import http.client
 import io
 import json
+import os
 import struct
 import time
 import types
@@ -222,6 +223,9 @@ def secrets(root) -> list[str]:
 
 def test_a_history_git_will_not_open_is_not_passed_over(repo, monkeypatch, capsys):
     monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+    # GitHub's machines tell git to trust every folder, so leave the machine's own settings out.
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
     assert cli.main(["check", str(repo)]) == 2 and "history" in capsys.readouterr().out
 
 
