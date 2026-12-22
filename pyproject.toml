@@ -26,7 +26,7 @@ Homepage = "https://github.com/gavingimmestad/redscan"
 redscan = "redscan.cli:main"
 
 [tool.setuptools]
-packages = ["redscan"]
+packages = ["redscan", "redscan.opsec"]
 
 [tool.setuptools.dynamic]
 version = { attr = "redscan.__version__" }

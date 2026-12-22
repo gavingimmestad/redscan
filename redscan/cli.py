@@ -51,6 +51,7 @@ from .net import (
     warm_tls,
 )
 from .nuke import can_play, detonate
+from .opsec import COMMANDS
 from .exports import HostScan, export_hosts, export_pings, export_scans
 from .pci import pci_gaps
 from .theme import THEME
@@ -93,8 +94,20 @@ MENU = [
     ("7", "Network info", "this machine's addresses"),
     ("8", "Find hosts", "ping every address in a subnet"),
     ("9", "Save report", "the last scan, as a web page to keep or send"),
+    ("f", "Folder or repo", "passwords, names and places it would give away"),
+    ("l", "Link", "where it really goes, without opening it"),
+    ("m", "Email", "whether a saved one (.eml) is a trap"),
+    ("d", "Download", "whether a file is what it claims to be"),
+    ("t", "This computer", "how it is set up; changes nothing"),
+    ("w", "Password", "whether it is in a known breach"),
     ("q", "Quit", ""),
 ]
+
+
+# The menu's keys for the commands in redscan.opsec, and what each asks for first.
+MENU_COMMANDS = {"f": ("check", "Folder, file or repo"), "l": ("link", "Paste the link"),
+                 "m": ("mail", "Saved email"), "d": ("file", "File"), "t": ("pc", ""),
+                 "w": ("password", "")}
 
 
 # --- Numbers from the outside world -------------------------------------------
@@ -724,10 +737,20 @@ def interactive(console: Console, args: argparse.Namespace) -> int:
                 offer["scan"] = swept[0]
         elif choice == "9":
             save_report(console, scans, not args.no_audit)
+        elif choice in MENU_COMMANDS:
+            menu_command(console, *MENU_COMMANDS[choice])
         else:
             notice(console, f"no such choice: {choice!r}", "rs.bad")
         console.print()
         show_menu(console, brief=True)
+
+
+def menu_command(console: Console, name: str, question: str) -> None:
+    from .opsec import cli as commands
+
+    typed = ask(console, question).strip('"') if question else ""   # Windows copies paths in quotes
+    if typed or not question:
+        commands.main([name, *([typed] if typed else [])])
 
 
 def ask_targets(console: Console, prompt: str,
@@ -845,7 +868,9 @@ examples:
   redscan 192.168.1.1 --watch 300       scan every 5 minutes and say what changed
   redscan 192.168.1.1 --ping-only -c 0  ping until Ctrl+C
   redscan --explain exposed-telnet      what a finding means and how to fix it
-"""
+
+commands, for files, links and this computer (redscan COMMAND --help says more):
+""" + "".join(f"  {name:<12}{about}\n" for name, about in COMMANDS.items())
 
 
 class Parser(argparse.ArgumentParser):
@@ -858,12 +883,13 @@ class Parser(argparse.ArgumentParser):
             close = difflib.get_close_matches(unknown[1], options, 1)
             message = f"no such option: {unknown[1]}" \
                       + (f" (did you mean {close[0]}?)" if close else "")
-        self.exit(2, f"redscan: {message}\nredscan --help lists every option.\n")
+        self.exit(2, f"redscan: {message}\n{self.prog} --help lists every option.\n")
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = Parser(
-        prog="redscan", usage="redscan [target ...] [options]", add_help=False, epilog=EXAMPLES,
+        prog="redscan", usage="redscan [target ...] [options]\n       redscan COMMAND ...",
+        add_help=False, epilog=EXAMPLES,
         description="Scans ports over TCP and UDP, audits what it finds, and pings.\n"
                     "With no target it opens a menu.",
         formatter_class=lambda prog: argparse.RawDescriptionHelpFormatter(
@@ -991,6 +1017,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] in COMMANDS:
+        from .opsec import cli as commands       # it borrows this module's parser and console
+
+        return commands.main(argv)
     parser = build_parser()
     args = parser.parse_intermixed_args(argv)       # so a target can follow an option
     net.REVERSE_DNS = not args.no_dns
