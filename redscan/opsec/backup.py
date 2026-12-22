@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta, timezone
 
 from .base import Check, powershell
@@ -25,12 +26,10 @@ $tools = 'macrium|veeam|acronis|backblaze|bzserv|carbonite|crashplan|idrive|dupl
 
 
 def _file_history(ticks: str | None, now: datetime) -> list[Check]:
-    try:
-        # Windows counts in tenths of a microsecond since 1601.
-        last = datetime(1601, 1, 1, tzinfo=timezone.utc) + timedelta(
-            microseconds=int(ticks or "") // 10)
-    except (ValueError, OverflowError):
+    if not re.fullmatch(r"[1-9]\d{16,17}", ticks or ""):
         return []                                       # never set up
+    # Windows counts in tenths of a microsecond since 1601.
+    last = datetime(1601, 1, 1, tzinfo=timezone.utc) + timedelta(microseconds=int(ticks) // 10)
     days = (now - last).days
     if days <= 14:
         return [Check("ok", "File History", "copied your files in the last two weeks")]

@@ -418,13 +418,12 @@ def do_logins(path: Path, offline: bool) -> Answer:
 
 def do_updates() -> Answer:
     say("Asking winget what is new...", "dim")
-    checks, ids = updates.look()
+    checks = updates.look()
     hub.remember("updates", updates.summary(checks))
     result = show(checks)
     fix = sum(check.state == "fix" for check in checks)
-    say(f"{len(checks)} programs are out of date, {fix or 'none'} of which open things from the "
-        "internet.", "bold")
-    result.data["ids"] = ids
+    say(f"Out of date: {len(checks)}. Of those, {fix or 'none'} open things from the internet."
+        if checks else "No program is out of date.", "bold")
     return result
 
 

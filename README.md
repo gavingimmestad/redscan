@@ -893,7 +893,7 @@ pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-1,927 tests. Some of them open real TCP and UDP sockets on loopback, IPv4 and IPv6.
+1,929 tests. Some of them open real TCP and UDP sockets on loopback, IPv4 and IPv6.
 
 ## Layout
 

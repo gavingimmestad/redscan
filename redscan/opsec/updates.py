@@ -30,6 +30,8 @@ _EXPOSED = re.compile("(?i)" + "|".join(map(re.escape, (
     "RealVNC.", "GlavSoft.", "PuTTY.", "WinSCP.", "TimKosse.", "Mobatek.", "Oracle.JavaRuntime",
     "Notepad++.", "Git.Git", "WiresharkFoundation.", "OpenVPNTechnologies.", "WireGuard.",
     "NordSecurity.", "Fortinet.", "Cisco.", "qBittorrent.", "Transmission."))))
+# winget's errors for "none of your programs" and "none that applies here".
+_NONE = (0x8a150014, 0x8a15002b)
 ID = re.compile(r"[A-Za-z0-9][\w.+-]{0,200}", re.ASCII)
 
 
@@ -72,8 +74,7 @@ def judge(updates: list[Update]) -> list[Check]:
     return sorted(checks, key=lambda check: (check.state != "fix", check.name.lower()))
 
 
-def look() -> tuple[list[Check], dict[str, str]]:
-    """What each outdated program needs, and its winget id by name."""
+def look() -> list[Check]:
     winget = shutil.which("winget")
     if not winget:
         raise OSError("this Windows has no winget. App Installer in the Microsoft Store brings it")
@@ -86,10 +87,10 @@ def look() -> tuple[list[Check], dict[str, str]]:
         raise OSError("winget took too long to answer") from None
     said = done.stdout.decode("utf-8", "replace")
     found = read(said)
-    if done.returncode and not found:
+    if done.returncode and not found and done.returncode & 0xffffffff not in _NONE:
         why = [line.strip() for line in _lines(said) if line.strip()]
         raise OSError(f"winget: {why[-1] if why else hex(done.returncode & 0xffffffff)}")
-    return judge(found), {one.name: one.id for one in found}
+    return judge(found)
 
 
 def summary(checks: list[Check]) -> list[Check]:

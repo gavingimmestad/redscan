@@ -130,10 +130,11 @@ function result(tool, { data, text }) {
   const parts = [];
   if (data.folder) parts.push(el('p', { class: 'note' }, `The evidence is in ${data.folder}. Write down its code, ${data.seal}, somewhere else: it proves nothing was changed.`));
   if (data.address) parts.push(el('p', { class: 'note' }, `Your address is ${data.address}. On a VPN, at school or on a phone it isn't yours alone.`));
-  if (data.ids) parts.push(el('p', { class: 'note' }, 'Update opens a terminal that shows what it does. Close the program first.'));
-  const more = tool.name === 'devices' ? rename : data.ids ? (check) => check.id && act('Update', 'update', { id: check.id }) : data.talks ? (check) => { const to = data.talks[check.name] || []; return el('p', { class: 'muted' }, `Talks to ${to.slice(0, 4).join(', ')}${to.length > 4 ? ` and ${to.length - 4} more` : ''}`); } : null;
+  const updates = tool.name === 'updates';
+  if (updates && data.checks.some((check) => check.fix)) parts.push(el('p', { class: 'note' }, 'Update opens a terminal that shows what it does. Close the program first.'));
+  const more = tool.name === 'devices' ? rename : updates ? (check) => check.id && act('Update', 'update', { id: check.id }) : data.talks ? (check) => { const to = data.talks[check.name] || []; return el('p', { class: 'muted' }, `Talks to ${to.slice(0, 4).join(', ')}${to.length > 4 ? ` and ${to.length - 4} more` : ''}`); } : null;
   // The button does what the command in the fix would.
-  const checks = (data.checks || []).map((check) => (data.ids && check.fix ? { ...check, fix: '', id: data.ids[check.name] } : check));
+  const checks = (data.checks || []).map((check) => (updates && check.fix ? { ...check, fix: '', id: check.fix.split(' ')[3] } : check));
   parts.push(findings(checks, more, ['link', 'mail', 'file'].includes(tool.name)));
   if (tool.name === 'logins') parts.push(el('p', { class: 'note' }, 'Now delete the exported file, and empty the bin: it holds every password as plain text.'));
   for (const [part, why] of Object.entries(data.failed || {})) parts.push(el('p', { class: 'note' }, `${part} couldn't be read: ${why}`));

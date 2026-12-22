@@ -67,7 +67,7 @@ def test_updates_tells_the_hub_in_one_line(monkeypatch, capsys):
     monkeypatch.setattr(commands, "on_windows", lambda: True)
     winget(monkeypatch, table(*((f"App {n}", f"Mozilla.App{n}", "1.0", "2.0") for n in range(5))))
     assert cli.main(["updates", "--json", "-"]) == 1
-    assert json.loads(capsys.readouterr().out)["ids"]["App 3"] == "Mozilla.App3"
+    assert len(json.loads(capsys.readouterr().out)["checks"]) == 5
     [kept] = store.load("hub")["updates"]["checks"]
     assert "5 that open" in kept["said"] and "App 0, App 1, App 2 and 2 more" in kept["said"]
 
@@ -80,6 +80,15 @@ def test_when_winget_fails_it_does_not_say_all_is_well(monkeypatch, capsys):
     monkeypatch.setattr(updates.shutil, "which", lambda name: None)
     assert cli.main(["updates"]) == 2
     assert "updates" not in store.load("hub")
+
+
+@pytest.mark.parametrize("code", [0x8a150014, 0x8a15002b])
+def test_nothing_out_of_date_is_good_news_and_not_a_failure(monkeypatch, capsys, code):
+    monkeypatch.setattr(commands, "on_windows", lambda: True)
+    winget(monkeypatch, "No installed package found matching input criteria.\r\n", code)
+    assert cli.main(["updates"]) == 0
+    assert "No program is out of date" in capsys.readouterr().out
+    assert store.load("hub")["updates"]["checks"] == []
 
 
 def test_only_a_programs_id_reaches_the_terminal(monkeypatch):
@@ -130,7 +139,8 @@ def test_file_history_counts_when_it_ran_lately():
     assert states(history=ticks(2)) == {"File History": "ok", "Ransomware protection": "ok"}
     late = states(history=ticks(90))
     assert late["File History"] == "fix" and late["Copies of your files"] == "fix"
-    assert states(history="nonsense")["Copies of your files"] == "fix"
+    for never in ("nonsense", "0", "", None):
+        assert states(history=never) == {"Copies of your files": "fix", "Ransomware protection": "ok"}
 
 
 def test_ransomware_protection_is_your_call_and_no_answer_is_no_pass():
