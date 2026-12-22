@@ -2,6 +2,8 @@
 
 import json
 import os
+import time
+import types
 from datetime import datetime, timedelta
 
 import pytest
@@ -275,3 +277,111 @@ def test_only_recent_programs_count_and_a_huge_folder_is_given_up_on(tmp_path, m
     assert hacked.recent([tmp_path], 1) == ([tmp_path / "a.exe"], True)
     assert hacked.recent([tmp_path], -1) == ([], True)
     assert hacked.recent([tmp_path], 1, seconds=-1) == ([], False)
+
+
+@pytest.fixture
+def stick(parts, monkeypatch, tmp_path):
+    """Where the evidence goes, on a computer with one empty Downloads folder."""
+    (tmp_path / "Downloads").mkdir()
+    monkeypatch.setattr(hacked, "places", lambda: [tmp_path / "Downloads"])
+    monkeypatch.setattr(hacked, "on_windows", lambda: False)
+    out = tmp_path / "stick"
+    out.mkdir()
+    return out
+
+
+def test_downloads_are_searched_before_time_runs_out(tmp_path, monkeypatch):
+    for name in ("Downloads", "Desktop", "Local"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / f"{name}.exe").write_bytes(b"MZ")
+    clock = iter(range(100))
+    monkeypatch.setattr(hacked, "time", types.SimpleNamespace(
+        time=time.time, monotonic=lambda: next(clock)))
+    found, all_read = hacked.recent([tmp_path / name for name in ("Downloads", "Desktop", "Local")],
+                                    1, seconds=1.5)
+    assert [path.name for path in found] == ["Downloads.exe"] and not all_read
+
+
+def test_a_search_cut_short_is_never_told_as_a_whole_one(stick, monkeypatch, capsys):
+    monkeypatch.setattr(hacked, "recent", lambda *_: ([], False))
+    cli.main(["hacked", "--to", str(stick)])
+    assert "new programs: " in capsys.readouterr().out
+
+
+def test_every_new_program_is_judged_however_many_there_are(stick, monkeypatch, capsys):
+    came = [stick.parent / "Downloads" / f"{number}.exe" for number in range(650)]
+    for path in came:
+        path.write_bytes(b"MZ")
+    monkeypatch.setattr(hacked, "recent", lambda *_: (came, True))
+    monkeypatch.setattr(hacked, "on_windows", lambda: True)
+    monkeypatch.setattr(hacked, "powershell", lambda script: {})
+    monkeypatch.setattr(hacked.connections, "look", lambda: ([], {}))
+    monkeypatch.setattr(hacked, "signatures", lambda paths: {
+        path: ("NotSigned", "") if path.endswith("649.exe") else ("Valid", "Maker")
+        for path in paths})
+    cli.main(["hacked", "--to", str(stick)])
+    said = capsys.readouterr().out
+    assert "1 new, and nothing proves who made it: 649.exe" in said and "new programs: " not in said
+    folder, = (path for path in stick.iterdir() if path.is_dir())
+    assert len(json.loads((folder / "evidence.json").read_text("utf-8"))["programs"]) == 650
+
+
+def test_programs_windows_would_not_judge_are_not_called_unsigned(stick, monkeypatch, capsys):
+    came = stick.parent / "Downloads" / "a.exe"
+    came.write_bytes(b"MZ")
+    monkeypatch.setattr(hacked, "on_windows", lambda: True)
+    monkeypatch.setattr(hacked, "powershell", lambda script: {})
+    monkeypatch.setattr(hacked.connections, "look", lambda: ([], {}))
+    monkeypatch.setattr(hacked, "signatures", lambda paths: broken())
+    cli.main(["hacked", "--to", str(stick)])
+    said = capsys.readouterr().out
+    assert "signatures: Windows took too long" in said and "nothing proves" not in said
+
+
+def test_a_place_that_cannot_hold_the_evidence_is_told_before_the_search(stick, monkeypatch, capsys):
+    monkeypatch.setattr(hacked, "collect", lambda days: pytest.fail("it looked first"))
+    assert cli.main(["hacked", "--to", str(stick / "gone")]) == 2
+    assert "gone" in capsys.readouterr().out
+
+
+def test_a_program_that_comes_and_goes_is_news_once(parts, capsys):
+    for command, new in ((["guard", "run"], "own.exe"), (["hub"], "New since")):
+        parts["connections"] = lambda: []
+        cli.main(command)
+        told = []
+        for online in (True, False, True):
+            parts["connections"] = lambda online=online: [Check("look", "own.exe", "not signed")] \
+                if online else []
+            capsys.readouterr()
+            cli.main(command)
+            told.append(new in capsys.readouterr().out)
+        assert told == [True, False, False], command
+
+
+def test_a_dangerous_program_that_comes_back_is_news_again(parts):
+    parts["connections"] = lambda: []
+    cli.main(["guard", "run"])
+    told = []
+    for online in (True, False, True):
+        parts["connections"] = lambda online=online: [TRAP] if online else []
+        told.append(cli.main(["guard", "run"]))
+    assert told == [1, 0, 1]
+
+
+def test_turning_the_watch_on_again_hides_no_news(parts, monkeypatch):
+    monkeypatch.setattr(commands, "on_windows", lambda: True)
+    monkeypatch.setattr(guard, "powershell", lambda script, given: {"added": True, "shown": True})
+    cli.main(["guard", "on"])
+    parts["startup"] = lambda: [ASKED, TRAP]
+    cli.main(["guard", "on", "--at", "18:30"])
+    assert cli.main(["guard", "run"]) == 1
+
+
+def test_an_answer_that_cannot_be_kept_is_still_given(parts, network, monkeypatch, capsys):
+    monkeypatch.setattr(commands, "on_windows", lambda: True)
+    monkeypatch.setattr(connections, "powershell", lambda script: [row("own.exe", APPS + "own.exe")])
+    monkeypatch.setattr(connections, "signatures", lambda paths: {})
+    monkeypatch.setattr(store, "save", lambda *_: broken())
+    assert cli.main(["connections"]) == 0 and "own.exe: not signed" in capsys.readouterr().out
+    assert cli.main(["devices"]) == 0 and "router.lan" in capsys.readouterr().out
+    assert cli.main(["hub"]) == 1 and "SSH key" in capsys.readouterr().out

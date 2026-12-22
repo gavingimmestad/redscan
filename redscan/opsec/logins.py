@@ -25,18 +25,22 @@ class Login(NamedTuple):
     site: str
     user: str
     password: str
+    owner: str = ""             # the domain behind it, which an app and its website share
     plain: bool = False         # signs in over http, so anyone in between can read it
 
 
-def _site(url: str, title: str) -> str:
+def _site(url: str, title: str) -> tuple[str, str]:
+    """What to call it, and the domain behind it."""
     first = url.split(",")[0].strip()                       # Bitwarden puts several in one
     if first.startswith("android://"):
-        return first.rpartition("@")[2].strip("/")
+        app = first.rpartition("@")[2].strip("/")           # com.shop.app is by shop.com
+        return app, domain(".".join(reversed(app.split("."))))
     try:
         host = urlsplit(first if "://" in first else f"//{first}").hostname or ""
     except ValueError:
         host = ""
-    return host.removeprefix("www.") or title or "a login without a name"
+    name = host.removeprefix("www.") or title or "a login without a name"
+    return name, domain(name)
 
 
 def read(path: Path) -> list[Login]:
@@ -62,7 +66,8 @@ def read(path: Path) -> list[Login]:
                                for name in columns if row[name]), "")
                    for what, columns in where.items()}
             if got["password"]:                             # a passkey or a note has none
-                logins.append(Login(_site(got["url"], got["title"]), got["user"], got["password"],
+                site, owner = _site(got["url"], got["title"])
+                logins.append(Login(site, got["user"], got["password"], owner,
                                     got["url"].lower().startswith("http://")))
     except csv.Error as error:
         raise ValueError(f"{path} isn't a CSV file ({error})") from None
@@ -96,7 +101,7 @@ def judge(logins: list[Login], seen: dict[str, int]) -> list[Check]:
     for password, used in uses.items():
         names = dict.fromkeys(f"{login.site} ({login.user})" if login.user else login.site
                               for login in used)
-        sites = {domain(login.site) for login in used}
+        sites = {login.owner for login in used}
         leaked = seen.get(password, 0)
         change = f"Change it on {'each of them' if len(names) > 1 else 'that site'}, and let " \
                  "your password manager make the new one."

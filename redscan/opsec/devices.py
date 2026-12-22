@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import ipaddress
 import re
 import subprocess
@@ -88,7 +89,8 @@ def look() -> tuple[list[Check], int]:
     for device in seen:
         before = known.get(device.mac, {"name": "", "first": today})
         known[device.mac] = {**before, "last": today}
-    store.save("devices", known)
+    with contextlib.suppress(OSError):          # as in hub.remember
+        store.save("devices", known)
     return checks, len(new)
 
 

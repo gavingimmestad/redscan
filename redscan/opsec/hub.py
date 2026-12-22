@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from datetime import datetime
 from typing import NamedTuple
 
@@ -27,7 +28,8 @@ def remember(name: str, checks: list[Check]) -> None:
     kept = store.load("hub")
     kept[name] = {"when": f"{datetime.now():%Y-%m-%d %H:%M}",
                   "checks": [check._asdict() for check in checks if check.state in _WORST]}
-    store.save("hub", kept)
+    with contextlib.suppress(OSError):          # a full disk must not cost you the answer itself
+        store.save("hub", kept)
 
 
 def _tally(checks: list[Check]) -> tuple[str, str]:
@@ -86,8 +88,7 @@ def build(found: checkup.Found, failed: dict[str, str], before: checkup.Found, s
 def look() -> dict:
     before, since = checkup.recall("checkup")
     found, failed = checkup.look()
-    # A part that failed keeps what it said before, or all of it would look new next time.
-    store.save("checkup", checkup.saved({**{part: before[part] for part in failed
-                                            if part in before}, **found}, failed))
+    with contextlib.suppress(OSError):
+        checkup.keep("checkup", before, found, failed)
     return build(found, failed, before, since, store.load("hub"),
                  guard.is_on() if on_windows() else None, datetime.now())

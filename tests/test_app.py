@@ -3,7 +3,11 @@
 import http.client
 import json
 import re
+import subprocess
+import sys
 import threading
+import time
+import types
 
 import pytest
 
@@ -64,6 +68,7 @@ def test_the_page_may_load_only_its_own_files_and_holds_no_key(window):
         assert status == 200 and window.server.window.key.encode() not in body
         assert "default-src 'none'" in headers["Content-Security-Policy"]
         assert "frame-ancestors 'none'" in headers["Content-Security-Policy"]
+        assert headers["Cross-Origin-Resource-Policy"] == "same-origin"
     for path in ("/../app.py", "/web/app.js", "/app.py", "/%2e%2e/app.py", "/?x"):
         assert window("GET", path)[0] == 404
 
@@ -137,3 +142,53 @@ def test_a_command_can_be_stopped():
     assert window.stop({"job": "7"}) == {"stopped": True}
     running.join(10)
     assert not running.is_alive() and done[0]["code"] != 0 and not window.jobs
+
+
+def test_stopping_a_command_stops_what_it_started_too():
+    # Most checks ask PowerShell, and one that is stopped shouldn't leave it running.
+    child = "import time; print('up', flush=True); time.sleep(20)"
+    job = subprocess.Popen([sys.executable, "-c", "import subprocess, sys; "
+                            f"subprocess.run([sys.executable, '-c', {child!r}])"],
+                           stdout=subprocess.PIPE, start_new_session=True)
+    job.stdout.readline()
+    window = app.Window()
+    window.jobs["7"] = job
+    window.stop({"job": "7"})
+    since = time.monotonic()
+    job.communicate()
+    assert time.monotonic() - since < 10
+
+
+def test_a_computer_that_slept_finds_its_window_still_working(monkeypatch):
+    clock, rounds = [0.0], []
+
+    def sleep(seconds):
+        rounds.append(clock[0])
+        clock[0] += 36_000 if len(rounds) == 5 else seconds
+    monkeypatch.setattr(app, "time", types.SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep))
+    # A window that is closed twenty rounds later.
+    monkeypatch.setattr(app, "_open", lambda address: types.SimpleNamespace(
+        poll=lambda: 0 if len(rounds) > 25 else None))
+    app.run()
+    assert len(rounds) == 26
+
+
+def test_another_account_on_this_computer_gets_nothing_even_with_the_key(window, monkeypatch,
+                                                                         tmp_path):
+    table = tmp_path / "tcp"
+    monkeypatch.setattr(app, "LINKS", table)
+    monkeypatch.setattr(app.os, "getuid", lambda: 1000, raising=False)
+    port = window.server.server_port
+    for uid, status in ((1000, 200), (1001, 403), (0, 403)):
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        connection.connect()
+        mine = connection.sock.getsockname()[1]
+        table.write_text(
+            "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  "
+            "timeout inode\n"
+            f"   0: 0100007F:{port:04X} 0100007F:{mine:04X} 01 00000000:00000000 00:00000000 "
+            "00000000  1000        0 1 1 0 20 4 0 10 -1\n"
+            f"   1: 0100007F:{mine:04X} 0100007F:{port:04X} 01 00000000:00000000 00:00000000 "
+            f"00000000  {uid}        0 2 1 0 20 4 0 10 -1\n")
+        connection.request("POST", "/api/alive", "{}", {"X-Redscan": window.server.window.key})
+        assert connection.getresponse().status == status

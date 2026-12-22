@@ -337,7 +337,8 @@ def do_guard(action: str, at: str) -> Answer:
         guard.turn_on(at)
         say(f"On. Every day at {at}, or as soon as the computer is on after that, it looks for "
             "anything new and tells you in the corner of the screen.", "green")
-        guard.run()                                     # so there is something to compare with
+        if not checkup.recall("guard")[0]:              # else what is new since would go untold
+            guard.run()
     elif action == "off":
         say("Off." if guard.turn_off() else "It wasn't on.", "green")
     else:
@@ -434,8 +435,9 @@ def do_hacked(days: float, where: Path) -> Answer:
     say()
     say(f"Saving what this computer shows now, and programs new in the last {days:g} days. "
         "This can take a minute or two...", "dim")
+    folder = hacked.new_folder(where)
     checks, kept = hacked.collect(days)
-    folder, seal_code = hacked.keep(kept, where)
+    seal_code = hacked.keep(kept, folder)
     result = show(checks[:20])
     if len(checks) > 20:
         say(f"     and {len(checks) - 20} more, in the evidence", "dim")

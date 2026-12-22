@@ -55,7 +55,7 @@ def recent(folders: list[Path], days: float, seconds: float = 30.0) -> tuple[lis
     folder was read before time ran out."""
     since, stop = time.time() - days * 86400, time.monotonic() + seconds
     found: dict[Path, float] = {}
-    waiting = list(folders)
+    waiting = list(folders)[::-1]                          # the first is read first
     while waiting:
         if time.monotonic() > stop:
             return sorted(found, key=found.__getitem__, reverse=True), False
@@ -87,6 +87,22 @@ def _fingerprint(path: Path) -> str:
         return ""
 
 
+def _signed(paths: list[Path], failed: dict[str, str], seconds: float = 60.0
+            ) -> tuple[dict[str, tuple[str, str]], int]:
+    """Who signed them, a few hundred at a time, and how many there was time to ask about."""
+    signed: dict[str, tuple[str, str]] = {}
+    asked, stop = 0, time.monotonic() + seconds
+    while asked < len(paths) and time.monotonic() < stop:
+        some = paths[asked:asked + 300]
+        try:
+            signed |= signatures([str(path) for path in some if path.suffix.lower() in _SIGNED])
+        except (OSError, ValueError) as error:
+            failed["signatures"] = str(error)
+            break
+        asked += len(some)
+    return signed, asked
+
+
 def judge(paths: list[Path], signed: dict[str, tuple[str, str]], folders: list[Path]
           ) -> list[Check]:
     """The new programs that nobody vouches for, by the folder they came in."""
@@ -114,7 +130,7 @@ def collect(days: float) -> tuple[list[Check], dict]:
         found, failed)}
     folders = places()
     paths, all_read = recent(folders, days)
-    signed = {}
+    signed, judged = {}, len(paths)
     if on_windows():
         for name, ask in (("connections", lambda: connections.look()[1]),
                           ("windows", lambda: powershell(ASK))):
@@ -122,26 +138,30 @@ def collect(days: float) -> tuple[list[Check], dict]:
                 kept[name] = ask()
             except (OSError, ValueError) as error:
                 failed[name] = str(error)
-        try:
-            # shortcut: the newest 300; ask in batches if a busy computer has more.
-            signed = signatures([str(path) for path in paths[:300]
-                                 if path.suffix.lower() in _SIGNED])
-        except (OSError, ValueError) as error:
-            failed["signatures"] = str(error)
-    new = judge(paths[:300], signed, folders)
+        signed, judged = _signed(paths, failed)
+    if not all_read:
+        failed["new programs"] = "there wasn't time to look in every folder"
+    elif judged < len(paths):
+        failed["new programs"] = f"only the newest {judged} of {len(paths)} were judged"
+    new = judge(paths[:judged], signed, folders)
     kept["programs"] = [{"path": str(path), "sha256": _fingerprint(path),
-                         "signed": signed.get(str(path), ("", ""))} for path in paths[:300]]
-    kept["programs_all_read"] = all_read and len(paths) <= 300
+                         "signed": signed.get(str(path), ("", ""))} for path in paths]
+    kept["programs_all_read"] = all_read and judged == len(paths)
     kept["failed"] = failed
     checks = [check for part in found.values() for check in part if check.state == "bad"]
     return checks + new, kept
 
 
-def keep(kept: dict, where: Path) -> tuple[Path, str]:
-    """Write it all to a new folder, sealed so that a later change shows. Its code comes back."""
+def new_folder(where: Path) -> Path:
+    """For the evidence. Made before the search, so a full or missing stick shows right away."""
     folder = where.resolve() / f"hacked-{datetime.now():%Y%m%d-%H%M%S}"
     folder.mkdir()
+    return folder
+
+
+def keep(kept: dict, folder: Path) -> str:
+    """Write it all there, sealed so that a later change shows. Its code comes back."""
     (folder / "evidence.json").write_text(json.dumps(kept, indent=2), "utf-8")
     (folder / "steps.txt").write_text(
         "\n".join(f"{number}. {step}" for number, step in enumerate(STEPS, 1)) + "\n", "utf-8")
-    return folder, seal.write(folder, seal.read(folder)[0])
+    return seal.write(folder, seal.read(folder)[0])

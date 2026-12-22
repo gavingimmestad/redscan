@@ -147,6 +147,7 @@ async function run(tool, values) {
     const answer = await ask('run', { tool: tool.name, values, job: page.job });
     page.shown = page.stopped ? el('p', { class: 'note' }, 'Stopped.') : (!answer.data && answer.code ? wrong(answer.text.replace(/^redscan: /, '')) : result(tool, answer));
     if (tool.name === 'hub' && answer.data) page.data = answer.data;
+    if (pages.hub.data?.areas.some((area) => area.name === tool.name)) pages.hub.old = true;
   } catch (error) { page.shown = wrong(error); }
   clearInterval(ticking);
   delete page.job; delete page.busy; delete page.stopped;
@@ -234,6 +235,8 @@ function show() {
   main.replaceChildren(...(tool ? toolPage(tool) : hubPage()).filter(Boolean));
   document.title = `${tool ? tool.title : 'Overview'} - RedScan`;
   main.scrollTop = moved ? 0 : kept;
+  // What you looked at since would still say "Not yet" here.
+  if (!tool && pages.hub.old) { pages.hub.old = false; run({ name: 'hub', fields: [] }, {}); }
   if (moved) ((name !== 'hacked' && main.querySelector('form input, form select')) || main.querySelector('h1')).focus({ preventScroll: true });
 }
 

@@ -143,3 +143,12 @@ def test_an_answer_that_makes_no_sense_is_no_all_clear(internet, capsys):
         assert cli.main(["exposed"]) == 2
     internet[exposed.WHO_AM_I] = b"<html>log in to the Wi-Fi</html>"
     assert cli.main(["exposed"]) == 2 and "find out your address" in capsys.readouterr().out
+
+
+def test_a_companys_app_and_its_website_are_one_site(tmp_path, leaked):
+    path = export(tmp_path, "name,url,username,password\n"
+                  f"a,https://www.shop.com/,jo,{LONG}\n,android://aGFzaA==@com.shop.android/,jo,{LONG}\n"
+                  "b,https://bank.co.uk/,jo,another long password\n"
+                  ",android://aGFzaA==@uk.co.other.app/,jo,another long password\n")
+    checks, _ = logins.look(path)
+    assert [check.name for check in checks] == ["bank.co.uk (jo), uk.co.other.app (jo)"]

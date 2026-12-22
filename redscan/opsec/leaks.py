@@ -12,6 +12,7 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import NamedTuple
 
+from .base import NO_WINDOW
 from .metadata import KNOWN, CannotClean, _facts, inspect
 
 MAX_TEXT = 5 * 1024 * 1024
@@ -223,7 +224,8 @@ def _git(root: Path, *args: str) -> list[str]:
 
 def _git_text(root: Path, *args: str) -> str | None:
     try:
-        done = subprocess.run(_git(root, *args), capture_output=True, stdin=subprocess.DEVNULL)
+        done = subprocess.run(_git(root, *args), capture_output=True, stdin=subprocess.DEVNULL,
+                              creationflags=NO_WINDOW)
     except OSError:
         return None
     return done.stdout.decode("utf-8", "replace") if done.returncode == 0 else None
@@ -272,7 +274,7 @@ def _added(command: list[str], words: Iterable[str]) -> Iterator[Leak]:
         added.clear()
 
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                          stdin=subprocess.DEVNULL) as git:
+                          stdin=subprocess.DEVNULL, creationflags=NO_WINDOW) as git:
         for raw in git.stdout:
             if raw.startswith(b"\0"):
                 yield from found()

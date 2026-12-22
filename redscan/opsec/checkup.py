@@ -13,6 +13,7 @@ from . import access, connections, extensions, hijack, pc, startup, store, wifi
 from .base import Check, on_windows
 
 Found = dict[str, list[Check]]
+_COME_AND_GO = ("access", "connections")
 
 
 def listeners(said: dict) -> list[Check]:
@@ -93,6 +94,20 @@ def recall(name: str) -> tuple[Found, str]:
         return _read(store.load(name))
     except (KeyError, TypeError):
         return {}, ""
+
+
+def keep(name: str, before: Found, found: Found, failed: dict[str, str]) -> None:
+    """Remember this one under a name, with what would otherwise be news again next time: a part
+    that failed, and programs that come and go. A dangerous one that comes back is news."""
+    kept = dict(found)
+    for part, checks in before.items():
+        if part in failed:
+            kept[part] = checks
+        elif part in _COME_AND_GO and part in found:
+            now = {_same(part, check) for check in found[part]}
+            kept[part] = found[part] + [check for check in checks if check.state != "bad"
+                                        and _same(part, check) not in now]
+    store.save(name, saved(kept, failed))
 
 
 def compare(before: Found, now: Found) -> tuple[Found, Found]:

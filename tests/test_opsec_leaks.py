@@ -175,3 +175,16 @@ def test_clean_writes_a_copy_and_never_over_a_file(tmp_path, capsys):
     assert cli.main(["clean", str(photo)]) == 0
     assert photo.read_bytes() == jpeg() and b"iPhone" not in (tmp_path / "a.clean.jpg").read_bytes()
     assert cli.main(["clean", str(photo)]) == 1 and "already there" in capsys.readouterr().out
+
+
+def test_git_opens_no_window_of_its_own(repo, monkeypatch):
+    """The app has no console, so without the flag Windows would show one for every git."""
+    flags = []
+
+    class Watched(subprocess.Popen):
+        def __init__(self, command, **given):
+            flags.append(given.get("creationflags", 0))
+            super().__init__(command, **given)
+    monkeypatch.setattr(leaks.subprocess, "Popen", Watched)
+    check(repo)
+    assert flags and set(flags) == {getattr(subprocess, "CREATE_NO_WINDOW", 0)}

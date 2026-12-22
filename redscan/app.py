@@ -8,11 +8,13 @@ answers on 127.0.0.1, to requests that name it by that address and carry the win
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
 import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -34,6 +36,7 @@ POLICY = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'sel
           "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 QUIET = 180.0               # seconds; a browser lets a minimised window speak once a minute
 FROZEN = getattr(sys, "frozen", False)
+LINKS = Path("/proc/net/tcp")   # Linux lists every connection here, with whose it is
 
 
 class Field(NamedTuple):
@@ -150,6 +153,16 @@ ConvertTo-Json @{ path = $at; made = (Test-Path $at) }
 """
 
 
+def _end(job: subprocess.Popen) -> None:
+    """Stop a command and what it started: PowerShell or git would go on for minutes."""
+    if on_windows():
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(job.pid)], capture_output=True,
+                       stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
+    else:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(job.pid, signal.SIGKILL)
+
+
 def words(tool: Tool, values: dict) -> list[str]:
     """The command line for what was filled in. Nothing typed can become an option."""
     options, rest = [], []
@@ -195,7 +208,7 @@ class Window:
         program = [sys.executable] if FROZEN else [sys.executable, "-m", "redscan"]
         running = subprocess.Popen(
             [*program, *argv], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE, creationflags=NO_WINDOW,
+            stderr=subprocess.PIPE, creationflags=NO_WINDOW, start_new_session=True,
             cwd=None if FROZEN else WEB.parents[1],
             env=os.environ | {"NO_COLOR": "1", "PYTHONIOENCODING": "utf-8", "COLUMNS": "120"})
         self.jobs[job] = running
@@ -235,7 +248,7 @@ class Window:
     def stop(self, asked: dict) -> dict:
         running = self.jobs.get(str(asked.get("job", "")))
         if running:
-            running.kill()
+            _end(running)
         return {"stopped": bool(running)}
 
     def pick(self, asked: dict) -> dict:
@@ -257,14 +270,29 @@ class Handler(BaseHTTPRequestHandler):
 
     def _is_us(self) -> bool:
         # Another site can point its own name at 127.0.0.1, but its requests still carry that name.
-        return self.headers.get("Host") == f"127.0.0.1:{self.server.server_port}"
+        return self.headers.get("Host") == f"127.0.0.1:{self.server.server_port}" \
+            and self._is_yours()
+
+    def _is_yours(self) -> bool:
+        """Whether the program asking runs under your account. The key is on the browser's command
+        line, which Linux shows to every account.
+
+        shortcut: a Mac shows it too and has no such list; hand the key over in a file if anyone
+        shares a Mac with people they don't trust.
+        """
+        if not LINKS.exists():
+            return True
+        theirs, ours = f":{self.client_address[1]:04X}", f":{self.server.server_port:04X}"
+        return any(row[1].endswith(theirs) and row[2].endswith(ours) and row[7] == str(os.getuid())
+                   for row in map(str.split, LINKS.read_text().splitlines()[1:]))
 
     def _answer(self, code: int, kind: str, body: bytes) -> None:
         self.send_response(code)
         for name, value in (("Content-Type", f"{kind}; charset=utf-8"),
                             ("Content-Length", str(len(body))), ("Cache-Control", "no-store"),
                             ("Content-Security-Policy", POLICY), ("Referrer-Policy", "no-referrer"),
-                            ("X-Content-Type-Options", "nosniff")):
+                            ("X-Content-Type-Options", "nosniff"),
+                            ("Cross-Origin-Resource-Policy", "same-origin")):
             self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
@@ -371,12 +399,15 @@ def run() -> None:
     shown, opened = _open(address), time.monotonic()
     try:
         while time.monotonic() - server.window.heard < QUIET:
+            before = time.monotonic()
             time.sleep(0.5)
+            if time.monotonic() - before > 30:      # the computer slept, and the window with it
+                server.window.heard = time.monotonic()
             if shown and shown.poll() is not None:
                 if time.monotonic() - opened > 8:
                     break
                 shown = None        # a RedScan window was open already, and took this page in
     finally:
         for job in list(server.window.jobs.values()):
-            job.kill()
+            _end(job)
         server.shutdown()

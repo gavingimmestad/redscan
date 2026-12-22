@@ -6,7 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import checkup, store
+from . import checkup
 from .base import NO_WINDOW, Check, powershell
 
 TASK = "RedScan guard"
@@ -73,9 +73,7 @@ def run() -> tuple[list[Check], dict[str, str], bool]:
     """What is new since the last run, what couldn't be read, and whether this was the first."""
     before, _ = checkup.recall("guard")
     found, failed = checkup.look()
-    # A part that failed keeps what it said before, or all of it would look new next time.
-    store.save("guard", checkup.saved({**{part: before[part] for part in failed if part in before},
-                                       **found}, failed))
+    checkup.keep("guard", before, found, failed)
     return worth_telling(checkup.compare(before, found)[0]), failed, not before
 
 
