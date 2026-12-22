@@ -1,5 +1,19 @@
 # Changelog
 
+## 3.2.0 - 2026-12-22
+
+It covers what a checkup couldn't see, and takes you to where a fix is made.
+
+### Added
+- **`redscan updates`**: which programs are out of date, those that open things from the internet
+  first. The app can update them one by one.
+- **`redscan review`**: 15 questions about your accounts, money and phone, with what to do about
+  each no. The hub keeps them in view.
+- **`redscan backup`**: whether your files would survive a theft, a dead disk or ransomware.
+- **`redscan sites`**: which websites may notify you, or use your camera, microphone or location,
+  and whether a browser's warnings are off. `checkup` and `guard` include both.
+- **Open settings** in the app opens the Windows page that a fix is about.
+
 ## 3.1.0 - 2026-12-22
 
 RedScan has a window now, and looks after a computer instead of only checking it when asked.

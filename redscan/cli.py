@@ -100,6 +100,8 @@ MENU = [
     ("d", "Download", "whether a file is what it claims to be"),
     ("h", "Overview", "where you stand, and what to fix first"),
     ("t", "This computer", "every check of it at once; changes nothing"),
+    ("u", "Updates", "which programs are out of date"),
+    ("v", "Accounts", "15 questions about what no program can see"),
     ("w", "Password", "whether it is in a known breach"),
     ("a", "App", "all of this in a window, with buttons"),
     ("q", "Quit", ""),
@@ -109,7 +111,8 @@ MENU = [
 # The menu's keys for the commands in redscan.opsec, and what each asks for first.
 MENU_COMMANDS = {"f": ("check", "Folder, file or repo"), "l": ("link", "Paste the link"),
                  "m": ("mail", "Saved email"), "d": ("file", "File"), "t": ("checkup", ""),
-                 "w": ("password", ""), "h": ("hub", ""), "a": ("app", "")}
+                 "w": ("password", ""), "h": ("hub", ""), "a": ("app", ""),
+                 "u": ("updates", ""), "v": ("review", "")}
 
 
 # --- Numbers from the outside world -------------------------------------------

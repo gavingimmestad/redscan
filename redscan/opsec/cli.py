@@ -9,14 +9,16 @@ import json
 import os
 import re
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
 
 from .. import __version__
 from ..cli import Parser, build_console, build_parser
 from ..exports import _save
-from . import (COMMANDS, access, checkup, code, connections, devices, domain, download, exposed,
-               extensions, guard, hacked, hijack, hub, links, logins, mail, pc, seal, startup, wifi)
+from . import (COMMANDS, access, backup, checkup, code, connections, devices, domain, download, exposed,
+               extensions, guard, hacked, hijack, hub, links, logins, mail, pc, review, seal, sites,
+               startup, updates, wifi)
 from .base import Check, on_windows
 from .leaks import check
 from .metadata import CannotClean, cleaned, inspect
@@ -414,6 +416,36 @@ def do_logins(path: Path, offline: bool) -> Answer:
     return result._replace(code=result.code or (2 if unknown else 0))
 
 
+def do_updates() -> Answer:
+    say("Asking winget what is new...", "dim")
+    checks, ids = updates.look()
+    hub.remember("updates", updates.summary(checks))
+    result = show(checks)
+    fix = sum(check.state == "fix" for check in checks)
+    say(f"{len(checks)} programs are out of date, {fix or 'none'} of which open things from the "
+        "internet.", "bold")
+    result.data["ids"] = ids
+    return result
+
+
+def do_review(asks: bool, again: bool) -> Answer:
+    now = datetime.now()
+    if asks:
+        waiting = review.QUESTIONS if again else review.due(now)
+        if waiting:
+            say("Answer y, n, or s if it isn't for you. Enter leaves a question for later.", "dim")
+        for question in waiting:
+            say()
+            said = input(f"{question.ask} [y/n/s] ").strip().lower()[:1]
+            if said in ("y", "n", "s"):
+                review.answer(question.id, {"y": "yes", "n": "no", "s": "skip"}[said])
+        say()
+    data = review.look(now)
+    checks = review.checks(now)
+    hub.remember("review", checks)
+    return Answer(show(checks).code, data)
+
+
 def do_app(shortcut: bool) -> Answer:
     from .. import app                          # its server is slow to load, and only it needs one
 
@@ -505,6 +537,10 @@ def _parser(name: str) -> argparse.ArgumentParser:
         add("action", nargs="?", choices=("on", "off", "run"), help="run is what the daily task "
             "does; leave it out to see whether it is on")
         add("--at", default="12:00", metavar="HH:MM", help="when, for on (default 12:00)")
+    elif name == "review":
+        add("--again", action="store_true", help="ask every question again")
+    elif name == "updates":
+        parser.epilog = "It runs winget, which asks Microsoft for its list of programs."
     elif name == "devices":
         add("--name", nargs=2, metavar=("ADDRESS", "NAME"),
             help="name a device by the hardware address the list shows")
@@ -527,7 +563,8 @@ def _parser(name: str) -> argparse.ArgumentParser:
 
 
 def _run(name: str, args: argparse.Namespace) -> Answer:
-    if name in ("startup", "wifi", "access", "hijack", "connections") and not on_windows():
+    if name in ("startup", "wifi", "access", "hijack", "connections", "backup",
+                "updates") and not on_windows():
         say(f"redscan: {name} only works on Windows", "red")
         return Answer(2)
     return {
@@ -544,6 +581,8 @@ def _run(name: str, args: argparse.Namespace) -> Answer:
         "checkup": lambda: do_checkup(args.since),
         "app": lambda: do_app(args.shortcut), "hub": do_hub, "guard": lambda: do_guard(args.action, args.at),
         "connections": do_connections, "devices": lambda: do_devices(args.name),
+        "sites": lambda: show(sites.look()), "backup": lambda: show(backup.look()),
+        "updates": do_updates, "review": lambda: do_review(not args.json, args.again),
         "exposed": lambda: do_exposed(args.address),
         "logins": lambda: do_logins(args.path, args.offline),
         "hacked": lambda: do_hacked(args.days, args.to),

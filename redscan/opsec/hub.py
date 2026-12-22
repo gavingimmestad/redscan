@@ -17,9 +17,11 @@ class Area(NamedTuple):
 
 
 AREAS = {"connections": Area("Talking to the internet", 7, "redscan connections"),
+         "updates": Area("Out of date programs", 14, "redscan updates"),
          "devices": Area("Your network", 30, "redscan devices"),
          "exposed": Area("Seen from the internet", 30, "redscan exposed"),
-         "logins": Area("Your passwords", 90, "redscan logins EXPORT.csv")}
+         "logins": Area("Your passwords", 90, "redscan logins EXPORT.csv"),
+         "review": Area("Accounts and phone", 180, "redscan review")}
 _WORST = ("bad", "fix", "look", "unknown")
 
 
@@ -57,7 +59,7 @@ def build(found: checkup.Found, failed: dict[str, str], before: checkup.Found, s
               "when": "just now", "command": "redscan checkup"}]
     todo = [("checkup", check) for check in here]
     for name, area in AREAS.items():
-        if name == "connections" and not on_windows():
+        if name in ("connections", "updates") and not on_windows():
             continue
         row = {"name": name, "title": area.title, "command": area.command}
         try:

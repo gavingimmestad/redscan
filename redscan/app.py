@@ -20,12 +20,13 @@ import sys
 import threading
 import time
 import webbrowser
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
 from . import __version__
-from .opsec import hacked, store
+from .opsec import hacked, hub, places, review, store, updates
 from .opsec.base import NO_WINDOW, on_windows, powershell
 from .opsec.password import times_leaked
 
@@ -84,6 +85,12 @@ TOOLS = (
          "nothing.", "Check this computer"),
     Tool("connections", HERE, "Internet connections", "Which programs are talking to the internet "
          "right now, and who made them.", "Look now", windows=True),
+    Tool("updates", HERE, "Outdated programs", "Which programs have a newer version, the risky "
+         "ones first. It asks Microsoft's winget.", "Look for updates", windows=True),
+    Tool("backup", HERE, "Backups", "Whether your files would survive a theft, a dead disk or "
+         "ransomware.", "Look now", windows=True, part=True),
+    Tool("sites", HERE, "Website permissions", "Which websites may notify you, or use your camera, "
+         "microphone or location.", "Look now", part=True),
     Tool("startup", HERE, "Startup programs", "What starts with Windows, and who made it.",
          "Look now", windows=True, part=True),
     Tool("extensions", HERE, "Browser extensions", "What each extension in your browsers is "
@@ -106,6 +113,8 @@ TOOLS = (
          "there last time.", "Look around"),
     Tool("exposed", OUT, "Seen from outside", "What the whole internet can see of your address. "
          "It asks Cloudflare for your address and Shodan about it.", "Look me up"),
+    Tool("review", OUT, "Accounts and phone", "What no program can see. Your answers stay on this "
+         "computer.", ""),
     Tool("logins", OUT, "Saved passwords", "Which of your passwords have leaked, are used twice or "
          "are too short. Export them from your browser or password manager as CSV first, and "
          "delete that file afterwards.", "Check passwords",
@@ -199,7 +208,8 @@ class Window:
         self.jobs: dict[str, subprocess.Popen] = {}
 
     def tools(self, asked: dict) -> dict:
-        return {"version": __version__, "browse": on_windows(), "steps": hacked.STEPS, "tools": [
+        return {"version": __version__, "browse": on_windows(), "steps": hacked.STEPS,
+                "places": [phrase for phrase, _ in places.PLACES], "tools": [
             tool._asdict() | {"fields": [field._asdict() for field in tool.fields]}
             for tool in TOOLS if on_windows() or not tool.windows]}
 
@@ -258,11 +268,27 @@ class Window:
         page = store.HOME / "last-scan.html"
         return {"opened": page.exists() and webbrowser.open(page.as_uri())}
 
+    def review(self, asked: dict) -> dict:
+        return review.look(datetime.now())
+
+    def answer(self, asked: dict) -> dict:
+        review.answer(asked["id"], asked["answer"])
+        hub.remember("review", review.checks(datetime.now()))
+        return self.review(asked)
+
+    def show(self, asked: dict) -> dict:
+        places.show(asked["place"])
+        return {}
+
+    def update(self, asked: dict) -> dict:
+        updates.install(asked["id"])
+        return {}
+
     def alive(self, asked: dict) -> dict:
         return {}
 
     ASKS = {"tools": tools, "run": run, "stop": stop, "pick": pick, "report": report,
-            "alive": alive}
+            "review": review, "answer": answer, "show": show, "update": update, "alive": alive}
 
 
 class Handler(BaseHTTPRequestHandler):

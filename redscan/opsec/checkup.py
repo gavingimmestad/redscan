@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
-from . import access, connections, extensions, hijack, pc, startup, store, wifi
+from . import access, backup, connections, extensions, hijack, pc, sites, startup, store, wifi
 from .base import Check, on_windows
 
 Found = dict[str, list[Check]]
@@ -33,10 +33,11 @@ def _pc() -> list[Check]:
 
 def parts() -> dict[str, Callable[[], list[Check]]]:
     """Each part by the name of the command that shows it in full."""
-    found = {"pc": _pc, "extensions": lambda: extensions.look()[0]}
+    found = {"pc": _pc, "extensions": lambda: extensions.look()[0], "sites": sites.look}
     if on_windows():
         found |= {"startup": lambda: startup.look()[0], "hijack": hijack.look,
                   "access": lambda: access.look(90)[0], "wifi": wifi.look,
+                  "backup": backup.look,
                   # The rest come and go all day, so they would always be new.
                   "connections": lambda: [check for check in connections.look()[0]
                                           if check.state in ("bad", "look")]}

@@ -10,7 +10,7 @@ const LEAKS = { secret: ['bad', 'Secrets: replace these, then remove them'], hid
 const main = document.getElementById('main');
 const nav = document.getElementById('nav');
 const pages = {};        // what each page last showed, so that going back doesn't lose it
-let tools = {}, browse = false, steps = [];
+let tools = {}, browse = false, steps = [], places = [];
 
 // The key comes after the #, which a browser never sends. It stays with this window only.
 const given = new URLSearchParams(location.hash.slice(1)).get('key');
@@ -46,9 +46,16 @@ const wrong = (error) => el('p', { class: 'note wrong', role: 'alert' }, String(
 // The terminal writes "name: what it found". Here that is a line of its own, so it starts like one.
 const line = (text) => (/^[a-z]+[ ,]/.test(text) ? text[0].toUpperCase() + text.slice(1) : text);
 
+/** A button for something Windows does. What went wrong, if anything, takes its place. */
+const act = (label, what, about) => el('button', { class: 'act', onclick: (event) => {
+  const button = event.currentTarget;
+  ask(what, about).then(() => say(`${label}: done`)).catch((error) => button.replaceWith(wrong(error)));
+} }, label);
+
 function item(check, more) {
+  const place = places.findIndex((phrase) => (check.fix || '').includes(phrase));
   return el('li', {}, el('span', { class: `state ${check.state}` }, check.label || STATES[check.state] || check.state),
-    el('div', {}, el('h3', {}, check.name), el('p', {}, line(check.said)), check.fix && el('p', { class: 'todo' }, check.fix), more && more(check)),
+    el('div', {}, el('h3', {}, check.name), el('p', {}, line(check.said)), check.fix && el('p', { class: 'todo' }, check.fix), place >= 0 && act('Open settings', 'show', { place }), more && more(check)),
     check.go && el('button', { class: 'quiet', onclick: () => { location.hash = `#/${check.go}`; } }, 'Open'));
 }
 
@@ -62,7 +69,7 @@ function findings(checks, more, verdict) {
   const worst = open[0]?.state || 'ok';
   const sum = verdict ? VERDICT[worst] : parts.join(', ') || (checks.length ? 'Nothing wrong here' : 'Nothing found');
   say(sum);
-  const calm = rest.some((check) => check.state === 'info') ? 'more, with nothing wrong' : 'that are fine';
+  const calm = rest.some((check) => check.id) ? 'less urgent' : rest.some((check) => check.state === 'info') ? 'more, with nothing wrong' : rest.length === 1 ? 'that is fine' : 'that are fine';
   return el('section', {}, el('p', { class: `sum ${verdict ? worst : ''}` }, sum),
     open.length > 0 && el('ul', { class: 'list' }, open.map((check) => item(check, more))),
     rest.length > 0 && el('details', { open: verdict || open.length === 0 }, el('summary', {}, `${rest.length} ${calm}`), el('ul', { class: 'list' }, rest.map((check) => item(check, more)))));
@@ -123,8 +130,11 @@ function result(tool, { data, text }) {
   const parts = [];
   if (data.folder) parts.push(el('p', { class: 'note' }, `The evidence is in ${data.folder}. Write down its code, ${data.seal}, somewhere else: it proves nothing was changed.`));
   if (data.address) parts.push(el('p', { class: 'note' }, `Your address is ${data.address}. On a VPN, at school or on a phone it isn't yours alone.`));
-  const more = tool.name === 'devices' ? rename : data.talks ? (check) => { const to = data.talks[check.name] || []; return el('p', { class: 'muted' }, `Talks to ${to.slice(0, 4).join(', ')}${to.length > 4 ? ` and ${to.length - 4} more` : ''}`); } : null;
-  parts.push(findings(data.checks || [], more, ['link', 'mail', 'file'].includes(tool.name)));
+  if (data.ids) parts.push(el('p', { class: 'note' }, 'Update opens a terminal that shows what it does. Close the program first.'));
+  const more = tool.name === 'devices' ? rename : data.ids ? (check) => check.id && act('Update', 'update', { id: check.id }) : data.talks ? (check) => { const to = data.talks[check.name] || []; return el('p', { class: 'muted' }, `Talks to ${to.slice(0, 4).join(', ')}${to.length > 4 ? ` and ${to.length - 4} more` : ''}`); } : null;
+  // The button does what the command in the fix would.
+  const checks = (data.checks || []).map((check) => (data.ids && check.fix ? { ...check, fix: '', id: data.ids[check.name] } : check));
+  parts.push(findings(checks, more, ['link', 'mail', 'file'].includes(tool.name)));
   if (tool.name === 'logins') parts.push(el('p', { class: 'note' }, 'Now delete the exported file, and empty the bin: it holds every password as plain text.'));
   for (const [part, why] of Object.entries(data.failed || {})) parts.push(el('p', { class: 'note' }, `${part} couldn't be read: ${why}`));
   return el('div', {}, parts);
@@ -185,6 +195,31 @@ function toolPage(tool) {
     page.busy, page.shown];
 }
 
+/** The questions no program can answer. Each answer is kept as soon as it is given. */
+function reviewPage(tool) {
+  const page = pages.review ||= {};
+  if (!page.data) {
+    if (!page.shown) ask('review').then((said) => { page.data = said; }).catch((error) => { page.shown = wrong(error); }).finally(() => at === 'review' && show());
+    return [head(tool.title, tool.about), page.shown];
+  }
+  const all = page.data.questions, left = all.filter((one) => one.due).length, wants = all.filter((one) => one.answer === 'no').length;
+  const choose = (one, answer) => async () => {
+    try { page.data = await ask('answer', { id: one.id, answer }); delete page.shown; } catch (error) { page.shown = wrong(error); }
+    show();
+    document.getElementById(`${one.id}-${answer}`)?.focus({ preventScroll: true });
+  };
+  const row = (one) => el('li', {}, el('fieldset', { class: 'question' }, el('legend', {}, one.ask),
+    el('div', { class: 'answers' }, [['yes', 'Yes'], ['no', 'No'], ['skip', 'Not for me']].map(([answer, label]) => el('label', {},
+      el('input', { type: 'radio', name: one.id, id: `${one.id}-${answer}`, checked: one.answer === answer, onchange: choose(one, answer) }), label))),
+    one.answer === 'no' && el('p', { class: 'todo' }, `${line(one.why)}. ${one.how}`),
+    one.answer && one.due && el('p', { class: 'muted' }, 'You answered this over half a year ago. Is it still true?')));
+  const groups = [...new Set(all.map((one) => one.group))];
+  const sum = left ? `${left} of ${all.length} to answer` : wants ? `${many(wants, 'thing')} to do` : 'All in order';
+  say(sum);
+  return [head(tool.title, tool.about), page.shown, el('p', { class: 'sum' }, sum),
+    ...groups.map((group) => el('section', {}, el('h2', {}, group), el('ul', { class: 'list questions' }, all.filter((one) => one.group === group).map(row))))];
+}
+
 function hubPage() {
   const page = pages.hub ||= {}, data = page.data;
   const again = el('button', { class: 'main', disabled: !!page.job, onclick: () => run({ name: 'hub', fields: [] }, {}) }, 'Check again');
@@ -232,7 +267,7 @@ function show() {
   const moved = at !== name, kept = main.scrollTop;
   at = name;
   menu(tool ? name : 'hub');
-  main.replaceChildren(...(tool ? toolPage(tool) : hubPage()).filter(Boolean));
+  main.replaceChildren(...(name === 'review' ? reviewPage(tool) : tool ? toolPage(tool) : hubPage()).filter(Boolean));
   document.title = `${tool ? tool.title : 'Overview'} - RedScan`;
   main.scrollTop = moved ? 0 : kept;
   // What you looked at since would still say "Not yet" here.
@@ -246,6 +281,7 @@ function show() {
     tools = Object.fromEntries(said.tools.map((tool) => [tool.name, tool]));
     browse = said.browse;
     steps = said.steps;
+    places = browse ? said.places : [];
     document.getElementById('version').textContent = `Version ${said.version}. Nothing here leaves this computer unless a page says so.`;
     addEventListener('hashchange', show);
     const button = document.getElementById('menu');

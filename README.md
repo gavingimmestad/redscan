@@ -76,7 +76,7 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
 - Compares a scan with an earlier one or two saved scans with each other, or keeps
   scanning on an interval and reports ports as they open and close.
 - Writes JSON, CSV, Markdown, HTML, SARIF and JUnit, and sets exit codes for CI.
-- Has [23 commands](#files-links-and-this-computer) for the rest of your security: secrets in
+- Has [27 commands](#files-links-and-this-computer) for the rest of your security: secrets in
   a repo, holes in its packages, downloads, links, emails, domains, and this computer.
 
 ## Install
@@ -606,7 +606,9 @@ A link, an email or a download gets a plain answer: *Don't trust it*, *Be carefu
 *Nothing suspicious found*.
 
 The window is Edge, Chrome or Brave without its bars, in a profile of its own, so none of your
-extensions can read it. The page comes from redscan itself, on 127.0.0.1. It only answers that
+extensions can read it. *Open settings* opens the Windows page where a fix is made, and *Update*
+updates one program in a terminal that shows what it does. Nothing else in it changes your
+computer. The page comes from redscan itself, on 127.0.0.1. It only answers that
 window, which has a key made for it each time, so other sites and other computers can't use it, and
 it loads nothing from anywhere else. Nor can other accounts on this computer, except on a Mac: there
 someone signed in to another one could read the key while the window is open. Every button runs the
@@ -637,6 +639,8 @@ redscan connections          # which programs talk to the internet, and who made
 redscan devices              # what is on your Wi-Fi, and what wasn't there last time
 redscan exposed              # what the whole internet can see of your address
 redscan logins export.csv    # which saved passwords leaked, are used twice, or are too short
+redscan updates              # which programs are out of date, the risky ones first (Windows)
+redscan review               # 15 questions about what no program can see: accounts, phone, money
 
 redscan checkup              # everything below at once, showing only what needs a look
 redscan pc                   # how this computer is set up
@@ -653,10 +657,10 @@ exception: `guard on` adds a scheduled task, and `guard off` takes it out. `clea
 write a new file beside the old one, and `hacked` a new folder. What redscan remembers between runs
 is in `~/.redscan`; delete it to make it forget.
 
-Five ask the internet something. `password` and `logins` ask Have I Been Pwned without telling it
+Six ask the internet something. `password` and `logins` ask Have I Been Pwned without telling it
 a password, `domain` asks Google's DNS about the domain you name, `code` sends osv.dev the names
-and versions of a project's packages, and `exposed` asks Cloudflare for your address and Shodan
-about it.
+and versions of a project's packages, `exposed` asks Cloudflare for your address and Shodan about
+it, and `updates` runs winget, which downloads Microsoft's list of programs.
 
 They exit with 1 when something is wrong, 2 when something couldn't be checked, and 0 otherwise.
 `--json FILE` saves what a command found (`app`, `clean`, `seal` and `password` have nothing to
@@ -755,8 +759,8 @@ so it tries 16 common ones, and finding none proves nothing.
 
 ### hub and guard
 
-`hub` runs a checkup, puts the last result of `connections`, `devices`, `exposed` and `logins`
-beside it with its age, and lists what to fix first. It also says what is new on this computer
+`hub` runs a checkup, puts the last result of `connections`, `updates`, `devices`, `exposed`,
+`logins` and `review` beside it with its age, and lists what to fix first. It also says what is new on this computer
 since the last time you looked. `guard on` does that every day at noon, or at the time after
 `--at`, and shows a notification when something is new: a program that starts by itself, an
 extension, a trusted certificate, a key that may log in. A day without news is silent. If the
@@ -778,6 +782,30 @@ computer is off at that time, it runs once it is on again.
   address: open ports, and known holes in what answers there. Nothing is scanned when you ask. On
   a VPN, a phone or a school's network the address is shared, and so is the answer.
 
+### updates
+
+Lists the programs that winget, Windows' own package manager, knows a newer version of. Those that
+open pages, files or calls from strangers come first, such as browsers, mail, archivers and PDF
+readers: a hole in one of them can be used from afar. The rest are listed without alarm. Where the
+installed version can't be told, it says so. It installs nothing; it gives the command that does.
+
+### backup and sites
+
+- `backup` says whether OneDrive, File History or another backup program copies your files, and
+  whether Windows keeps unknown programs from changing your documents. It can't tell whether a copy
+  opens; `review` asks you.
+- `sites` lists the websites you once allowed to send notifications, or to use your camera,
+  microphone or location, in Chrome, Edge, Brave, Vivaldi, Opera and Firefox. Fake virus warnings
+  mostly come as notifications. It also says when a browser's warnings about dangerous sites are
+  off. Your history isn't read.
+
+### review
+
+Asks what no program can see: whether your email has a second step, where your recovery codes are,
+whether you could erase a lost phone, whether your bank tells you about payments. A no comes with
+the reason it matters and what to do, and shows in `hub` until it is a yes. Answers are asked for
+again after half a year. They stay in `~/.redscan` on this computer.
+
 ### logins
 
 Export your passwords from the browser or password manager as CSV, run this, and delete the file.
@@ -796,8 +824,9 @@ not everything: a clean answer is no proof.
 
 ### checkup
 
-Runs `pc`, `startup`, `extensions`, `access`, `hijack` and `wifi` together, in a few seconds, with
-what `connections` flags, and shows only what needs fixing or a look. To see what has changed on the computer:
+Runs `pc`, `startup`, `extensions`, `sites`, `backup`, `access`, `hijack` and `wifi` together, in a
+few seconds, with what `connections` flags, and shows only what needs fixing or a look. To see what
+has changed on the computer:
 
 ```bash
 redscan checkup --json before.json
@@ -864,7 +893,7 @@ pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-1,915 tests. Some of them open real TCP and UDP sockets on loopback, IPv4 and IPv6.
+1,927 tests. Some of them open real TCP and UDP sockets on loopback, IPv4 and IPv6.
 
 ## Layout
 

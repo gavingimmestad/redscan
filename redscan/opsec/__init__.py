@@ -21,9 +21,13 @@ COMMANDS = {
     "access": "what used your camera, microphone or location",
     "hijack": "whether your traffic has been redirected",
     "wifi": "which saved Wi-Fi networks are a risk",
+    "sites": "which websites may notify you, or use your camera or location",
+    "backup": "whether your files would survive a theft or ransomware",
+    "updates": "which programs are out of date, the risky ones first",
     "connections": "which programs talk to the internet, and who made them",
     "devices": "what is on your network, and what wasn't there last time",
     "exposed": "what the whole internet can see of your address",
     "logins": "a password manager's export: leaked, reused and weak passwords",
+    "review": "what no program can see: your accounts, phone and way back in",
     "password": "whether a password is in a known breach",
 }
