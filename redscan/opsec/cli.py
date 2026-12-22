@@ -9,15 +9,14 @@ import json
 import os
 import re
 import sys
-from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
 
 from .. import __version__
 from ..cli import Parser, build_console, build_parser
 from ..exports import _save
-from . import (COMMANDS, access, checkup, code, domain, download, extensions, hijack, links, mail,
-               pc, seal, startup, wifi)
+from . import (COMMANDS, access, checkup, code, connections, devices, domain, download, exposed,
+               extensions, guard, hacked, hijack, hub, links, logins, mail, pc, seal, startup, wifi)
 from .base import Check, on_windows
 from .leaks import check
 from .metadata import CannotClean, cleaned, inspect
@@ -251,9 +250,7 @@ def do_pc() -> Answer:
 def do_checkup(since: Path | None) -> Answer:
     before, when = checkup.load(since) if since else ({}, "")
     found, failed = checkup.look()
-    data = {"when": f"{datetime.now():%Y-%m-%d %H:%M}", "parts": list(found), "failed": failed,
-            "checks": [{"part": part, **check._asdict()}
-                       for part, checks in found.items() for check in checks]}
+    data = checkup.saved(found, failed)
     for part, why in failed.items():
         say(f" ?   {part}: {why}", "yellow")
     if since:
@@ -286,6 +283,155 @@ def do_checkup(since: Path | None) -> Answer:
             say()
     say(", ".join(f"{count} {name}" for name, count in counts.items()) + ".", "bold")
     return Answer(1 if counts["to fix"] else 2 if failed else 0, data)
+
+
+_AREA = {"ok": ("ok ", "green"), "look": (" ? ", "yellow"), "fix": ("FIX", "red"),
+         "never": (" - ", "dim")}
+
+
+def do_hub() -> Answer:
+    say("Looking at this computer...", "dim")
+    data = hub.look()
+    say()
+    for area in data["areas"]:
+        mark, colour = _AREA[area["state"]]
+        say(f"{mark}  {area['title']:<25}{area['said']:<28}{area['when'] or area['command']}",
+            colour)
+    for part, why in data["failed"].items():
+        say(f" ?   {part}: {why}", "yellow")
+    fields = Check._fields
+    if data["new"]:
+        say()
+        say(f"New since {data['since']}:", "bold")
+        show([Check(*(item[field] for field in fields)) for item in data["new"]])
+    if data["todo"]:
+        say()
+        say("Fix first:", "bold")
+        show([Check(*(item[field] for field in fields)) for item in data["todo"][:5]])
+        if len(data["todo"]) > 5:
+            say(f"     and {len(data['todo']) - 5} more, from the commands above", "dim")
+    say()
+    say("redscan app shows all of this in a window, with buttons.", "dim")
+    return Answer(1 if data["todo"] else 2 if data["failed"] else 0, data)
+
+
+def do_guard(action: str, at: str) -> Answer:
+    if action == "run":
+        new, failed, first = guard.run()
+        if first:
+            say("Noted how this computer is now. From the next run on, it tells what is new.")
+        elif new:
+            show(new)
+            if on_windows():
+                guard.tell(new)
+        else:
+            say("Nothing new.", "green")
+        return Answer(1 if new and not first else 2 if failed else 0,
+                      {"checks": [] if first else [check._asdict() for check in new]})
+    if not on_windows():
+        say("redscan: this only sets up Windows. Elsewhere, let cron run: redscan guard run", "red")
+        return Answer(2)
+    if action == "on":
+        if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", at):
+            raise ValueError(f"{at} isn't a time like 18:30")
+        guard.turn_on(at)
+        say(f"On. Every day at {at}, or as soon as the computer is on after that, it looks for "
+            "anything new and tells you in the corner of the screen.", "green")
+        guard.run()                                     # so there is something to compare with
+    elif action == "off":
+        say("Off." if guard.turn_off() else "It wasn't on.", "green")
+    else:
+        on = guard.is_on()
+        say(f"The daily watch is {'on' if on else 'off'}. To turn it {'off' if on else 'on'}: "
+            f"redscan guard {'off' if on else 'on'}", "bold")
+    return Answer(0)
+
+
+def do_connections() -> Answer:
+    checks, talks = connections.look()
+    hub.remember("connections", checks)
+    for check in checks:
+        if check.state != "ok":
+            show([check])
+            some = talks[check.name]
+            say(f"       It talks to {', '.join(some[:4])}"
+                f"{f' and {len(some) - 4} more' if len(some) > 4 else ''}")
+    makers: dict[str, list[str]] = {}
+    for check in checks:
+        if check.state == "ok":
+            makers.setdefault(check.said, []).append(f"{check.name} ({len(talks[check.name])})")
+    for maker, names in sorted(makers.items()):
+        say(f"ok   Signed by {maker}: {', '.join(names)}", "green")
+    say(f"{len(checks)} programs are connected to the internet right now, with how many "
+        "connections each. Video calls and some browser traffic (UDP) don't show.", "bold")
+    return Answer(1 if any(check.state == "bad" for check in checks) else 0,
+                  {"checks": [check._asdict() for check in checks], "talks": talks})
+
+
+def do_devices(name: list[str] | None) -> Answer:
+    if name:
+        devices.rename(*name)
+        say(f"{name[0]} is now called {name[1]}.", "green")
+        return Answer(0)
+    say("Asking every address on this network...", "dim")
+    checks, new = devices.look()
+    hub.remember("devices", checks)
+    result = show(checks)
+    say(f"{len(checks)} devices besides this computer, {new or 'none'} of them new.", "bold")
+    say("To name one: redscan devices --name ADDRESS NAME. To look closer: redscan its IP address.",
+        "dim")
+    return result._replace(code=1 if new else 0)
+
+
+def do_exposed(address: str | None) -> Answer:
+    checks, looked_at = exposed.look(address)
+    if not address:
+        hub.remember("exposed", checks)
+    say(f"What Shodan has seen at {looked_at}:", "bold")
+    result = show(checks)
+    say("It looks about once a week, so something you closed today can still show. On a VPN, "
+        "at school or on a phone, that address isn't yours alone.", "dim")
+    result.data["address"] = looked_at
+    return result
+
+
+def do_logins(path: Path, offline: bool) -> Answer:
+    checks, total = logins.look(path, offline)
+    result = show(checks)
+    fix = sum(check.state == "fix" for check in checks)
+    ask = sum(check.state == "look" for check in checks)
+    # Only how many: which sites you use is nobody's business, not even that folder's.
+    hub.remember("logins", [Check(state, "Passwords", f"{count} to {what}",
+                                  "redscan logins says which, from a new export.")
+                            for state, count, what in (("fix", fix, "change"),
+                                                       ("look", ask, "make longer or look at"))
+                            if count])
+    say(f"{total} logins: {fix or 'none'} to fix, {ask or 'none'} to look at.", "bold")
+    say(f"Now delete {path.name}, and empty the bin: it holds every password as plain text.",
+        "yellow")
+    unknown = any(check.state == "unknown" for check in checks)
+    return result._replace(code=result.code or (2 if unknown else 0))
+
+
+def do_hacked(days: float, where: Path) -> Answer:
+    say("First steps:", "bold")
+    for number, step in enumerate(hacked.STEPS, 1):
+        say(f"  {number}. {step}")
+    say()
+    say(f"Saving what this computer shows now, and programs new in the last {days:g} days. "
+        "This can take a minute or two...", "dim")
+    checks, kept = hacked.collect(days)
+    folder, seal_code = hacked.keep(kept, where)
+    result = show(checks[:20])
+    if len(checks) > 20:
+        say(f"     and {len(checks) - 20} more, in the evidence", "dim")
+    if not checks:
+        say("Nothing here stands out. That is no proof that nothing happened.", "bold")
+    for part, why in kept["failed"].items():
+        say(f" ?   {part}: {why}", "yellow")
+    say(f"Saved in {folder}", "green")
+    say(f"Seal code: {seal_code}. Note it somewhere else: it proves the files weren't changed.")
+    return result
 
 
 def do_password() -> int:
@@ -335,13 +481,33 @@ def _parser(name: str) -> argparse.ArgumentParser:
             help="only what is new since a checkup saved with --json; exits 1 if anything is")
     elif name == "access":
         add("--days", type=int, default=90, help="how far back to list (default 90)")
-    if name not in ("clean", "seal", "password"):
+    elif name == "guard":
+        add("action", nargs="?", choices=("on", "off", "run"), help="run is what the daily task "
+            "does; leave it out to see whether it is on")
+        add("--at", default="12:00", metavar="HH:MM", help="when, for on (default 12:00)")
+    elif name == "devices":
+        add("--name", nargs=2, metavar=("ADDRESS", "NAME"),
+            help="name a device by the hardware address the list shows")
+    elif name == "exposed":
+        add("address", nargs="?", help="another public address of yours, such as a server's")
+        parser.epilog = "It asks Cloudflare for your address and Shodan about it."
+    elif name == "logins":
+        add("path", type=Path, metavar="EXPORT.csv")
+        add("--offline", action="store_true", help="don't ask Have I Been Pwned about leaks")
+        parser.epilog = "Passwords are never shown, saved or sent: only 5 of the 40 characters " \
+                        "of each one's SHA-1."
+    elif name == "hacked":
+        add("--days", type=float, default=7, help="how far back to look for new programs "
+            "(default 7)")
+        add("--to", type=Path, default=Path("."), metavar="FOLDER",
+            help="where to keep the evidence; best a USB stick (default: here)")
+    if name not in ("clean", "seal", "password", "hacked"):
         add("--json", metavar="FILE", help="write what it found to JSON; - is standard output")
     return parser
 
 
 def _run(name: str, args: argparse.Namespace) -> Answer:
-    if name in ("startup", "wifi", "access", "hijack") and not on_windows():
+    if name in ("startup", "wifi", "access", "hijack", "connections") and not on_windows():
         say(f"redscan: {name} only works on Windows", "red")
         return Answer(2)
     return {
@@ -356,11 +522,18 @@ def _run(name: str, args: argparse.Namespace) -> Answer:
         "access": lambda: do_access(args.days), "hijack": lambda: show(hijack.look()),
         "startup": do_startup, "extensions": do_extensions, "wifi": do_wifi, "pc": do_pc,
         "checkup": lambda: do_checkup(args.since),
+        "hub": do_hub, "guard": lambda: do_guard(args.action, args.at),
+        "connections": do_connections, "devices": lambda: do_devices(args.name),
+        "exposed": lambda: do_exposed(args.address),
+        "logins": lambda: do_logins(args.path, args.offline),
+        "hacked": lambda: do_hacked(args.days, args.to),
         "password": lambda: Answer(do_password())}[name]()
 
 
 def main(argv: list[str]) -> int:
     """Run one command. ``argv`` starts with its name."""
+    if sys.stdout is None:                      # the daily watch runs without a window
+        sys.stdout = sys.stderr = open(os.devnull, "w", encoding="utf-8")
     name, *rest = argv
     parser = _parser(name)
     # A machine can be called mail or file too, and `redscan mail -p 25` used to scan it.

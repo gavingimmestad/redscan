@@ -7,7 +7,8 @@ import os
 
 import pytest
 
-from redscan.opsec import access, cli, hijack, password, pc, startup
+from redscan.opsec import (access, cli, connections, guard, hacked, hijack, password, pc,
+                           startup)
 from redscan.opsec.base import powershell
 
 GOOD = {"firewall": [{"name": "Public", "on": "True"}], "antivirus": True, "antivirus_age": 0,
@@ -204,9 +205,10 @@ def test_a_docker_login_kept_by_the_system_is_fine(tmp_path):
 
 @pytest.mark.skipif(os.name != "nt", reason="PowerShell is Windows' own")
 def test_every_question_for_windows_is_one_it_can_read():
-    asked = {module.__name__: script for module in (access, hijack, pc, startup)
-             for name, script in vars(module).items() if name in ("ASK", "_ASK")}
-    assert len(asked) == 4
+    asked = {f"{module.__name__}.{name}": script
+             for module in (access, connections, guard, hacked, hijack, pc, startup)
+             for name, script in vars(module).items() if name in ("ASK", "_ASK", "ADD", "TELL")}
+    assert len(asked) == 8
     wrong = powershell("""
 $asked = [Console]::In.ReadToEnd() | ConvertFrom-Json
 ConvertTo-Json -Compress @(foreach ($one in $asked.PSObject.Properties) {

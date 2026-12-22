@@ -6,9 +6,10 @@ import json
 import re
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 
-from . import access, extensions, hijack, pc, startup, wifi
+from . import access, connections, extensions, hijack, pc, startup, store, wifi
 from .base import Check, on_windows
 
 Found = dict[str, list[Check]]
@@ -34,7 +35,10 @@ def parts() -> dict[str, Callable[[], list[Check]]]:
     found = {"pc": _pc, "extensions": lambda: extensions.look()[0]}
     if on_windows():
         found |= {"startup": lambda: startup.look()[0], "hijack": hijack.look,
-                  "access": lambda: access.look(90)[0], "wifi": wifi.look}
+                  "access": lambda: access.look(90)[0], "wifi": wifi.look,
+                  # The rest come and go all day, so they would always be new.
+                  "connections": lambda: [check for check in connections.look()[0]
+                                          if check.state in ("bad", "look")]}
     return found
 
 
@@ -58,18 +62,37 @@ def _same(part: str, check: Check) -> tuple[str, str, str, str]:
     return part, check.state, check.name, re.sub(r"\b\d+\b", "#", check.said)
 
 
+def saved(found: Found, failed: dict[str, str]) -> dict:
+    """A checkup as JSON keeps it."""
+    return {"when": f"{datetime.now():%Y-%m-%d %H:%M}", "parts": list(found), "failed": failed,
+            "checks": [{"part": part, **check._asdict()}
+                       for part, checks in found.items() for check in checks]}
+
+
+def _read(said: dict) -> tuple[Found, str]:
+    found: Found = {name: [] for name in said["parts"]}
+    for check in said["checks"]:
+        found[check["part"]].append(Check(*(str(check[field]) for field in Check._fields)))
+    return found, str(said["when"])
+
+
 def load(path: Path) -> tuple[Found, str]:
     """A saved checkup, and when it was made."""
     try:
         said = json.loads(path.read_text("utf-8"))
         if said["command"] != "checkup":
             raise ValueError
-        found: Found = {name: [] for name in said["parts"]}
-        for check in said["checks"]:
-            found[check["part"]].append(Check(*(str(check[field]) for field in Check._fields)))
-        return found, str(said["when"])
+        return _read(said)
     except (ValueError, KeyError, TypeError):
         raise ValueError(f"{path} isn't a checkup saved with --json") from None
+
+
+def recall(name: str) -> tuple[Found, str]:
+    """The checkup that redscan kept under this name, or an empty one."""
+    try:
+        return _read(store.load(name))
+    except (KeyError, TypeError):
+        return {}, ""
 
 
 def compare(before: Found, now: Found) -> tuple[Found, Found]:

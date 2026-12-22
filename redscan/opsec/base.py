@@ -5,8 +5,14 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import subprocess
 from typing import NamedTuple
+
+
+# Where downloads and unpacked attachments land: an odd place to run a program from.
+LANDING = re.compile(r"(?i)\\(?:temp|tmp|downloads)\\")
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)      # Windows alone has it
 
 
 class Check(NamedTuple):
@@ -32,7 +38,8 @@ def powershell(script: str, given: object = None, timeout: float = 120.0):
         done = subprocess.run(
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand",
              base64.b64encode(script.encode("utf-16-le")).decode()],
-            input=json.dumps(given).encode("ascii"), capture_output=True, timeout=timeout)
+            input=json.dumps(given).encode("ascii"), capture_output=True, timeout=timeout,
+            creationflags=NO_WINDOW)
     except subprocess.TimeoutExpired:
         raise OSError("Windows took too long to answer") from None
     return json.loads(done.stdout.decode("utf-8-sig", "replace"))

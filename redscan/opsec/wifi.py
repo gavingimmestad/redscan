@@ -7,7 +7,7 @@ import tempfile
 import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
-from .base import Check
+from .base import NO_WINDOW, Check
 
 FORGET = "Settings > Network & internet > Wi-Fi > Manage known networks: forget it."
 _YOURS = "If it is yours, set the router to WPA2 or WPA3."
@@ -40,7 +40,8 @@ def look() -> list[Check]:
     with tempfile.TemporaryDirectory() as folder:
         try:
             done = subprocess.run(["netsh", "wlan", "export", "profile", f"folder={folder}"],
-                                  capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
+                                  capture_output=True, stdin=subprocess.DEVNULL, timeout=60,
+                                  creationflags=NO_WINDOW)
         except subprocess.TimeoutExpired:
             raise OSError("Windows took too long to answer") from None
         checks = [judge(path.read_text("utf-8-sig")) for path in Path(folder).glob("*.xml")]

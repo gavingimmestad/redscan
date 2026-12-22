@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import ntpath
-import re
 from datetime import datetime, timedelta, timezone
 
-from .base import Check, powershell
+from .base import LANDING, Check, powershell
 
 _NAMES = {"webcam": "Camera", "microphone": "Microphone", "location": "Location"}
 ASK = r"""
@@ -49,7 +48,7 @@ def judge(used: list[dict], now: datetime, days: int) -> tuple[list[Check], int]
         if not live and now - at > timedelta(days=days):
             older += 1
             continue
-        odd = re.search(r"(?i)\\(?:temp|tmp|downloads)\\", path)
+        odd = LANDING.search(path)
         since = f"{at.astimezone(now.tzinfo):%Y-%m-%d %H:%M}"
         said = f"{name}, right now, since {since}" if live else f"{name}, {since}"
         checks.append(Check("look" if live or odd else "info", _NAMES[what],
