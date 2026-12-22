@@ -69,6 +69,7 @@ $pyinstaller = @(
     "--icon", "assets/redscan.ico"
     "--version-file", $versionFile
     "--collect-all", "rich"
+    "--add-data", "redscan/web;redscan/web"
     # pygments' image formatter drags in Pillow (and numpy) when they are installed
     "--exclude-module", "PIL"
     "--noconfirm"

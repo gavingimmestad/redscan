@@ -98,8 +98,10 @@ MENU = [
     ("l", "Link", "where it really goes, without opening it"),
     ("m", "Email", "whether a saved one (.eml) is a trap"),
     ("d", "Download", "whether a file is what it claims to be"),
+    ("h", "Overview", "where you stand, and what to fix first"),
     ("t", "This computer", "every check of it at once; changes nothing"),
     ("w", "Password", "whether it is in a known breach"),
+    ("a", "App", "all of this in a window, with buttons"),
     ("q", "Quit", ""),
 ]
 
@@ -107,7 +109,7 @@ MENU = [
 # The menu's keys for the commands in redscan.opsec, and what each asks for first.
 MENU_COMMANDS = {"f": ("check", "Folder, file or repo"), "l": ("link", "Paste the link"),
                  "m": ("mail", "Saved email"), "d": ("file", "File"), "t": ("checkup", ""),
-                 "w": ("password", "")}
+                 "w": ("password", ""), "h": ("hub", ""), "a": ("app", "")}
 
 
 # --- Numbers from the outside world -------------------------------------------
@@ -1015,8 +1017,21 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def double_clicked() -> bool:
+    """Whether redscan.exe was opened from Explorer, and not typed in a terminal."""
+    if not getattr(sys, "frozen", False) or sys.platform != "win32":
+        return False
+    import ctypes
+
+    # Who shares this console: the exe, the one it unpacks itself into, and any shell above them.
+    seen = (ctypes.c_uint32 * 8)()
+    return 0 < ctypes.windll.kernel32.GetConsoleProcessList(seen, 8) <= 2
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    if not argv and double_clicked():
+        argv = ["app"]
     if argv and argv[0] in COMMANDS:
         from .opsec import cli as commands       # it borrows this module's parser and console
 

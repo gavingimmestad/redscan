@@ -23,16 +23,16 @@ ASK = r"""
 """
 STEPS = (
     "Cut it off: turn off Wi-Fi and pull the network cable. Leave the computer on.",
-    "Money first: if a card or bank login was used, call the number on the card now.",
+    "Money: if a card or bank login was used, call the number on the card now.",
     "From another device you trust, change your email password, then your bank's, then the rest. "
     "Sign out everywhere, and turn on two-step sign-in.",
     "Check your email account for forwarding rules and recovery addresses that aren't yours.",
     "Scan with Microsoft Defender Offline (Windows Security > Virus & threat protection > Scan "
     "options), or your own antivirus.",
-    "If anything here is BAD, or you typed a password into it since: copy your documents out, but "
-    "no programs, and reinstall. A cleaned computer is a guess, a new one isn't.",
+    "If a check here is marked bad or dangerous, or you ran something you shouldn't have: copy "
+    "your documents out, but no programs, and reinstall. Cleaning up is guesswork.",
     "Report it. In the US: ic3.gov, and identitytheft.gov if they have your details. Elsewhere: "
-    "the police. Keep the folder below for them.",
+    "the police. Keep the evidence for them.",
 )
 # What a double click starts. Elsewhere than among downloads, .js and .dll are parts of programs,
 # and installers leave a .lnk in the Start menu.

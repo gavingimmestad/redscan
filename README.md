@@ -6,6 +6,12 @@ away, which of its packages have known holes, whether an email is a trap, and wh
 this PC. Pure Python on top of [Rich](https://github.com/Textualize/rich). It uses no raw
 sockets, so it runs without admin rights on Windows, Linux and macOS.
 
+`redscan app` puts all of it [in a window](#the-app), with buttons:
+
+![The app's overview: three things to fix, what is new since last week, and where each area stands](assets/app.png)
+
+Or in the terminal:
+
 ```
 $ redscan 192.168.1.20 -p 445,2222,6379,8080 -U
 Scan report for 192.168.1.20 (nas.lan), private address
@@ -70,14 +76,14 @@ MEDIUM   2222/tcp  OpenSSH version affected by regreSSHion (CVE-2024-6387)
 - Compares a scan with an earlier one or two saved scans with each other, or keeps
   scanning on an interval and reports ports as they open and close.
 - Writes JSON, CSV, Markdown, HTML, SARIF and JUnit, and sets exit codes for CI.
-- Has [sixteen commands](#files-links-and-this-computer) for the rest of your security: secrets in
+- Has [23 commands](#files-links-and-this-computer) for the rest of your security: secrets in
   a repo, holes in its packages, downloads, links, emails, domains, and this computer.
 
 ## Install
 
 Windows: download `redscan.exe` from the
 [latest release](https://github.com/gavingimmestad/redscan/releases/latest). It is one
-self-contained file. Double-click it for a menu, or run it from a terminal. It is not
+self-contained file. Double-click it for [the app](#the-app), or run it from a terminal. It is not
 code-signed, so SmartScreen may ask first (*More info*, then *Run anyway*).
 
 With Python 3.10 or newer, on any system, `pipx` (or `pip`) puts a `redscan` command
@@ -587,6 +593,24 @@ This helps you prepare for an assessment. It doesn't replace one: most of the st
 about things no scan can see, an empty table is not a pass, and the external scans in
 requirement 11.3.2 have to come from a PCI Approved Scanning Vendor, which RedScan is not.
 
+## The app
+
+```bash
+redscan app                  # everything below, and scans, in a window
+redscan app --shortcut       # put an icon for it on the desktop (Windows)
+```
+
+The overview says how many things there are to fix, what is new since last time, and how long ago
+each area was looked at. The rest is one page for each check, with a box to fill in and a button.
+A link, an email or a download gets a plain answer: *Don't trust it*, *Be careful with it* or
+*Nothing suspicious found*.
+
+The window is Edge, Chrome or Brave without its bars, in a profile of its own, so none of your
+extensions can read it. The page comes from redscan itself, on 127.0.0.1. It only answers that
+window, which has a key made for it each time, so other sites and other computers can't use it, and
+it loads nothing from anywhere else. Every button runs the command of the same name. It stops when
+you close the window. Without one of those browsers it opens in your usual one.
+
 ## Files, links and this computer
 
 The other half of RedScan looks at what you have, not at what is on the network. Each check is
@@ -603,6 +627,15 @@ redscan link                 # where does this link really go? (paste it when as
 redscan mail message.eml     # is this email a trap?
 redscan domain example.com   # can anyone send email that looks like it comes from here?
 
+redscan hub                  # where you stand: every area, what is new, what to fix first
+redscan guard on             # a checkup every day by itself, telling you what is new (Windows)
+redscan hacked               # what to do first when something is wrong, with evidence kept
+
+redscan connections          # which programs talk to the internet, and who made them (Windows)
+redscan devices              # what is on your Wi-Fi, and what wasn't there last time
+redscan exposed              # what the whole internet can see of your address
+redscan logins export.csv    # which saved passwords leaked, are used twice, or are too short
+
 redscan checkup              # everything below at once, showing only what needs a look
 redscan pc                   # how this computer is set up
 redscan startup              # what starts with Windows, and who made it (Windows)
@@ -613,13 +646,19 @@ redscan wifi                 # which saved Wi-Fi networks are a risk (Windows)
 redscan password             # whether a password is in a known breach
 ```
 
-None of them changes your files or settings, and none needs administrator rights. `clean` and
-`seal` write a new file beside the old one. Three ask the internet something: `password` asks
-Have I Been Pwned without telling it the password, `domain` asks Google's DNS about the domain
-you name, and `code` sends osv.dev the names and versions of a project's packages.
+None of them changes your files or settings, and none needs administrator rights, with one
+exception: `guard on` adds a scheduled task, and `guard off` takes it out. `clean` and `seal`
+write a new file beside the old one, and `hacked` a new folder. What redscan remembers between runs
+is in `~/.redscan`; delete it to make it forget.
+
+Five ask the internet something. `password` and `logins` ask Have I Been Pwned without telling it
+a password, `domain` asks Google's DNS about the domain you name, `code` sends osv.dev the names
+and versions of a project's packages, and `exposed` asks Cloudflare for your address and Shodan
+about it.
 
 They exit with 1 when something is wrong, 2 when something couldn't be checked, and 0 otherwise.
-`--json FILE` saves what a command found (`clean`, `seal` and `password` have nothing to save).
+`--json FILE` saves what a command found (`app`, `clean`, `seal` and `password` have nothing to
+save).
 A machine on your network that is called `mail` or `file` can still be scanned: put its name
 after an option, as in `redscan -p 25 mail`.
 
@@ -712,10 +751,51 @@ its DNS answers are signed (DNSSEC), and who may make certificates for it (CAA).
 you own, or on one an email claims to be from. DKIM keys can only be found by guessing their names,
 so it tries 16 common ones, and finding none proves nothing.
 
+### hub and guard
+
+`hub` runs a checkup, puts the last result of `connections`, `devices`, `exposed` and `logins`
+beside it with its age, and lists what to fix first. It also says what is new on this computer
+since the last time you looked. `guard on` does that every day at noon, or at the time after
+`--at`, and shows a notification when something is new: a program that starts by itself, an
+extension, a trusted certificate, a key that may log in. A day without news is silent. If the
+computer is off at that time, it runs once it is on again.
+
+### connections, devices and exposed
+
+- `connections` lists the programs connected to the internet right now, with the company that
+  signed each. It flags those that are unsigned, changed since they were signed, running from
+  Downloads or a temporary folder, or using a port that miners and break-in tools like, and
+  Windows' own tools that run whatever they are told. Windows doesn't say where its services run
+  from, and doesn't show who is at the other end of UDP, which video calls and some browser traffic
+  use.
+- `devices` asks each of the 254 addresses around yours, so use it at home and not on a network
+  that isn't yours. It remembers the hardware address of each device and says which are new.
+  `redscan devices --name ADDRESS NAME` gives one a name. Phones make up an address for each
+  network, and can change it.
+- `exposed` shows what Shodan, which scans the whole internet about once a week, has seen at your
+  address: open ports, and known holes in what answers there. Nothing is scanned when you ask. On
+  a VPN, a phone or a school's network the address is shared, and so is the answer.
+
+### logins
+
+Export your passwords from the browser or password manager as CSV, run this, and delete the file.
+It says which ones are in known breaches, are used on more than one site, or are shorter than 12
+characters. It knows the columns of Chrome, Edge, Firefox, Safari, Bitwarden, 1Password, LastPass,
+Dashlane, Proton Pass and KeePass. Passwords are never shown, saved or sent: only the first 5 of
+the 40 characters of each one's SHA-1 are, and `--offline` keeps those here too.
+
+### hacked
+
+Prints what to do first, then saves what may be gone tomorrow in a new folder: running programs and
+their commands, connections, names looked up, what the antivirus found, a full checkup, and the
+programs and scripts that arrived in the last 7 days (`--days`), each with its fingerprint. The
+folder is sealed, so you can prove later that nothing in it was changed. It finds what stands out,
+not everything: a clean answer is no proof.
+
 ### checkup
 
-Runs `pc`, `startup`, `extensions`, `access`, `hijack` and `wifi` together, in a few seconds, and
-shows only what needs fixing or a look. To see what has changed on the computer:
+Runs `pc`, `startup`, `extensions`, `access`, `hijack` and `wifi` together, in a few seconds, with
+what `connections` flags, and shows only what needs fixing or a look. To see what has changed on the computer:
 
 ```bash
 redscan checkup --json before.json
@@ -768,7 +848,8 @@ The binary lands in `dist/redscan.exe`, with the icon and a version resource rea
 `redscan/__init__.py`. On Linux or macOS:
 
 ```bash
-pyinstaller --onefile --name redscan --console --collect-all rich run_redscan.py
+pyinstaller --onefile --name redscan --console --collect-all rich \
+  --add-data redscan/web:redscan/web run_redscan.py
 ```
 
 GitHub Actions runs the tests and builds the exe on every push. Pushing a `v*` tag
@@ -781,7 +862,7 @@ pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-1,818 tests. Some of them open real TCP and UDP sockets on loopback, IPv4 and IPv6.
+1,901 tests. Some of them open real TCP and UDP sockets on loopback, IPv4 and IPv6.
 
 ## Layout
 
@@ -801,6 +882,8 @@ redscan/
   compare.py  reading exports back for --baseline and --diff
   nuke.py     the --nuke animation
   theme.py    output styles
+  app.py      the window: a page this computer serves to itself, and who may use it
+  web/        that page
   opsec/      the commands for files, links and this computer: one module each, cli.py to run
               them, and base.py for what they share
 tests/

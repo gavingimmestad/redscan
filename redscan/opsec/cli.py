@@ -402,7 +402,7 @@ def do_logins(path: Path, offline: bool) -> Answer:
     ask = sum(check.state == "look" for check in checks)
     # Only how many: which sites you use is nobody's business, not even that folder's.
     hub.remember("logins", [Check(state, "Passwords", f"{count} to {what}",
-                                  "redscan logins says which, from a new export.")
+                                  "Check a new export of them to see which.")
                             for state, count, what in (("fix", fix, "change"),
                                                        ("look", ask, "make longer or look at"))
                             if count])
@@ -411,6 +411,20 @@ def do_logins(path: Path, offline: bool) -> Answer:
         "yellow")
     unknown = any(check.state == "unknown" for check in checks)
     return result._replace(code=result.code or (2 if unknown else 0))
+
+
+def do_app(shortcut: bool) -> Answer:
+    from .. import app                          # its server is slow to load, and only it needs one
+
+    if shortcut:
+        if not on_windows():
+            say("redscan: the icon is for Windows. Elsewhere: redscan app", "red")
+            return Answer(2)
+        say(f"Added {app.add_shortcut()}", "green")
+        return Answer(0)
+    say("RedScan is open in its own window. Close it, or press Ctrl+C here, to stop.")
+    app.run()
+    return Answer(0)
 
 
 def do_hacked(days: float, where: Path) -> Answer:
@@ -431,6 +445,8 @@ def do_hacked(days: float, where: Path) -> Answer:
         say(f" ?   {part}: {why}", "yellow")
     say(f"Saved in {folder}", "green")
     say(f"Seal code: {seal_code}. Note it somewhere else: it proves the files weren't changed.")
+    result.data.update(steps=hacked.STEPS, folder=str(folder), seal=seal_code,
+                       failed=kept["failed"])
     return result
 
 
@@ -481,6 +497,8 @@ def _parser(name: str) -> argparse.ArgumentParser:
             help="only what is new since a checkup saved with --json; exits 1 if anything is")
     elif name == "access":
         add("--days", type=int, default=90, help="how far back to list (default 90)")
+    elif name == "app":
+        add("--shortcut", action="store_true", help="put an icon for it on the desktop instead")
     elif name == "guard":
         add("action", nargs="?", choices=("on", "off", "run"), help="run is what the daily task "
             "does; leave it out to see whether it is on")
@@ -501,7 +519,7 @@ def _parser(name: str) -> argparse.ArgumentParser:
             "(default 7)")
         add("--to", type=Path, default=Path("."), metavar="FOLDER",
             help="where to keep the evidence; best a USB stick (default: here)")
-    if name not in ("clean", "seal", "password", "hacked"):
+    if name not in ("app", "clean", "seal", "password"):
         add("--json", metavar="FILE", help="write what it found to JSON; - is standard output")
     return parser
 
@@ -522,7 +540,7 @@ def _run(name: str, args: argparse.Namespace) -> Answer:
         "access": lambda: do_access(args.days), "hijack": lambda: show(hijack.look()),
         "startup": do_startup, "extensions": do_extensions, "wifi": do_wifi, "pc": do_pc,
         "checkup": lambda: do_checkup(args.since),
-        "hub": do_hub, "guard": lambda: do_guard(args.action, args.at),
+        "app": lambda: do_app(args.shortcut), "hub": do_hub, "guard": lambda: do_guard(args.action, args.at),
         "connections": do_connections, "devices": lambda: do_devices(args.name),
         "exposed": lambda: do_exposed(args.address),
         "logins": lambda: do_logins(args.path, args.offline),

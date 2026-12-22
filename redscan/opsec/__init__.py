@@ -10,6 +10,7 @@ COMMANDS = {
     "link": "where a link really goes, without opening it",
     "mail": "whether a saved email (.eml) is a trap",
     "domain": "whether anyone can fake email from a domain",
+    "app": "all of this in a window, with buttons",
     "hub": "where you stand: everything at once, and what to fix first",
     "guard": "a checkup every day by itself, which tells you what is new",
     "hacked": "what to do first when something is wrong, with the evidence kept",

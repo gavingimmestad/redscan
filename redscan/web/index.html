@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RedScan</title>
+  <link rel="icon" href="/icon.svg">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to the page</a>
+  <aside>
+    <div class="top">
+      <a class="brand" href="#/hub"><img src="/icon.svg" alt="" width="30" height="30"><span>RedScan</span></a>
+      <button id="menu" aria-expanded="false" aria-controls="nav">Menu</button>
+    </div>
+    <nav id="nav" aria-label="Tools"></nav>
+    <div id="urgent"></div>
+    <p id="version"></p>
+  </aside>
+  <main id="main" tabindex="-1"></main>
+  <div id="status" class="hidden-text" role="status"></div>
+  <noscript>RedScan's window needs JavaScript. The terminal doesn't: redscan --help.</noscript>
+  <script src="/app.js"></script>
+</body>
+</html>
