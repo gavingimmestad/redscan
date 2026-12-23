@@ -31,6 +31,24 @@ from . import __version__
 IS_WINDOWS = platform.system().lower().startswith("win")
 _NO_WINDOW = 0x08000000 if IS_WINDOWS else 0
 
+
+def program(name: str) -> str:
+    """Where a program really is. Raises FileNotFoundError when it is nowhere.
+
+    Given only its name, Windows looks beside redscan.exe and in the current folder before its own.
+    Those are Downloads, or a folder being checked: a powershell.exe or git.exe there would run.
+    """
+    if not IS_WINDOWS:
+        return name
+    system = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
+    for folder in (system, os.path.join(system, "WindowsPowerShell", "v1.0"),
+                   *os.environ.get("PATH", "").split(os.pathsep)):
+        path = os.path.join(folder.strip('"'), f"{name}.exe")
+        if os.path.isabs(path) and os.path.isfile(path):
+            return path
+    raise FileNotFoundError(f"{name} isn't on this computer")
+
+
 # A hand-picked list of the ports that actually tell you something.
 TOP_PORTS: tuple[int, ...] = (
     21, 22, 23, 25, 53, 67, 69, 80, 81, 88, 110, 111, 123, 135, 137, 139, 143,
@@ -256,7 +274,7 @@ _WIN6_TIME = re.compile(r"[=<]\s*(\d+)\s*[^\s=<\d,()]*\s*$", re.MULTILINE)
 
 def _ping_command(ip: str, timeout_ms: int) -> list[str]:
     if IS_WINDOWS:
-        return ["ping", "-n", "1", "-w", str(timeout_ms), ip]
+        return [program("ping"), "-n", "1", "-w", str(timeout_ms), ip]
     wait = max(1, round(timeout_ms / 1000))
     # -W is seconds on Linux; macOS spells the overall deadline -t, and its ping is
     # IPv4 only, with ping6 beside it and no deadline flag (the subprocess timeout serves).

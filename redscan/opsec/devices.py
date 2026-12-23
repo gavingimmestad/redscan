@@ -27,7 +27,7 @@ def _table() -> str:
     if linux.exists():
         return linux.read_text()
     try:
-        return subprocess.run(["arp", "-a"], capture_output=True, timeout=30, text=True,
+        return subprocess.run([net.program("arp"), "-a"], capture_output=True, timeout=30, text=True,
                               errors="replace", stdin=subprocess.DEVNULL,
                               creationflags=NO_WINDOW).stdout
     except subprocess.TimeoutExpired:

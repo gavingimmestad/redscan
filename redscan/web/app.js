@@ -155,12 +155,11 @@ function result(tool, { data, text }) {
 
 // --- Running -------------------------------------------------------------------------
 
-let last = 0;
 /** Runs one tool with a clock and a Stop button, and keeps its answer for when you come back. */
 async function run(tool, values) {
   const page = pages[tool.name] ||= {};
   if (page.job) return;
-  Object.assign(page, { values, job: String(++last), shown: null });
+  Object.assign(page, { values, job: crypto.randomUUID(), shown: null });
   const clock = el('span', {}, 'Working...'), since = Date.now();
   page.busy = el('div', { class: 'working' }, el('span', { class: 'spin' }), clock, el('button', { onclick: () => { page.stopped = true; ask('stop', { job: page.job }); } }, 'Stop'));
   const ticking = setInterval(() => { clock.textContent = `Working... ${Math.round((Date.now() - since) / 1000)} s`; }, 1000);

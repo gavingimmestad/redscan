@@ -7,6 +7,7 @@ import tempfile
 import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
+from ..net import program
 from .base import NO_WINDOW, Check
 
 FORGET = "Settings > Network & internet > Wi-Fi > Manage known networks: forget it."
@@ -39,7 +40,7 @@ def look() -> list[Check]:
     """Every saved network. The passwords stay encrypted: they are never asked for."""
     with tempfile.TemporaryDirectory() as folder:
         try:
-            done = subprocess.run(["netsh", "wlan", "export", "profile", f"folder={folder}"],
+            done = subprocess.run([program("netsh"), "wlan", "export", "profile", f"folder={folder}"],
                                   capture_output=True, stdin=subprocess.DEVNULL, timeout=60,
                                   creationflags=NO_WINDOW)
         except subprocess.TimeoutExpired:

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import os
+import re
 import socket
 import subprocess
 import threading
 import time
 from contextlib import contextmanager
+from pathlib import Path
 
 import pytest
 
@@ -503,3 +506,28 @@ def test_identify_without_a_banner_falls_back_to_the_port(monkeypatch):
 def test_an_ssh_server_on_an_odd_port_is_called_ssh():
     with service(b"SSH-2.0-OpenSSH_9.9\r\n") as port:
         assert net.probe_port("127.0.0.1", port).service == "ssh"
+
+
+@pytest.mark.skipif(not net.IS_WINDOWS, reason="only Windows looks in the current folder first")
+def test_a_program_planted_in_this_folder_is_never_the_one_that_runs(tmp_path, monkeypatch):
+    """Nor one beside redscan.exe: with a full path, Windows doesn't look around."""
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    for folder, name in ((tmp_path, "ping"), (tmp_path, "powershell"), (tmp_path, "mine"),
+                         (tools, "mine"), (tools, "ping")):
+        (folder / f"{name}.exe").write_bytes(b"")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", os.pathsep.join(["", ".", str(tools)]))
+    system = os.path.join(os.environ["SystemRoot"], "System32").lower()
+    for name in ("ping", "powershell", "netsh", "arp", "schtasks", "taskkill", "cmd"):
+        assert net.program(name).lower().startswith(system)
+    assert net.program("mine") == str(tools / "mine.exe")
+    with pytest.raises(FileNotFoundError):
+        net.program("nowhere")
+
+
+def test_no_program_is_started_by_its_bare_name():
+    folder = Path(net.__file__).parent
+    code = "".join(path.read_text("utf-8") for path in folder.rglob("*.py"))
+    started = re.findall(r'(?:run|Popen)\(\s*\["([^"]+)"', code)
+    assert started == [] and re.findall(r'return \["(\w+)"', code) == ["ping6", "ping", "ping"]

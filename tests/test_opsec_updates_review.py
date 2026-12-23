@@ -1,9 +1,11 @@
 """Outdated programs, backups, website permissions, and the questions no program can answer."""
 
 import json
+import os
 import re
 import sqlite3
 import subprocess
+import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -59,7 +61,7 @@ def test_programs_that_open_things_from_the_internet_come_first():
 
 
 def winget(monkeypatch, out, code=0):
-    monkeypatch.setattr(updates.shutil, "which", lambda name: "winget.exe")
+    monkeypatch.setattr(updates, "program", lambda name: f"{name}.exe")
     monkeypatch.setattr(updates.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(
         a[0], code, out.encode("utf-8"), b""))
 
@@ -78,8 +80,17 @@ def test_when_winget_fails_it_does_not_say_all_is_well(monkeypatch, capsys):
     winget(monkeypatch, "Failed when searching source: winget\r\n", 0x8a15000f)
     assert cli.main(["updates"]) == 2
     assert "Failed when searching source" in capsys.readouterr().out
-    monkeypatch.setattr(updates.shutil, "which", lambda name: None)
+    for listed in (table(("App", "Maker.App", "1", "2"), headings=("All", "in", "one", "column"))
+                   .replace("Maker.App", "an id?"), "Name Id\r\n" + "-" * 40 + "\r\nApp Maker.App"):
+        winget(monkeypatch, listed, 0)                      # a list, but none that can be read
+        assert cli.main(["updates"]) == 2
+        assert "No program is out of date" not in capsys.readouterr().out
+
+    def nowhere(name):
+        raise FileNotFoundError
+    monkeypatch.setattr(updates, "program", nowhere)
     assert cli.main(["updates"]) == 2
+    assert "Microsoft Store" in capsys.readouterr().out
     assert "updates" not in store.load("hub")
 
 
@@ -185,8 +196,13 @@ def test_a_broken_profile_does_not_hide_the_others(tmp_path):
                 "http://a.example:80,*": {"setting": 1}}}}}}))):
         (tmp_path / name).mkdir()
         (tmp_path / name / "Preferences").write_text(text, "utf-8")
-    assert [check.name for check in sites.look({"Edge": tmp_path})] == [
-        "http://a.example:80 (Edge)"]
+    assert [(check.state, check.name) for check in sites.look({"Edge": tmp_path})] == [
+        ("unknown", "What sites may do (Edge)"), ("look", "http://a.example:80 (Edge)")]
+
+
+def test_no_permission_at_all_is_said_and_not_left_blank(monkeypatch, capsys):
+    monkeypatch.setattr(sites, "look", lambda: [])
+    assert cli.main(["sites"]) == 0 and "No website may" in capsys.readouterr().out
 
 
 # --- review ----------------------------------------------------------------------------
@@ -206,6 +222,20 @@ def test_each_question_is_asked_until_it_is_answered(monkeypatch, capsys):
     asked.clear()
     cli.main(["review", "--again"])
     assert len(asked) == len(review.QUESTIONS)
+
+
+def test_stopping_halfway_keeps_the_answers_and_tells_the_hub(monkeypatch):
+    said = iter(["n"])
+
+    def stop(text):
+        try:
+            return next(said)
+        except StopIteration:
+            raise KeyboardInterrupt from None
+    monkeypatch.setattr("builtins.input", stop)
+    assert cli.main(["review"]) == 130
+    assert [check["name"] for check in store.load("hub")["review"]["checks"]] == [
+        "Second step on your email", "Questions to answer"]
 
 
 def test_a_no_reaches_the_hub_and_json_never_asks(monkeypatch, capsys):
@@ -254,6 +284,9 @@ def test_only_pages_from_the_list_open(monkeypatch):
     assert opened == []
     places.show(0)
     assert opened == ["ms-settings:network-wifisettings"]
+    monkeypatch.setenv("SystemRoot", "C:\\Windows")
+    places.show([page for _, page in places.PLACES].index("netplwiz.exe"))
+    assert opened[1] == os.path.join("C:\\Windows", "System32", "netplwiz.exe")   # and no other one
 
 
 def test_the_checkup_has_the_new_parts(monkeypatch):
@@ -272,6 +305,19 @@ def test_the_app_keeps_each_answer_and_tells_the_hub():
     assert [check["name"] for check in kept] == ["Second step on your email", "Questions to answer"]
     with pytest.raises(ValueError):
         window.answer({"id": "mail", "answer": "perhaps"})
+
+
+def test_answers_that_come_at_once_are_all_kept(window):  # noqa: F811
+    codes = []
+
+    def say(one):
+        codes.append(window("POST", "/api/answer", {"id": one.id, "answer": "yes"})[0])
+    together = [threading.Thread(target=say, args=(one,)) for one in review.QUESTIONS]
+    for thread in together:
+        thread.start()
+    for thread in together:
+        thread.join()
+    assert codes == [200] * len(review.QUESTIONS) and review.due(datetime.now()) == []
 
 
 def test_the_app_opens_only_the_pages_on_its_list(window, monkeypatch):  # noqa: F811
@@ -315,8 +361,8 @@ def test_only_an_update_that_redscan_listed_can_be_started(window, listed):  # n
     assert listed == []
     assert window("POST", "/api/update", {"id": "RARLab.WinRAR"})[0] == 200
     # The name, which its maker chose, is nowhere in it.
-    assert listed == [["cmd.exe", "/k", "winget", "upgrade", "--id", "RARLab.WinRAR", "--exact",
-                       "--source", "winget"]]
+    assert [argv[1:] for argv in listed] == [["/k", "winget", "upgrade", "--id", "RARLab.WinRAR",
+                                              "--exact", "--source", "winget"]]
 
 
 def test_before_it_looked_there_is_nothing_to_update(window, monkeypatch):  # noqa: F811

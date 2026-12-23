@@ -12,6 +12,7 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import NamedTuple
 
+from ..net import program
 from .base import NO_WINDOW
 from .metadata import KNOWN, CannotClean, _facts, inspect
 
@@ -219,13 +220,19 @@ def scan_file(path: Path, where: str, words: Iterable[str] = ()) -> tuple[list[L
 
 def _git(root: Path, *args: str) -> list[str]:
     # fsmonitor is a program the repository's own config can name; it must not run here.
-    return ["git", "-c", "core.fsmonitor=false", "-c", "core.quotepath=off", "-C", str(root), *args]
+    return [program("git"), "-c", "core.fsmonitor=false", "-c", "core.quotepath=off", "-C", str(root), *args]
+
+
+def _alone() -> dict[str, str]:
+    """The environment for git. A repository can say that a part of it is elsewhere, and which
+    program git has to run to fetch it. It may talk to nobody."""
+    return os.environ | {"GIT_ALLOW_PROTOCOL": "none", "GIT_NO_LAZY_FETCH": "1"}
 
 
 def _git_text(root: Path, *args: str) -> str | None:
     try:
         done = subprocess.run(_git(root, *args), capture_output=True, stdin=subprocess.DEVNULL,
-                              creationflags=NO_WINDOW)
+                              env=_alone(), creationflags=NO_WINDOW)
     except OSError:
         return None
     return done.stdout.decode("utf-8", "replace") if done.returncode == 0 else None
@@ -256,7 +263,7 @@ def _history(root: Path, words: Iterable[str]) -> Iterator[Leak]:
     read every blob with git cat-file if photos deleted from a repository start to matter.
     """
     changes = ("-p", "-U0", "--text", "--no-color", "--no-ext-diff", "--no-textconv",
-               "--no-renames", "--src-prefix=a/", "--dst-prefix=b/")
+               "--no-renames", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/")
     yield from _added(_git(root, "log", "--all", *changes, "--no-show-signature",
                            "--format=%x00%h%n%B", "--", "."), words)
     yield from _added(_git(root, "diff", "--cached", *changes, "--", "."), words)
@@ -274,7 +281,8 @@ def _added(command: list[str], words: Iterable[str]) -> Iterator[Leak]:
         added.clear()
 
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                          stdin=subprocess.DEVNULL, creationflags=NO_WINDOW) as git:
+                          stdin=subprocess.DEVNULL, env=_alone(),
+                          creationflags=NO_WINDOW) as git:
         for raw in git.stdout:
             if raw.startswith(b"\0"):
                 yield from found()

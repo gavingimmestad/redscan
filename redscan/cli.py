@@ -8,6 +8,7 @@ import contextlib
 import difflib
 import io
 import ipaddress
+import os
 import re
 import socket
 import sys
@@ -1033,6 +1034,7 @@ def double_clicked() -> bool:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    os.environ["NoDefaultCurrentDirectoryInExePath"] = "1"      # see net.program; cmd.exe heeds it
     if not argv and double_clicked():
         argv = ["app"]
     if argv and argv[0] in COMMANDS:

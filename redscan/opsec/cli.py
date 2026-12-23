@@ -427,17 +427,27 @@ def do_updates() -> Answer:
     return result
 
 
+def do_sites() -> Answer:
+    checks = sites.look()
+    if not checks:
+        say("No website may notify you, or use your camera, microphone or location.", "green")
+    return show(checks)
+
+
 def do_review(asks: bool, again: bool) -> Answer:
     now = datetime.now()
     if asks:
         waiting = review.QUESTIONS if again else review.due(now)
         if waiting:
             say("Answer y, n, or s if it isn't for you. Enter leaves a question for later.", "dim")
-        for question in waiting:
-            say()
-            said = input(f"{question.ask} [y/n/s] ").strip().lower()[:1]
-            if said in ("y", "n", "s"):
-                review.answer(question.id, {"y": "yes", "n": "no", "s": "skip"}[said])
+        try:
+            for question in waiting:
+                say()
+                said = input(f"{question.ask} [y/n/s] ").strip().lower()[:1]
+                if said in ("y", "n", "s"):
+                    review.answer(question.id, {"y": "yes", "n": "no", "s": "skip"}[said])
+        finally:                                    # stopping halfway keeps the answers so far
+            hub.remember("review", review.checks(now))
         say()
     data = review.look(now)
     checks = review.checks(now)
@@ -580,7 +590,7 @@ def _run(name: str, args: argparse.Namespace) -> Answer:
         "checkup": lambda: do_checkup(args.since),
         "app": lambda: do_app(args.shortcut), "hub": do_hub, "guard": lambda: do_guard(args.action, args.at),
         "connections": do_connections, "devices": lambda: do_devices(args.name),
-        "sites": lambda: show(sites.look()), "backup": lambda: show(backup.look()),
+        "sites": do_sites, "backup": lambda: show(backup.look()),
         "updates": do_updates, "review": lambda: do_review(not args.json, args.again),
         "exposed": lambda: do_exposed(args.address),
         "logins": lambda: do_logins(args.path, args.offline),

@@ -25,7 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-from . import __version__
+from . import __version__, net
 from .opsec import hacked, hub, places, review, store, updates
 from .opsec.base import NO_WINDOW, on_windows, powershell
 from .opsec.password import times_leaked
@@ -173,7 +173,7 @@ ConvertTo-Json @{ path = $at; made = (Test-Path $at) }
 def _end(job: subprocess.Popen) -> None:
     """Stop a command and what it started: PowerShell or git would go on for minutes."""
     if on_windows():
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(job.pid)], capture_output=True,
+        subprocess.run([net.program("taskkill"), "/T", "/F", "/PID", str(job.pid)], capture_output=True,
                        stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
     else:
         with contextlib.suppress(ProcessLookupError):
@@ -216,6 +216,7 @@ class Window:
         self.key = secrets.token_urlsafe(32)
         self.heard = time.monotonic()
         self.jobs: dict[str, subprocess.Popen] = {}
+        self.answering = threading.RLock()      # each question asks in a thread of its own
         self.listed: set[str] = set()           # the updates it showed, and so may start
 
     def tools(self, asked: dict) -> dict:
@@ -283,12 +284,14 @@ class Window:
         return {"opened": page.exists() and webbrowser.open(page.as_uri())}
 
     def review(self, asked: dict) -> dict:
-        return review.look(datetime.now())
+        with self.answering:
+            return review.look(datetime.now())
 
     def answer(self, asked: dict) -> dict:
-        review.answer(asked["id"], asked["answer"])
-        hub.remember("review", review.checks(datetime.now()))
-        return self.review(asked)
+        with self.answering:
+            review.answer(asked["id"], asked["answer"])
+            hub.remember("review", review.checks(datetime.now()))
+            return self.review(asked)
 
     def show(self, asked: dict) -> dict:
         places.show(asked["place"])

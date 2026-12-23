@@ -177,6 +177,38 @@ def test_clean_writes_a_copy_and_never_over_a_file(tmp_path, capsys):
     assert cli.main(["clean", str(photo)]) == 1 and "already there" in capsys.readouterr().out
 
 
+def test_a_repository_cannot_have_git_fetch_with_a_program_of_its_choice(repo, tmp_path_factory):
+    """One that says a file of it is elsewhere, and names the program that would get it."""
+    proof = tmp_path_factory.mktemp("proof") / "ran"
+    for item in (repo / ".git" / "objects").glob("??/*"):
+        if subprocess.run(["git", "-C", str(repo), "cat-file", "-t", item.parent.name + item.name],
+                          capture_output=True).stdout == b"blob\n":
+            item.chmod(0o600)
+            item.unlink()
+    for name, value in (("core.repositoryformatversion", "1"), ("remote.origin.promisor", "true"),
+                        ("extensions.partialClone", "origin"),
+                        ("remote.origin.url", "ssh://example.invalid/x"),
+                        ("core.sshCommand", f"echo ran > '{proof.as_posix()}' #")):
+        git(repo, "config", name, value)
+    assert [where for where, _ in check(repo)[1]["unread"]] == ["commit history"]
+    assert not proof.exists()
+
+
+def test_a_submodule_cannot_have_git_run_its_own_diff_program(tmp_path, tmp_path_factory):
+    proof, part = tmp_path_factory.mktemp("proof") / "ran", tmp_path / "part"
+    part.mkdir()
+    for folder in (part, tmp_path):
+        git(folder, "init")
+    for text in ("one", "two"):
+        (part / "f").write_text(text)
+        for folder in (part, tmp_path):
+            git(folder, "add", ".")
+            git(folder, "commit", "-m", text)
+    git(tmp_path, "config", "diff.submodule", "diff")
+    git(part, "config", "diff.external", f"echo ran > '{proof.as_posix()}' #")
+    assert check(tmp_path)[1]["history"] and not proof.exists()
+
+
 def test_git_opens_no_window_of_its_own(repo, monkeypatch):
     """The app has no console, so without the flag Windows would show one for every git."""
     flags = []

@@ -9,6 +9,8 @@ import re
 import subprocess
 from typing import NamedTuple
 
+from ..net import program
+
 
 # Where downloads and unpacked attachments land: an odd place to run a program from.
 LANDING = re.compile(r"(?i)\\(?:temp|tmp|downloads)\\")
@@ -36,7 +38,7 @@ def powershell(script: str, given: object = None, timeout: float = 120.0):
               "[Console]::OutputEncoding = [Text.Encoding]::UTF8\n" + script)
     try:
         done = subprocess.run(
-            ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand",
+            [program("powershell"), "-NoProfile", "-NonInteractive", "-EncodedCommand",
              base64.b64encode(script.encode("utf-16-le")).decode()],
             input=json.dumps(given).encode("ascii"), capture_output=True, timeout=timeout,
             creationflags=NO_WINDOW)

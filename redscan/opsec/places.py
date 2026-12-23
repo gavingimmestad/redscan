@@ -26,4 +26,7 @@ PLACES = (("Manage known networks", "ms-settings:network-wifisettings"),
 def show(number: object) -> None:
     if type(number) is not int or not 0 <= number < len(PLACES):
         raise ValueError("that isn't one of the pages")
-    os.startfile(PLACES[number][1])         # only ever one from the list above
+    page = PLACES[number][1]                # only ever one from the list above
+    if ":" not in page:                     # a program of Windows' own, and not one beside redscan
+        page = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", page)
+    os.startfile(page)

@@ -56,16 +56,20 @@ def look(browsers: dict[str, Path] = BROWSERS) -> list[Check]:
     checks = []
     for browser, root in browsers.items():
         allowed: dict[str, set[str]] = {}
-        blind = False
+        blind = unread = False
         for path in [*root.glob("Preferences"), *root.glob("*/Preferences"),
                      *root.glob("*/permissions.sqlite")]:
             try:
                 found, off = (_firefox(path), False) if path.suffix else _chromium(path)
             except (OSError, ValueError, AttributeError, sqlite3.Error):
+                unread = True
                 continue
             blind = blind or off
             for site, can in found.items():
                 allowed.setdefault(site, set()).update(can)
+        if unread:
+            checks.append(Check("unknown", f"What sites may do ({browser})",
+                                "a profile of it couldn't be read"))
         if blind:
             checks.append(Check("fix", f"Warnings about dangerous sites ({browser})", "turned off",
                                 f"{browser}'s settings > Privacy and security: turn on Safe "

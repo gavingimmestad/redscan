@@ -6,6 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from ..net import program
 from . import checkup
 from .base import NO_WINDOW, Check, powershell
 
@@ -39,7 +40,7 @@ ConvertTo-Json @{ shown = $shown }
 
 
 def _schtasks(*words: str) -> bool:
-    return subprocess.run(["schtasks", *words, "/TN", TASK], capture_output=True, timeout=30,
+    return subprocess.run([program("schtasks"), *words, "/TN", TASK], capture_output=True, timeout=30,
                           stdin=subprocess.DEVNULL, creationflags=NO_WINDOW).returncode == 0
 
 

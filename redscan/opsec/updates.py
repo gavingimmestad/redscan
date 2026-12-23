@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import re
-import shutil
 import subprocess
 import unicodedata
 from typing import NamedTuple
 
+from ..net import program
 from .base import NO_WINDOW, Check
 
 
@@ -75,9 +75,11 @@ def judge(updates: list[Update]) -> list[Check]:
 
 
 def look() -> list[Check]:
-    winget = shutil.which("winget")
-    if not winget:
-        raise OSError("this Windows has no winget. App Installer in the Microsoft Store brings it")
+    try:
+        winget = program("winget")
+    except FileNotFoundError:
+        raise OSError("this Windows has no winget. App Installer in the Microsoft Store brings "
+                      "it") from None
     try:
         done = subprocess.run(
             [winget, "upgrade", "--include-unknown", "--source", "winget",
@@ -90,6 +92,8 @@ def look() -> list[Check]:
     if done.returncode and not found and done.returncode & 0xffffffff not in _NONE:
         why = [line.strip() for line in _lines(said) if line.strip()]
         raise OSError(f"winget: {why[-1] if why else hex(done.returncode & 0xffffffff)}")
+    if not found and re.search(r"(?m)^-{20,}", said):
+        raise OSError("winget has a list, in a form that redscan doesn't know")
     return judge(found)
 
 
@@ -112,6 +116,6 @@ def install(which: object) -> None:
     """Update one program in a terminal of its own, where you see and answer what it asks."""
     if not isinstance(which, str) or not ID.fullmatch(which):
         raise ValueError("that isn't a program's id")
-    subprocess.Popen(["cmd.exe", "/k", "winget", "upgrade", "--id", which, "--exact",
+    subprocess.Popen([program("cmd"), "/k", "winget", "upgrade", "--id", which, "--exact",
                       "--source", "winget"],
                      creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))

@@ -18,6 +18,16 @@ It covers what a checkup couldn't see, and takes you to where a fix is made.
 ### Changed
 - **Seen from outside** in the app looks as soon as you open it.
 
+### Fixed
+- **Security:** a git repository could have `redscan check` run a program: its settings can name one
+  for fetching a missing file, or for comparing a submodule. git now fetches nothing and runs neither.
+- **Security:** a `powershell.exe`, `ping.exe`, `git.exe` or the like next to `redscan.exe`, or in the
+  folder it was started in, ran instead of the real one. They are now started from where they belong.
+- Two answers given at once on *Accounts and phone* could lose one, or fail.
+- `review` stopped halfway kept your answers, but didn't tell the hub.
+- `updates` said that nothing was out of date when it couldn't read winget's list, and `sites`
+  said nothing at all when no site was allowed anything or a browser's settings couldn't be read.
+
 ## 3.1.0 - 2026-12-22
 
 RedScan has a window now, and looks after a computer instead of only checking it when asked.
