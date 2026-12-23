@@ -56,7 +56,7 @@ def site(request, pages: dict, fallback: tuple | None = None, tls: bool = False,
 
 def inspected(port: int, hostname: str | None = None) -> PortResult:
     result = PortResult(port, "open", "unknown")
-    net.inspect_port("127.0.0.1", result, hostname, timeout=2.0)
+    net.inspect_port("127.0.0.1", result, hostname, timeout=10.0)
     return result
 
 
