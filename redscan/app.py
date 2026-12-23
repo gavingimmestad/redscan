@@ -60,6 +60,7 @@ class Tool(NamedTuple):
     fields: tuple[Field, ...] = ()
     windows: bool = False
     json: bool = True
+    auto: bool = False      # opening its page starts it
     part: bool = False      # the full checkup has it too, so the menu tucks it away
 
 
@@ -103,7 +104,13 @@ TOOLS = (
          "Look now", windows=True, part=True),
     Tool("pc", HERE, "Security settings", "Firewall, antivirus, updates, encryption and saved "
          "logins.", "Look now", part=True),
-    Tool("scan", OUT, "Scan a device", "Find open ports on something you own, with what is wrong "
+    Tool("ping", OUT, "Ping", "See whether something answers, and how fast.", "Ping",
+         (Field("target", "Address", hint="192.168.1.1 or example.com"),
+          Field("count", "How many", "choice", needed=False, option="-c", choices=(
+              ("4", "4"), ("20", "20"), ("100", "100"))),
+          Field("port", "Port", needed=False, option="--tcp-ping",
+                hint="Only for something that ignores pings. A website has 443"))),
+    Tool("scan", OUT, "Port scanner", "Find open ports on something you own, with what is wrong "
          "and how to fix it. Only scan what is yours or what you may.", "Scan",
          (Field("target", "Address", hint="192.168.1.1, or 192.168.1.0/24 to list a network"),
           Field("ports", "Ports", "choice", needed=False, option="-p", choices=(
@@ -112,7 +119,8 @@ TOOLS = (
     Tool("devices", OUT, "Devices on your Wi-Fi", "What is on your home network, and what wasn't "
          "there last time.", "Look around"),
     Tool("exposed", OUT, "Seen from outside", "What the whole internet can see of your address. "
-         "It asks Cloudflare for your address and Shodan about it.", "Look me up"),
+         "Opening this page asks Cloudflare for your address and Shodan about it.", "Look me up",
+         auto=True),
     Tool("review", OUT, "Accounts and phone", "What no program can see. Your answers stay on this "
          "computer.", ""),
     Tool("logins", OUT, "Saved passwords", "Which of your passwords have leaked, are used twice or "
@@ -196,6 +204,8 @@ def words(tool: Tool, values: dict) -> list[str]:
         if "/" not in rest[0] or "-p" in options:
             options += ["--html", str(store.HOME / "last-scan.html")]
         return [*options, "--json", "-", *rest]
+    if tool.name == "ping":
+        return ["--ping-only", *options, "--json", "-", *rest]
     return [tool.name, *options, *(["--json", "-"] if tool.json else []), *rest]
 
 
@@ -406,7 +416,7 @@ def _open(address: str) -> subprocess.Popen | None:
     return subprocess.Popen(
         [browser, f"--app={address}", f"--user-data-dir={store.HOME / 'window'}",
          "--no-first-run", "--no-default-browser-check", "--disable-extensions",
-         "--window-size=1180,860"],
+         "--window-size=1180,940"],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 

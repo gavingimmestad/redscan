@@ -96,6 +96,17 @@ function scan(data) {
   }), el('button', { onclick: (event) => ask('report').then((said) => { if (!said.opened) event.target.replaceWith('There is no report to open.'); }).catch((error) => event.target.replaceWith(wrong(error))) }, 'Open the full report'));
 }
 
+function ping(data) {
+  const sum = data.received ? `It answers in ${data.avg_ms} ms` : 'No answer';
+  say(sum);
+  const reply = (one) => (one.latency_ms == null ? one.error || 'no reply' : `${one.latency_ms} ms`);
+  return el('section', {}, el('p', { class: `sum ${data.received ? 'ok' : 'look'}` }, sum),
+    el('p', {}, `${data.target.hostname ? `${data.target.hostname} is ${data.target.ip}. ` : ''}${data.received} of ${data.sent} came back${data.received ? `, the fastest in ${data.best_ms} ms and the slowest in ${data.worst_ms} ms` : ''}.`),
+    !data.received && el('p', { class: 'note' }, data.port ? 'Nothing there takes connections on that port, or a firewall is in the way.' : 'Many devices ignore pings, so it may still be on. Try again with a port it should have open.'),
+    el('details', {}, el('summary', {}, 'Each reply'), el('table', {}, el('thead', {}, el('tr', {}, ['Ping', 'Time'].map((name) => el('th', { scope: 'col' }, name)))),
+      el('tbody', {}, data.replies.map((one) => el('tr', {}, el('td', {}, one.seq), el('td', {}, reply(one))))))));
+}
+
 function rename(check) {
   const mac = (check.said.match(/([0-9a-f]{2}:){5}[0-9a-f]{2}/) || [])[0];
   if (!mac) return null;
@@ -119,7 +130,8 @@ function result(tool, { data, text }) {
       : { state: 'ok', name: 'Not in any known breach', said: "That doesn't make it a strong one. Long and used in one place only is what counts." }]);
   }
   if (!data) return el('section', {}, el('pre', {}, text || 'It gave no answer.'));
-  if (tool.name === 'scan') return scan(data);
+  if (tool.name === 'scan' || data.subnet) return scan(data);
+  if (tool.name === 'ping') return ping(data);
   if (data.leaks) {
     const found = data.leaks.map((leak) => ({ state: LEAKS[leak.kind][0], name: leak.what, said: leak.where + (leak.times > 1 ? `, and ${leak.times - 1} more` : ''), kind: leak.kind }));
     say(many(found.length, 'thing') + ' found');
@@ -156,7 +168,7 @@ async function run(tool, values) {
   show();
   try {
     const answer = await ask('run', { tool: tool.name, values, job: page.job });
-    page.shown = page.stopped ? el('p', { class: 'note' }, 'Stopped.') : (!answer.data && answer.code ? wrong(answer.text.replace(/^redscan: /, '')) : result(tool, answer));
+    page.shown = page.stopped ? el('p', { class: 'note' }, 'Stopped.') : (!answer.data && answer.code ? wrong(answer.text.replace(/^redscan: |^argument \S+: |\s*redscan \S*\s?--help lists.*$/g, '')) : result(tool, answer));
     if (tool.name === 'hub' && answer.data) page.data = answer.data;
     if (pages.hub.data?.areas.some((area) => area.name === tool.name)) pages.hub.old = true;
   } catch (error) { page.shown = wrong(error); }
@@ -273,6 +285,7 @@ function show() {
   main.scrollTop = moved ? 0 : kept;
   // What you looked at since would still say "Not yet" here.
   if (!tool && pages.hub.old) { pages.hub.old = false; run({ name: 'hub', fields: [] }, {}); }
+  if (moved && tool?.auto && !pages[name].shown) run(tool, {});
   if (moved) ((name !== 'hacked' && main.querySelector('form input, form select')) || main.querySelector('h1')).focus({ preventScroll: true });
 }
 
@@ -283,7 +296,7 @@ function show() {
     browse = said.browse;
     steps = said.steps;
     places = browse ? said.places : [];
-    document.getElementById('version').textContent = `Version ${said.version}. Nothing here leaves this computer unless a page says so.`;
+    document.getElementById('version').textContent = `Version ${said.version}. Nothing leaves this computer unless a page says so.`;
     addEventListener('hashchange', show);
     const button = document.getElementById('menu');
     button.addEventListener('click', () => button.setAttribute('aria-expanded', String(document.body.classList.toggle('open'))));

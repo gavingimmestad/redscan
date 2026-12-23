@@ -603,7 +603,8 @@ redscan app --shortcut       # put an icon for it on the desktop (Windows)
 The overview says how many things there are to fix, what is new since last time, and how long ago
 each area was looked at. The rest is one page for each check, with a box to fill in and a button.
 A link, an email or a download gets a plain answer: *Don't trust it*, *Be careful with it* or
-*Nothing suspicious found*.
+*Nothing suspicious found*. **Ping** and **Port scanner** are under *Network and accounts*. **Seen
+from outside** looks as soon as you open it; the others wait for their button.
 
 The window is Edge, Chrome or Brave without its bars, in a profile of its own, so none of your
 extensions can read it. *Open settings* opens the Windows page where a fix is made. *Update* runs
@@ -895,7 +896,7 @@ pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-1,946 tests. Some of them open real TCP and UDP sockets on loopback, IPv4 and IPv6.
+1,949 tests. Some of them open real TCP and UDP sockets on loopback, IPv4 and IPv6.
 
 ## Layout
 

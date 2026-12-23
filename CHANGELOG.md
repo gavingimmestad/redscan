@@ -13,6 +13,10 @@ It covers what a checkup couldn't see, and takes you to where a fix is made.
 - **`redscan sites`**: which websites may notify you, or use your camera, microphone or location,
   and whether a browser's warnings are off. `checkup` and `guard` include both.
 - **Open settings** in the app opens the Windows page that a fix is about.
+- **Ping** in the app, beside **Port scanner**, which was called *Scan a device*.
+
+### Changed
+- **Seen from outside** in the app looks as soon as you open it.
 
 ## 3.1.0 - 2026-12-22
 

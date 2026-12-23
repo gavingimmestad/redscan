@@ -100,7 +100,8 @@ SAMPLE = {"file": "C:\\some folder\\a.csv", "folder": "C:\\some folder", "check"
           "choice": "1-1024", "text": "example.com"}
 
 
-@pytest.mark.parametrize("tool", [tool for tool in app.TOOLS if tool.name != "password"],
+@pytest.mark.parametrize("tool", [tool for tool in app.TOOLS
+                                  if tool.name not in ("password", "ping")],
                          ids=lambda tool: tool.name)
 def test_every_button_is_a_command_the_terminal_takes(tool):
     argv = app.words(tool, {field.name: SAMPLE[field.kind] for field in tool.fields})
@@ -111,6 +112,29 @@ def test_every_button_is_a_command_the_terminal_takes(tool):
     assert argv[0] == tool.name
     args = commands._parser(tool.name).parse_args(argv[1:])
     assert not tool.json or args.json == "-"
+
+
+def test_ping_is_the_terminals_ping():
+    [tool] = [tool for tool in app.TOOLS if tool.name == "ping"]
+    args = cli.build_parser().parse_args(app.words(tool, {"target": "mail", "count": "20"}))
+    assert (args.ping_only, args.targets, args.count, args.tcp_ping) == (True, ["mail"], 20, None)
+    args = cli.build_parser().parse_args(app.words(tool, {"target": "example.com", "port": "443"}))
+    assert args.tcp_ping == 443 and args.json == "-"
+    for bad in ({"target": ""}, {"target": "--nuke"}, {"target": "x", "count": "0"}):
+        with pytest.raises(ValueError):
+            app.words(tool, bad)
+
+
+def test_ping_answers_the_window():
+    said = app.Window().run({"tool": "ping", "values": {"target": "127.0.0.1", "count": "4"}})
+    assert said["data"]["sent"] == 4 and len(said["data"]["replies"]) == 4
+    said = app.Window().run({"tool": "ping", "values": {"target": "127.0.0.1", "port": "x"}})
+    assert said["code"] and said["data"] is None and said["text"]
+
+
+def test_only_the_look_from_outside_starts_by_itself(window):
+    tools = json.loads(window("POST", "/api/tools", {})[1])["tools"]
+    assert [tool["name"] for tool in tools if tool["auto"]] == ["exposed"]
 
 
 def test_a_double_click_opens_the_window_and_a_terminal_the_menu(monkeypatch):
