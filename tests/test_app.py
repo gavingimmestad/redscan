@@ -3,6 +3,7 @@
 import http.client
 import json
 import re
+import socket
 import subprocess
 import sys
 import threading
@@ -104,7 +105,8 @@ SAMPLE = {"file": "C:\\some folder\\a.csv", "folder": "C:\\some folder", "check"
                                   if tool.name not in ("password", "ping")],
                          ids=lambda tool: tool.name)
 def test_every_button_is_a_command_the_terminal_takes(tool):
-    argv = app.words(tool, {field.name: SAMPLE[field.kind] for field in tool.fields})
+    argv = app.words(tool, {field.name: SAMPLE[field.kind] for field in tool.fields
+                            if field.name != "own"})
     if tool.name == "scan":
         args = cli.build_parser().parse_intermixed_args(argv)
         assert args.targets == ["example.com"] and args.ports == "1-1024" and args.json == "-"
@@ -114,22 +116,73 @@ def test_every_button_is_a_command_the_terminal_takes(tool):
     assert not tool.json or args.json == "-"
 
 
-def test_ping_is_the_terminals_ping():
-    [tool] = [tool for tool in app.TOOLS if tool.name == "ping"]
-    args = cli.build_parser().parse_args(app.words(tool, {"target": "mail", "count": "20"}))
-    assert (args.ping_only, args.targets, args.count, args.tcp_ping) == (True, ["mail"], 20, None)
-    args = cli.build_parser().parse_args(app.words(tool, {"target": "example.com", "port": "443"}))
-    assert args.tcp_ping == 443 and args.json == "-"
-    for bad in ({"target": ""}, {"target": "--nuke"}, {"target": "x", "count": "0"}):
-        with pytest.raises(ValueError):
-            app.words(tool, bad)
+def test_your_own_ports_win_over_the_ones_to_pick():
+    [tool] = [tool for tool in app.TOOLS if tool.name == "scan"]
+    for typed, ports in (("22, 8000-8100", "22, 8000-8100"), ("web", "web"), ("", "1-1024")):
+        args = cli.build_parser().parse_args(app.words(tool, {
+            "target": "example.com", "ports": "1-1024", "own": typed}))
+        assert args.ports == ports and cli.port_list(args.ports)
 
 
-def test_ping_answers_the_window():
-    said = app.Window().run({"tool": "ping", "values": {"target": "127.0.0.1", "count": "4"}})
-    assert said["data"]["sent"] == 4 and len(said["data"]["replies"]) == 4
-    said = app.Window().run({"tool": "ping", "values": {"target": "127.0.0.1", "port": "x"}})
-    assert said["code"] and said["data"] is None and said["text"]
+def pinged(window, **values):
+    status, body, _ = window("POST", "/api/ping", {"values": values} if values else {})
+    return status, json.loads(body)
+
+
+def test_a_ping_goes_on_for_as_long_as_the_page_asks(window, monkeypatch):
+    monkeypatch.setattr(app, "BETWEEN", 0.2)
+    times = iter([12.0, 30.0, None])
+    monkeypatch.setattr(app.net, "icmp_ping", lambda ip, seq: app.net.Pong(
+        seq, latency := next(times), ttl=latency and 63))
+    began = time.monotonic()
+    assert pinged(window, target="127.0.0.1")[1]["sent"] == 1
+    assert pinged(window)[1]["jitter_ms"] == 18
+    status, said = pinged(window)
+    assert status == 200 and time.monotonic() - began > 0.35    # 0.4, on a clock of 16 ms ticks
+    assert (said["sent"], said["received"], said["avg_ms"], said["best_ms"], said["worst_ms"]) \
+        == (3, 2, 21, 12, 30)
+    assert [reply["latency_ms"] for reply in said["replies"]] == [12, 30, None]
+    assert said["kind"].startswith("Linux / Unix, ~1 hop") and not said["down"]
+    times = iter([5.0])                                     # a new one starts from nothing
+    monkeypatch.setattr(app.net, "icmp_ping", lambda ip, seq: app.net.Pong(seq, next(times)))
+    said = pinged(window, target="127.0.0.1")[1]
+    assert (said["sent"], said["avg_ms"], said["kind"]) == (1, 5, "")
+
+
+def test_a_ping_says_when_something_goes_quiet_and_when_it_is_back(window, monkeypatch):
+    monkeypatch.setattr(app, "BETWEEN", 0)
+    with socket.create_server(("127.0.0.1", 0)) as there:
+        port = there.getsockname()[1]
+        said = pinged(window, target=f"127.0.0.1:{port}")[1]    # or in the box for it
+        assert (said["port"], said["received"]) == (port, 1)
+        assert pinged(window, target="127.0.0.1", port=str(port))[1]["received"] == 1
+    for _ in range(3):
+        said = pinged(window)[1]
+    assert said["down"] and said["outages"][0]["lasted"] is None
+    assert re.fullmatch(r"\d\d:\d\d:\d\d", said["outages"][0]["at"])
+    with socket.create_server(("127.0.0.1", port)):
+        said = pinged(window)[1]
+    assert not said["down"] and said["outages"][0]["lasted"] >= 0
+
+
+def test_only_the_last_replies_are_sent_each_time(window, monkeypatch):
+    monkeypatch.setattr(app, "BETWEEN", 0)
+    monkeypatch.setattr(app.net, "icmp_ping", lambda ip, seq: app.net.Pong(seq, 1.0))
+    said = pinged(window, target="127.0.0.1")[1]
+    for _ in range(79):
+        said = pinged(window)[1]
+    assert said["sent"] == 80 and [said["replies"][0]["seq"], said["replies"][-1]["seq"]] == [21, 80]
+
+
+def test_a_ping_that_makes_no_sense_says_why(window):
+    assert pinged(window) == (400, {"error": "no ping is running"})
+    for values, why in (({"target": " "}, "Address is empty"),
+                        ({"target": "127.0.0.1", "port": "x"}, "1 to 65535"),
+                        ({"target": "127.0.0.1", "port": "70000"}, "1 to 65535"),
+                        ({"target": "192.168.1.0/24"}, "Port scanner"),
+                        ({"target": "--nuke"}, "--nuke")):
+        status, said = pinged(window, **values)
+        assert status == 400 and why in said["error"], said
 
 
 def test_only_the_look_from_outside_starts_by_itself(window):

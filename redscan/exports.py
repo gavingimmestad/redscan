@@ -7,6 +7,7 @@ import io
 import json
 import sys
 import xml.etree.ElementTree as ET
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -310,24 +311,29 @@ def export_hosts(console: Console, subnet: str, found: list[Host], finished: boo
     return ok
 
 
+def pings_payload(target: Target, stats: PingStats, history: Iterable[Pong],
+                  port: int | None = None) -> dict:
+    return {
+        "target": asdict(target),
+        "port": port,       # None for ICMP
+        "sent": stats.sent,
+        "received": stats.received,
+        "loss_pct": round(stats.loss_pct, 2),
+        "best_ms": stats.best,
+        "avg_ms": None if stats.avg is None else round(stats.avg, 2),
+        "worst_ms": stats.worst,
+        "jitter_ms": None if stats.jitter is None else round(stats.jitter, 2),
+        "replies": [asdict(pong) for pong in history],
+    }
+
+
 def export_pings(console: Console, target: Target, stats: PingStats, history: list[Pong],
                  json_path: str | None, csv_path: str | None,
                  port: int | None = None) -> bool:
     """Write a ping run, reply by reply. Returns False if any write failed."""
     ok = True
     if json_path:
-        payload = {
-            "target": asdict(target),
-            "port": port,       # None for ICMP
-            "sent": stats.sent,
-            "received": stats.received,
-            "loss_pct": round(stats.loss_pct, 2),
-            "best_ms": stats.best,
-            "avg_ms": None if stats.avg is None else round(stats.avg, 2),
-            "worst_ms": stats.worst,
-            "jitter_ms": None if stats.jitter is None else round(stats.jitter, 2),
-            "replies": [asdict(pong) for pong in history],
-        }
+        payload = pings_payload(target, stats, history, port)
         ok &= _save(console, "json", json_path, json.dumps(payload, indent=2))
     if csv_path:
         ok &= _save(console, "csv", csv_path, _csv(

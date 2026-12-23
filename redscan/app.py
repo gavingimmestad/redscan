@@ -2,8 +2,9 @@
 
 The window is a browser without its bars, on a page this computer serves to itself. Every button
 runs the same command as the terminal would and shows what ``--json`` gives, so there is one
-place where each check is made. Other websites and other computers can't use the page: it only
-answers on 127.0.0.1, to requests that name it by that address and carry the window's own key.
+place where each check is made. Only pings are sent from here, to show each reply as it comes.
+Other websites and other computers can't use the page: it only answers on 127.0.0.1, to requests
+that name it by that address and carry the window's own key.
 """
 
 from __future__ import annotations
@@ -20,12 +21,14 @@ import sys
 import threading
 import time
 import webbrowser
-from datetime import datetime
+from collections import deque
+from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
 from . import __version__, net
+from .exports import pings_payload
 from .opsec import hacked, hub, places, review, store, updates
 from .opsec.base import NO_WINDOW, on_windows, powershell
 from .opsec.password import times_leaked
@@ -35,6 +38,7 @@ FILES = {"/": ("index.html", "text/html"), "/app.css": ("app.css", "text/css"),
          "/app.js": ("app.js", "text/javascript"), "/icon.svg": ("icon.svg", "image/svg+xml")}
 POLICY = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
           "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+BETWEEN = 1.0               # seconds from one ping to the next
 QUIET = 180.0               # seconds; a browser lets a minimised window speak once a minute
 FROZEN = getattr(sys, "frozen", False)
 LINKS = Path("/proc/net/tcp")   # Linux lists every connection here, with whose it is
@@ -104,18 +108,19 @@ TOOLS = (
          "Look now", windows=True, part=True),
     Tool("pc", HERE, "Security settings", "Firewall, antivirus, updates, encryption and saved "
          "logins.", "Look now", part=True),
-    Tool("ping", OUT, "Ping", "See whether something answers, and how fast.", "Ping",
+    Tool("ping", OUT, "Ping", "See whether something answers, how fast, and when it drops out. It "
+         "goes on until you stop it.", "Ping",
          (Field("target", "Address", hint="192.168.1.1 or example.com"),
-          Field("count", "How many", "choice", needed=False, option="-c", choices=(
-              ("4", "4"), ("20", "20"), ("100", "100"))),
-          Field("port", "Port", needed=False, option="--tcp-ping",
+          Field("port", "Port", needed=False,
                 hint="Only for something that ignores pings. A website has 443"))),
     Tool("scan", OUT, "Port scanner", "Find open ports on something you own, with what is wrong "
          "and how to fix it. Only scan what is yours or what you may.", "Scan",
          (Field("target", "Address", hint="192.168.1.1, or 192.168.1.0/24 to list a network"),
           Field("ports", "Ports", "choice", needed=False, option="-p", choices=(
               ("", "The usual ones"), ("1-1024", "1 to 1024"),
-              ("1-65535", "All of them (slow)"))))),
+              ("1-65535", "All of them (slow)"))),
+          Field("own", "Or your own ports", needed=False, option="-p",      # the last -p counts
+                hint="22, 80, 8000-8100, or a kind: web, db, mail, remote"))),
     Tool("devices", OUT, "Devices on your Wi-Fi", "What is on your home network, and what wasn't "
          "there last time.", "Look around"),
     Tool("exposed", OUT, "Seen from outside", "What the whole internet can see of your address. "
@@ -204,9 +209,46 @@ def words(tool: Tool, values: dict) -> list[str]:
         if "/" not in rest[0] or "-p" in options:
             options += ["--html", str(store.HOME / "last-scan.html")]
         return [*options, "--json", "-", *rest]
-    if tool.name == "ping":
-        return ["--ping-only", *options, "--json", "-", *rest]
     return [tool.name, *options, *(["--json", "-"] if tool.json else []), *rest]
+
+
+class Pings:
+    """Pings of one address, for as long as the page asks for the next."""
+
+    def __init__(self, values: dict) -> None:
+        typed, port = (str(values.get(name, "")).strip() for name in ("target", "port"))
+        if not typed:
+            raise ValueError("Address is empty")
+        host, named = net.split_target(typed)
+        if "/" in host:
+            raise ValueError("A ping goes to one address. Port scanner lists a whole network")
+        if port and not (port.isdecimal() and 1 <= int(port) <= 65535):
+            raise ValueError("Port has to be a number from 1 to 65535")
+        self.port = int(port) if port else named
+        self.target = net.resolve(host)
+        self.stats, self.watch, self.due = net.PingStats(), net.OutageWatch(), 0.0
+        self.replies: deque[net.Pong] = deque(maxlen=60)
+        self.outages: list[dict] = []
+
+    def next(self) -> dict:
+        # The wait is here and not on the page: a browser slows the clock of a window that is
+        # minimised or behind another one, which is where one that pings all day would be.
+        time.sleep(max(0.0, self.due - time.monotonic()))
+        self.due = time.monotonic() + BETWEEN
+        ip, seq = self.target.ip, self.stats.sent + 1
+        pong = net.tcp_ping(ip, self.port, seq) if self.port else net.icmp_ping(ip, seq)
+        self.stats.add(pong)
+        self.replies.append(pong)
+        event = self.watch.observe(pong)
+        if event == "offline":
+            since = datetime.now() - timedelta(seconds=self.watch.downtime)
+            self.outages.append({"at": f"{since:%H:%M:%S}", "lasted": None})
+        elif event == "online":
+            self.outages[-1]["lasted"] = round(self.watch.downtime)
+        ttl = next((pong.ttl for pong in reversed(self.replies) if pong.ttl), None)
+        return pings_payload(self.target, self.stats, self.replies, self.port) | {
+            "down": self.watch.down, "outages": self.outages,
+            "kind": net.guess_os(ttl) if ttl else ""}
 
 
 class Window:
@@ -216,6 +258,7 @@ class Window:
         self.key = secrets.token_urlsafe(32)
         self.heard = time.monotonic()
         self.jobs: dict[str, subprocess.Popen] = {}
+        self.pings: Pings | None = None
         self.answering = threading.RLock()      # each question asks in a thread of its own
         self.listed: set[str] = set()           # the updates it showed, and so may start
 
@@ -270,6 +313,14 @@ class Window:
             self.listed = updates.ids((said["data"] or {}).get("checks", []))
         return said
 
+    def ping(self, asked: dict) -> dict:
+        """The next ping: the first of a new run when it says what to ping."""
+        if "values" in asked:
+            self.pings = Pings(asked["values"])
+        if not self.pings:
+            raise ValueError("no ping is running")
+        return self.pings.next()
+
     def stop(self, asked: dict) -> dict:
         running = self.jobs.get(str(asked.get("job", "")))
         if running:
@@ -306,8 +357,9 @@ class Window:
     def alive(self, asked: dict) -> dict:
         return {}
 
-    ASKS = {"tools": tools, "run": run, "stop": stop, "pick": pick, "report": report,
-            "review": review, "answer": answer, "show": show, "update": update, "alive": alive}
+    ASKS = {"tools": tools, "run": run, "ping": ping, "stop": stop, "pick": pick,
+            "report": report, "review": review, "answer": answer, "show": show,
+            "update": update, "alive": alive}
 
 
 class Handler(BaseHTTPRequestHandler):

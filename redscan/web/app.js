@@ -97,14 +97,18 @@ function scan(data) {
 }
 
 function ping(data) {
-  const sum = data.received ? `It answers in ${data.avg_ms} ms` : 'No answer';
-  say(sum);
-  const reply = (one) => (one.latency_ms == null ? one.error || 'no reply' : `${one.latency_ms} ms`);
-  return el('section', {}, el('p', { class: `sum ${data.received ? 'ok' : 'look'}` }, sum),
-    el('p', {}, `${data.target.hostname ? `${data.target.hostname} is ${data.target.ip}. ` : ''}${data.received} of ${data.sent} came back${data.received ? `, the fastest in ${data.best_ms} ms and the slowest in ${data.worst_ms} ms` : ''}.`),
+  const state = data.down ? 'bad' : data.received ? 'ok' : 'look';
+  const sum = data.down ? 'It stopped answering' : data.received ? `It answers in ${data.avg_ms} ms` : 'No answer';
+  const slowest = Math.max(...data.replies.map((one) => one.latency_ms || 0));
+  const row = (one) => el('tr', {}, el('td', {}, one.seq), el('td', {}, one.latency_ms == null ? el('span', { class: 'look' }, one.error || 'no reply')
+    : el('div', { class: 'reply' }, el('span', {}, `${one.latency_ms} ms`), el('progress', { max: slowest, value: one.latency_ms, 'aria-hidden': 'true' }))));
+  return el('section', {}, el('p', { class: `sum ${state}` }, sum),
+    el('p', {}, `${data.target.hostname ? `${data.target.hostname} is ${data.target.ip}. ` : ''}${data.received} of ${data.sent} came back, ${Math.round(data.loss_pct)}% lost.`,
+      data.received > 0 && ` Fastest ${data.best_ms} ms, slowest ${data.worst_ms} ms${data.jitter_ms == null ? '' : `, jitter ${data.jitter_ms} ms`}.`, data.kind && ` Probably ${data.kind}.`),
     !data.received && el('p', { class: 'note' }, data.port ? 'Nothing there takes connections on that port, or a firewall is in the way.' : 'Many devices ignore pings, so it may still be on. Try again with a port it should have open.'),
-    el('details', {}, el('summary', {}, 'Each reply'), el('table', {}, el('thead', {}, el('tr', {}, ['Ping', 'Time'].map((name) => el('th', { scope: 'col' }, name)))),
-      el('tbody', {}, data.replies.map((one) => el('tr', {}, el('td', {}, one.seq), el('td', {}, reply(one))))))));
+    data.outages.length > 5 && el('p', { class: 'note' }, `It stopped answering ${data.outages.length} times. The last five:`),
+    data.outages.slice(-5).map((one) => el('p', { class: 'note' }, `It stopped answering at ${one.at}${one.lasted == null ? '' : `, and was back after ${one.lasted} s`}.`)),
+    el('table', {}, el('thead', {}, el('tr', {}, ['Ping', 'Time'].map((name) => el('th', { scope: 'col' }, name)))), el('tbody', {}, [...data.replies].reverse().map(row))));
 }
 
 function rename(check) {
@@ -130,8 +134,7 @@ function result(tool, { data, text }) {
       : { state: 'ok', name: 'Not in any known breach', said: "That doesn't make it a strong one. Long and used in one place only is what counts." }]);
   }
   if (!data) return el('section', {}, el('pre', {}, text || 'It gave no answer.'));
-  if (tool.name === 'scan' || data.subnet) return scan(data);
-  if (tool.name === 'ping') return ping(data);
+  if (tool.name === 'scan') return scan(data);
   if (data.leaks) {
     const found = data.leaks.map((leak) => ({ state: LEAKS[leak.kind][0], name: leak.what, said: leak.where + (leak.times > 1 ? `, and ${leak.times - 1} more` : ''), kind: leak.kind }));
     say(many(found.length, 'thing') + ' found');
@@ -155,13 +158,15 @@ function result(tool, { data, text }) {
 
 // --- Running -------------------------------------------------------------------------
 
+const busy = (clock, stop) => el('div', { class: 'working' }, el('span', { class: 'spin' }), clock, el('button', { onclick: stop }, 'Stop'));
+
 /** Runs one tool with a clock and a Stop button, and keeps its answer for when you come back. */
 async function run(tool, values) {
   const page = pages[tool.name] ||= {};
   if (page.job) return;
   Object.assign(page, { values, job: crypto.randomUUID(), shown: null });
   const clock = el('span', {}, 'Working...'), since = Date.now();
-  page.busy = el('div', { class: 'working' }, el('span', { class: 'spin' }), clock, el('button', { onclick: () => { page.stopped = true; ask('stop', { job: page.job }); } }, 'Stop'));
+  page.busy = busy(clock, () => { page.stopped = true; ask('stop', { job: page.job }); });
   const ticking = setInterval(() => { clock.textContent = `Working... ${Math.round((Date.now() - since) / 1000)} s`; }, 1000);
   say('Working');
   show();
@@ -173,7 +178,28 @@ async function run(tool, values) {
   } catch (error) { page.shown = wrong(error); }
   clearInterval(ticking);
   delete page.job; delete page.busy; delete page.stopped;
+  // On another page, drawing it again would wipe what is being typed there.
+  if (here() === tool.name) show(); else menu(here());
+}
+
+/** Pings until Stop, and shows each reply as it comes. */
+async function pinging(tool, values) {
+  const page = pages.ping ||= {}, job = crypto.randomUUID();
+  if (page.job) return;
+  const stop = () => { delete page.job; delete page.busy; if (here() === 'ping') show(); };
+  Object.assign(page, { values, job, shown: null, busy: busy(el('span', {}, 'Pinging...'), stop) });
   show();
+  try {
+    for (let first = true, told; page.job === job; first = false) {
+      const data = await ask('ping', first ? { values } : {});
+      if (page.job !== job) return;
+      page.shown?.remove();
+      page.shown = ping(data);
+      if (here() === 'ping') main.append(page.shown);
+      const now = data.down ? 'It stopped answering' : data.received ? 'It answers' : 'No answer';
+      if (now !== told) say(told = now);
+    }
+  } catch (error) { if (page.job === job) { page.shown = wrong(error); stop(); } }
 }
 
 // --- Pages ---------------------------------------------------------------------------
@@ -194,16 +220,15 @@ function field(one, page) {
 
 function toolPage(tool) {
   const page = pages[tool.name] ||= {};
+  const typed = () => Object.fromEntries(tool.fields.map((one) => { const input = document.getElementById(`field-${one.name}`); return [one.name, one.kind === 'check' ? input.checked : input.value]; }));
   const start = (event) => {
     event?.preventDefault();
-    const values = {};
-    for (const one of tool.fields) { const input = document.getElementById(`field-${one.name}`); values[one.name] = one.kind === 'check' ? input.checked : input.value; }
-    run(tool, values);
+    (tool.name === 'ping' ? pinging : run)(tool, typed());
   };
   const go = el('button', { class: 'main', type: tool.fields.length ? 'submit' : 'button', disabled: !!page.job, onclick: tool.fields.length ? null : start }, page.shown && !tool.fields.length ? 'Look again' : tool.button);
   return [head(tool.title, tool.about, !tool.fields.length && go),
     tool.name === 'hacked' && el('ol', { class: 'steps' }, steps.map((step) => el('li', {}, step))),
-    tool.fields.length > 0 && el('form', { onsubmit: start }, tool.fields.map((one) => field(one, page)), go),
+    tool.fields.length > 0 && el('form', { onsubmit: start, oninput: () => { page.values = typed(); } }, tool.fields.map((one) => field(one, page)), go),
     page.busy, page.shown];
 }
 
@@ -273,12 +298,13 @@ function menu(current) {
 }
 
 let at = '';
+const here = () => (tools[at] ? at : 'hub');
 function show() {
   document.body.classList.remove('open');
   const name = location.hash.slice(2), tool = tools[name];
   const moved = at !== name, kept = main.scrollTop;
   at = name;
-  menu(tool ? name : 'hub');
+  menu(here());
   main.replaceChildren(...(name === 'review' ? reviewPage(tool) : tool ? toolPage(tool) : hubPage()).filter(Boolean));
   document.title = `${tool ? tool.title : 'Overview'} - RedScan`;
   main.scrollTop = moved ? 0 : kept;

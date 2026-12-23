@@ -13,12 +13,16 @@ It covers what a checkup couldn't see, and takes you to where a fix is made.
 - **`redscan sites`**: which websites may notify you, or use your camera, microphone or location,
   and whether a browser's warnings are off. `checkup` and `guard` include both.
 - **Open settings** in the app opens the Windows page that a fix is about.
-- **Ping** in the app, beside **Port scanner**, which was called *Scan a device*.
+- **Ping** in the app, beside **Port scanner**, which was called *Scan a device*. As in the terminal's
+  menu, it goes on until you stop it, shows each reply as it comes, and says when something stopped
+  answering and when it was back. A port in the second box pings that port instead.
+- **Your own ports** in the app's port scanner, as in the menu's *Custom scan*.
 
 ### Changed
 - **Seen from outside** in the app looks as soon as you open it.
 
 ### Fixed
+- What you were typing in the app was wiped when the overview, or any other check, finished.
 - **Security:** a git repository could have `redscan check` run a program: its settings can name one
   for fetching a missing file, or for comparing a submodule. git now fetches nothing and runs neither.
 - **Security:** a `powershell.exe`, `ping.exe`, `git.exe` or the like next to `redscan.exe`, or in the
