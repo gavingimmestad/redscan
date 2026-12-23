@@ -650,6 +650,8 @@ redscan checkup              # everything below at once, showing only what needs
 redscan pc                   # how this computer is set up
 redscan startup              # what starts with Windows, and who made it (Windows)
 redscan extensions           # what your browser extensions can see
+redscan sites                # which websites may notify you, or use your camera or location
+redscan backup               # whether something keeps a copy of your files (Windows)
 redscan access               # what used the camera, microphone or location (Windows)
 redscan hijack               # whether something redirects or reads your traffic (Windows)
 redscan wifi                 # which saved Wi-Fi networks are a risk (Windows)

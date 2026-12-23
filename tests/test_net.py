@@ -168,6 +168,7 @@ def test_abandoning_a_scan_does_not_wait_for_the_queue(monkeypatch):
 
 def canned_ping(monkeypatch, output: str, code: int = 0, windows: bool = True) -> dict:
     monkeypatch.setattr(net, "IS_WINDOWS", windows)
+    monkeypatch.setattr(net, "program", lambda name: name)      # Linux has no ping.exe to find
     captured: dict = {}
 
     def run(command, **kwargs):

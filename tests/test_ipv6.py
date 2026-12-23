@@ -143,6 +143,7 @@ def test_a_subnet_too_big_to_sweep_names_the_largest_that_is_not(spec, smallest)
 
 def canned_ping(monkeypatch, output: str, code: int = 0, windows: bool = True) -> list:
     monkeypatch.setattr(net, "IS_WINDOWS", windows)
+    monkeypatch.setattr(net, "program", lambda name: name)      # Linux has no ping.exe to find
     commands: list = []
 
     def run(command, **kwargs):
